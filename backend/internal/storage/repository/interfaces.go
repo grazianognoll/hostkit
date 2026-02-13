@@ -1,0 +1,100 @@
+package repository
+
+import (
+	"context"
+	"time"
+)
+
+// Store groups repository interfaces so implementations can be swapped.
+type Store interface {
+	Users() UserRepository
+	Tenants() TenantRepository
+	Sessions() SessionRepository
+	AuthFactors() AuthFactorRepository
+	SFTPSettings() SFTPSettingRepository
+	SSHKeys() SSHKeyRepository
+	Sites() SiteRepository
+	Domains() DomainRepository
+	EmailForwardRules() EmailForwardRuleRepository
+	Jobs() JobRepository
+	AuditLogs() AuditLogRepository
+}
+
+type UserRepository interface {
+	Create(context.Context, User) (User, error)
+	Update(context.Context, User) (User, error)
+	ByID(context.Context, int64) (User, error)
+	ByUsername(context.Context, string) (User, error)
+}
+
+type TenantRepository interface {
+	Create(context.Context, Tenant) (Tenant, error)
+	Update(context.Context, Tenant) (Tenant, error)
+	ByID(context.Context, int64) (Tenant, error)
+	ByClientName(context.Context, string) (Tenant, error)
+	List(context.Context) ([]Tenant, error)
+}
+
+type SessionRepository interface {
+	Create(context.Context, Session) (Session, error)
+	ByTokenID(context.Context, string) (Session, error)
+	TouchByTokenID(context.Context, string) error
+	DeleteByTokenID(context.Context, string) error
+	DeleteExpired(context.Context) (int64, error)
+}
+
+type AuthFactorRepository interface {
+	Create(context.Context, AuthFactor) (AuthFactor, error)
+	ByID(context.Context, int64) (AuthFactor, error)
+	ListByUserID(context.Context, int64) ([]AuthFactor, error)
+	SetEnabled(context.Context, int64, bool) error
+}
+
+type SFTPSettingRepository interface {
+	ByTenantID(context.Context, int64) (SFTPSetting, error)
+	Upsert(context.Context, SFTPSetting) (SFTPSetting, error)
+}
+
+type SSHKeyRepository interface {
+	Create(context.Context, SSHKey) (SSHKey, error)
+	ByID(context.Context, int64) (SSHKey, error)
+	DeleteByID(context.Context, int64) error
+	ListByTenantID(context.Context, int64) ([]SSHKey, error)
+}
+
+type SiteRepository interface {
+	Create(context.Context, Site) (Site, error)
+	ByID(context.Context, int64) (Site, error)
+	ListByTenantID(context.Context, int64) ([]Site, error)
+}
+
+type DomainRepository interface {
+	Create(context.Context, Domain) (Domain, error)
+	ByID(context.Context, int64) (Domain, error)
+	ListBySiteID(context.Context, int64) ([]Domain, error)
+	DeleteByID(context.Context, int64) error
+	UpdateDNSStatus(context.Context, int64, string) error
+}
+
+type EmailForwardRuleRepository interface {
+	Create(context.Context, EmailForwardRule) (EmailForwardRule, error)
+	ByID(context.Context, int64) (EmailForwardRule, error)
+	Update(context.Context, EmailForwardRule) (EmailForwardRule, error)
+	DeleteByID(context.Context, int64) error
+	ListByTenantID(context.Context, int64) ([]EmailForwardRule, error)
+}
+
+type JobRepository interface {
+	Create(context.Context, Job) (Job, error)
+	ByID(context.Context, int64) (Job, error)
+	ClaimNextPending(context.Context) (Job, error)
+	UpdateStatus(context.Context, int64, JobStatus, *string) error
+	MarkRetry(context.Context, int64, int, time.Duration, *string) error
+	ListRecent(context.Context, int) ([]Job, error)
+}
+
+type AuditLogRepository interface {
+	Create(context.Context, AuditLog) (AuditLog, error)
+	ListRecent(context.Context, int) ([]AuditLog, error)
+	DeleteOlderThanDays(context.Context, int) (int64, error)
+}

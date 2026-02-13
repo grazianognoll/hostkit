@@ -1,0 +1,213 @@
+# HostKit Panel - Technical Specification (v1)
+
+## 1. Purpose
+
+Build a multi-tenant hosting panel integrated with the current server stack:
+
+- Traefik reverse proxy (`/srv/traefik/compose.yml`)
+- Per-client Docker Compose stacks (`/srv/clients/$CLIENTNAME/compose.yml`)
+- Chrooted SFTP users (`/etc/ssh/sshd_config_sftp`, group `sftpusers`)
+
+The panel provides self-service tools for clients and management/provisioning tools for admins.
+
+## 2. Scope
+
+### In Scope
+
+- Authentication with password + optional TOTP + optional WebAuthn passkeys
+- Client self-service for SFTP password/auth mode, SSH keys, domains, email forwarding
+- Admin provisioning of new client accounts and feature toggles
+- Per-client limits (CPU, RAM, storage, sites/domains) managed manually by admin
+- Self-hosted email forwarding management
+- Audit logs with 30-day retention
+- Job-based execution for infrastructure mutations
+
+### Out of Scope (v1)
+
+- Billing and subscription enforcement
+- Domain ownership blocking/approval flow
+- Multi-user client accounts (exactly one panel user per client in v1)
+
+## 3. Roles and Access Model
+
+- `client`
+  - Access only own account and own sites/domains/settings
+- `admin`
+  - Access all tenants
+  - Can impersonate any client user
+  - Can run all provisioning and management actions
+
+Tenant isolation is mandatory in every API query and mutation.
+
+## 4. Technology Requirements
+
+- Backend: Go
+- Frontend: Next.js
+- Database: SQLite for v1
+  - Must use a repository/data-access abstraction to keep portability for future Postgres/MySQL migration
+  - SQL migrations required from day one
+
+## 5. High-Level Architecture
+
+- **Panel API (Go, unprivileged)**:
+  - Auth/session handling
+  - Authorization + tenant checks
+  - Business logic
+  - Job orchestration
+- **Privileged Agent (local service, root-owned)**:
+  - Executes a strict allowlist of infrastructure operations
+  - No generic shell endpoint
+  - Receives signed/authorized requests from panel API
+- **Web UI (Next.js)**:
+  - Client/admin dashboard flows
+- **Database (SQLite)**:
+  - Persistent state, credentials metadata, jobs, audit logs, feature toggles
+
+All mutating infrastructure actions must execute as async jobs through the agent.
+
+## 6. Functional Requirements
+
+### 6.1 Authentication and Sessions
+
+- Login with username + password
+- Optional MFA enrollment and verification:
+  - TOTP (Google Authenticator compatible)
+  - WebAuthn passkeys
+- Logout and session invalidation
+- Password reset flow for panel account
+- Admin impersonation flow with explicit audit trail
+
+### 6.2 Client Self-Service
+
+- Update panel password
+- Rotate SFTP password (for system SFTP user)
+- Toggle SFTP password auth mode:
+  - Enabled: password and key auth allowed (per policy)
+  - Disabled: key-only mode
+- Manage SSH keys:
+  - Add/remove/list keys in `/srv/clients/%u/public/.ssh/authorized_keys`
+- Manage domains per site:
+  - Add/remove hostname bindings
+  - Trigger compose/Traefik label update and safe redeploy
+  - Show DNS instructions and current verification checks
+  - DNS check failures are warning-only and do not block activation
+- Manage email forwarding rules for owned domains
+
+### 6.3 Admin Features
+
+- Create new client account end-to-end:
+  - Create Linux user in `sftpusers`
+  - Create `/srv/clients/$CLIENTNAME` structure
+  - Generate baseline files:
+    - `compose.yml`
+    - `nginx/default.conf`
+    - `public/www`
+    - `public/.ssh/authorized_keys`
+  - Deploy/update client stack
+- Configure per-client feature toggles:
+  - Runtime options: PHP, Node.js, MySQL, email forwarding
+  - Limits: CPU, RAM, storage, site/domain count
+- Perform all client actions from admin context
+
+## 7. Infrastructure Integration Requirements
+
+- Client compose updates must preserve valid YAML and only modify managed sections
+- Traefik routing labels must be generated deterministically
+- Operations must be idempotent (safe to retry)
+- Failed operations must return structured errors and avoid partial silent failure
+- Every mutating action creates:
+  - job record
+  - audit log record
+
+## 8. Email Forwarding (Self-Hosted) Requirements
+
+- Use local mail stack integration (e.g., Postfix virtual alias maps) managed by agent
+- Panel supports CRUD for forwarding rules:
+  - source address/domain
+  - destination address(es)
+  - enabled/disabled state
+- Agent validates map syntax before reload
+- Agent reloads mail service on successful updates
+- UI shows DNS guidance for MX/SPF/DKIM/DMARC and basic status checks
+
+## 9. Security Requirements
+
+- Password hashing: Argon2id (bcrypt acceptable fallback)
+- Cookies: `HttpOnly`, `Secure`, `SameSite`
+- CSRF protection for state-changing requests
+- Login rate limiting + lockout/backoff
+- Strict RBAC and tenant scoping on every endpoint
+- Privileged actions only via agent allowlist
+- SFTP password toggle must use explicit account/auth policy (not "empty password" behavior)
+
+## 10. Data Model (Minimum)
+
+- `users` (id, tenant_id nullable for admin, role, username, password_hash, status, timestamps)
+- `tenants` (id, client_name, linux_user, base_path, status, timestamps)
+- `auth_factors` (user_id, type: totp|webauthn, secret/public_key metadata, enabled)
+- `sessions` (user_id, token metadata, expiry, ip/ua)
+- `sftp_settings` (tenant_id, password_auth_enabled, last_password_rotation_at)
+- `ssh_keys` (tenant_id, label, key_body, fingerprint, created_at)
+- `sites` (tenant_id, name, path/config metadata)
+- `domains` (site_id, hostname, dns_status, active)
+- `feature_toggles` (tenant_id, feature_name, enabled, limit_value optional)
+- `email_forward_rules` (tenant_id/domain_id, source, destination, enabled)
+- `jobs` (type, actor, tenant_id, payload, status, started_at, finished_at, error)
+- `audit_logs` (actor_id, actor_role, tenant_id, action, target, result, metadata, created_at)
+
+## 11. API Requirements (Minimum Surface)
+
+- Auth:
+  - `POST /api/auth/login`
+  - `POST /api/auth/login/passkey/finish`
+  - `POST /api/auth/logout`
+  - `POST /api/auth/mfa/totp/enroll|verify`
+  - `POST /api/auth/mfa/passkey/register/begin|finish`
+- Client account:
+  - `GET /api/me`
+  - `POST /api/me/password`
+  - `POST /api/me/sftp/password`
+  - `POST /api/me/sftp/password-auth-toggle`
+  - `GET|POST /api/me/ssh-keys`
+  - `DELETE /api/me/ssh-keys/:keyId`
+- Sites/domains:
+  - `GET|POST /api/me/sites`
+  - `GET|POST|DELETE /api/me/sites/:siteId/domains`
+  - `GET /api/me/domains/:domainId/dns-status`
+- Email forwarding:
+  - `GET|POST|PATCH|DELETE /api/me/email-forwarding-rules`
+- Admin:
+  - `POST /api/admin/tenants`
+  - `GET|PATCH /api/admin/tenants/:tenantId/features`
+  - `POST /api/admin/impersonation/start`
+  - `POST /api/admin/impersonation/stop`
+  - `GET|POST /api/admin/jobs`
+  - `GET /api/admin/jobs/:jobId`
+  - `GET /api/admin/audit-logs`
+
+## 12. Job and Audit Requirements
+
+- All infrastructure mutations must be queued as jobs
+- Job states: `pending`, `running`, `succeeded`, `failed`
+- UI must display job status and actionable errors
+- Audit retention policy: 30 days minimum, daily cleanup task
+
+## 13. Acceptance Criteria (v1)
+
+1. Admin can create a client and the full client directory + user + stack is provisioned via one workflow.
+2. Client can log in and enable either/both TOTP and passkey MFA.
+3. Client can rotate SFTP password and toggle password auth without breaking key-based SFTP access.
+4. Client can add/remove SSH keys and changes are reflected in SFTP auth behavior.
+5. Client can add/remove domains and panel updates routing config + redeploys successfully.
+6. DNS misconfiguration displays warnings but does not block domain activation.
+7. Client can manage self-hosted email forwarding rules and mail service reloads safely.
+8. Admin can impersonate a client and actions are clearly audit-logged.
+9. All mutating actions create both job records and audit log entries.
+10. Tenant isolation prevents cross-tenant read/write access.
+
+## 14. Operational Notes
+
+- Use deterministic file rendering/templates for generated config files
+- Keep a backup of previous managed config before apply/reload for fast rollback
+- Use structured logs (JSON) for API and agent
+- Prefer small, explicit agent commands over general-purpose script execution

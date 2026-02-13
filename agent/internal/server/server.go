@@ -1,0 +1,98 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"strings"
+
+	"github.com/emanuele/hostkit/agent/internal/actions"
+)
+
+type Server struct {
+	registry    actions.Registry
+	executor    *actions.Executor
+	sharedToken string
+}
+
+type executeRequest struct {
+	Action  string          `json:"action"`
+	JobID   int64           `json:"job_id"`
+	Payload json.RawMessage `json:"payload"`
+}
+
+type executeResponse struct {
+	Status string `json:"status"`
+	Output string `json:"output"`
+}
+
+func New(registry actions.Registry, sharedToken string) *Server {
+	clientsRoot := os.Getenv("CLIENTS_ROOT")
+	if clientsRoot == "" {
+		clientsRoot = "./tmp/clients"
+	}
+	return &Server{
+		registry:    registry,
+		executor:    actions.NewExecutor(registry, clientsRoot),
+		sharedToken: sharedToken,
+	}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", s.handleHealth)
+	mux.HandleFunc("/actions", s.handleActions)
+	mux.HandleFunc("/v1/execute", s.handleExecute)
+	return mux
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+}
+
+func (s *Server) handleActions(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"allowed_actions": strings.Split(s.registry.String(), ",")})
+}
+
+func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	if !s.isAuthorized(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+
+	var req executeRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	if !s.registry.IsAllowed(req.Action) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "action not allowed"})
+		return
+	}
+
+	output, err := s.executor.Execute(req.Action, req.Payload)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, executeResponse{
+		Status: "ok",
+		Output: output,
+	})
+}
+
+func (s *Server) isAuthorized(r *http.Request) bool {
+	token := strings.TrimSpace(r.Header.Get("X-Agent-Token"))
+	return token != "" && token == s.sharedToken
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}

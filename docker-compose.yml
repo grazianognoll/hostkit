@@ -1,0 +1,64 @@
+services:
+  agent:
+    image: golang:1.25
+    working_dir: /workspace
+    command: >
+      sh -c "mkdir -p /workspace/tmp/clients &&
+             cd /workspace/agent &&
+             go run ./cmd/agent"
+    environment:
+      AGENT_ADDR: ":8081"
+      AGENT_SHARED_TOKEN: "dev-agent-token"
+      CLIENTS_ROOT: "/workspace/tmp/clients"
+    ports:
+      - "8081:8081"
+    volumes:
+      - ./:/workspace
+      - gomodcache:/go/pkg/mod
+      - gocache:/root/.cache/go-build
+
+  backend:
+    image: golang:1.25
+    working_dir: /workspace
+    command: >
+      sh -c "mkdir -p /workspace/tmp/data &&
+             cd /workspace/backend &&
+             go run ./cmd/migrate --dsn /workspace/tmp/data/hostkit.db --migrations /workspace/backend/migrations &&
+             go run ./cmd/seed --dsn /workspace/tmp/data/hostkit.db --username admin --password-hash 'dev-sha256:240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9' &&
+             go run ./cmd/api"
+    environment:
+      API_ADDR: ":8080"
+      DB_DSN: "/workspace/tmp/data/hostkit.db"
+      COOKIE_INSECURE: "1"
+      AGENT_URL: "http://agent:8081"
+      AGENT_SHARED_TOKEN: "dev-agent-token"
+      WEBAUTHN_RPID: "localhost"
+      WEBAUTHN_ORIGIN: "http://localhost:3000"
+      WEBAUTHN_DISPLAY_NAME: "HostKit Local"
+    ports:
+      - "8080:8080"
+    depends_on:
+      - agent
+    volumes:
+      - ./:/workspace
+      - gomodcache:/go/pkg/mod
+      - gocache:/root/.cache/go-build
+
+  frontend:
+    image: node:22
+    working_dir: /workspace/frontend
+    command: sh -c "npm install && npm run dev -- --hostname 0.0.0.0 --port 3000"
+    environment:
+      NEXT_PUBLIC_API_BASE: "http://localhost:8080"
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    volumes:
+      - ./:/workspace
+      - node_modules:/workspace/frontend/node_modules
+
+volumes:
+  gomodcache:
+  gocache:
+  node_modules:

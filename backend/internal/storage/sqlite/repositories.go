@@ -1,0 +1,745 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"github.com/emanuele/hostkit/backend/internal/storage/repository"
+)
+
+var errNotImplemented = errors.New("not implemented")
+
+func (r *userRepository) Create(ctx context.Context, user repository.User) (repository.User, error) {
+	res, err := r.db.ExecContext(ctx, `
+	INSERT INTO users (tenant_id, role, username, password_hash, status, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+	`, nullableInt64(user.TenantID), user.Role, user.Username, user.PasswordHash, user.Status)
+	if err != nil {
+		return repository.User{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return repository.User{}, err
+	}
+	return r.ByID(ctx, id)
+}
+
+func (r *userRepository) Update(ctx context.Context, user repository.User) (repository.User, error) {
+	_, err := r.db.ExecContext(ctx, `
+	UPDATE users
+	SET tenant_id = ?, role = ?, username = ?, password_hash = ?, status = ?, updated_at = CURRENT_TIMESTAMP
+	WHERE id = ?
+	`, nullableInt64(user.TenantID), user.Role, user.Username, user.PasswordHash, user.Status, user.ID)
+	if err != nil {
+		return repository.User{}, err
+	}
+	return r.ByID(ctx, user.ID)
+}
+
+func (r *userRepository) ByID(ctx context.Context, id int64) (repository.User, error) {
+	row := r.db.QueryRowContext(ctx, `
+	SELECT id, tenant_id, role, username, password_hash, status, created_at, updated_at
+	FROM users
+	WHERE id = ?
+	`, id)
+	return scanUser(row)
+}
+
+func (r *userRepository) ByUsername(ctx context.Context, username string) (repository.User, error) {
+	row := r.db.QueryRowContext(ctx, `
+	SELECT id, tenant_id, role, username, password_hash, status, created_at, updated_at
+	FROM users
+	WHERE username = ?
+	`, username)
+	return scanUser(row)
+}
+
+func (r *tenantRepository) Create(context.Context, repository.Tenant) (repository.Tenant, error) {
+	return repository.Tenant{}, errNotImplemented
+}
+
+func (r *tenantRepository) Update(context.Context, repository.Tenant) (repository.Tenant, error) {
+	return repository.Tenant{}, errNotImplemented
+}
+
+func (r *tenantRepository) ByID(ctx context.Context, id int64) (repository.Tenant, error) {
+	row := r.db.QueryRowContext(ctx, `
+	SELECT id, client_name, linux_user, base_path, status, created_at, updated_at
+	FROM tenants WHERE id = ?`, id)
+	return scanTenant(row)
+}
+
+func (r *tenantRepository) ByClientName(context.Context, string) (repository.Tenant, error) {
+	return repository.Tenant{}, errNotImplemented
+}
+
+func (r *tenantRepository) List(context.Context) ([]repository.Tenant, error) {
+	return nil, errNotImplemented
+}
+
+func (r *sessionRepository) Create(ctx context.Context, session repository.Session) (repository.Session, error) {
+	res, err := r.db.ExecContext(ctx, `
+	INSERT INTO sessions (user_id, token_id, csrf_token, expires_at, last_seen_at, remote_addr, user_agent, impersonate, created_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+	`, session.UserID, session.TokenID, session.CSRFToken, session.ExpiresAt.UTC(), session.LastSeenAt.UTC(),
+		session.RemoteAddr, session.UserAgent, boolToInt(session.Impersonate))
+	if err != nil {
+		return repository.Session{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return repository.Session{}, err
+	}
+	row := r.db.QueryRowContext(ctx, `
+	SELECT id, user_id, token_id, csrf_token, expires_at, last_seen_at, created_at, remote_addr, user_agent, impersonate
+	FROM sessions WHERE id = ?`, id)
+	return scanSession(row)
+}
+
+func (r *sessionRepository) ByTokenID(ctx context.Context, tokenID string) (repository.Session, error) {
+	row := r.db.QueryRowContext(ctx, `
+	SELECT id, user_id, token_id, csrf_token, expires_at, last_seen_at, created_at, remote_addr, user_agent, impersonate
+	FROM sessions
+	WHERE token_id = ?`, tokenID)
+	return scanSession(row)
+}
+
+func (r *sessionRepository) TouchByTokenID(ctx context.Context, tokenID string) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE sessions SET last_seen_at = CURRENT_TIMESTAMP WHERE token_id = ?`, tokenID)
+	return err
+}
+
+func (r *sessionRepository) DeleteByTokenID(ctx context.Context, tokenID string) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_id = ?`, tokenID)
+	return err
+}
+
+func (r *sessionRepository) DeleteExpired(ctx context.Context) (int64, error) {
+	res, err := r.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= CURRENT_TIMESTAMP`)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func (r *authFactorRepository) Create(ctx context.Context, factor repository.AuthFactor) (repository.AuthFactor, error) {
+	res, err := r.db.ExecContext(ctx, `
+	INSERT INTO auth_factors (user_id, type, secret, public_key, enabled, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+	`, factor.UserID, factor.Type, nullableString(factor.Secret), nullableString(factor.PublicKey), boolToInt(factor.Enabled))
+	if err != nil {
+		return repository.AuthFactor{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return repository.AuthFactor{}, err
+	}
+	return r.ByID(ctx, id)
+}
+
+func (r *authFactorRepository) ByID(ctx context.Context, id int64) (repository.AuthFactor, error) {
+	row := r.db.QueryRowContext(ctx, `
+	SELECT id, user_id, type, secret, public_key, enabled, created_at, updated_at
+	FROM auth_factors WHERE id = ?`, id)
+	return scanAuthFactor(row)
+}
+
+func (r *authFactorRepository) ListByUserID(ctx context.Context, userID int64) ([]repository.AuthFactor, error) {
+	rows, err := r.db.QueryContext(ctx, `
+	SELECT id, user_id, type, secret, public_key, enabled, created_at, updated_at
+	FROM auth_factors
+	WHERE user_id = ?
+	ORDER BY id DESC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []repository.AuthFactor
+	for rows.Next() {
+		factor, err := scanAuthFactor(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, factor)
+	}
+	return out, rows.Err()
+}
+
+func (r *authFactorRepository) SetEnabled(ctx context.Context, id int64, enabled bool) error {
+	_, err := r.db.ExecContext(ctx, `
+	UPDATE auth_factors
+	SET enabled = ?, updated_at = CURRENT_TIMESTAMP
+	WHERE id = ?`, boolToInt(enabled), id)
+	return err
+}
+
+func (r *sftpSettingRepository) ByTenantID(ctx context.Context, tenantID int64) (repository.SFTPSetting, error) {
+	row := r.db.QueryRowContext(ctx, `
+	SELECT id, tenant_id, password_auth_enabled, last_password_rotation_at, updated_at
+	FROM sftp_settings
+	WHERE tenant_id = ?`, tenantID)
+	return scanSFTPSetting(row)
+}
+
+func (r *sftpSettingRepository) Upsert(ctx context.Context, item repository.SFTPSetting) (repository.SFTPSetting, error) {
+	_, err := r.db.ExecContext(ctx, `
+	INSERT INTO sftp_settings (tenant_id, password_auth_enabled, last_password_rotation_at, updated_at)
+	VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+	ON CONFLICT(tenant_id) DO UPDATE SET
+		password_auth_enabled = excluded.password_auth_enabled,
+		last_password_rotation_at = excluded.last_password_rotation_at,
+		updated_at = CURRENT_TIMESTAMP
+	`, item.TenantID, boolToInt(item.PasswordAuthEnabled), nullableTime(item.LastPasswordRotationAt))
+	if err != nil {
+		return repository.SFTPSetting{}, err
+	}
+	return r.ByTenantID(ctx, item.TenantID)
+}
+
+func (r *sshKeyRepository) Create(ctx context.Context, item repository.SSHKey) (repository.SSHKey, error) {
+	res, err := r.db.ExecContext(ctx, `
+	INSERT INTO ssh_keys (tenant_id, label, key_body, fingerprint, created_at)
+	VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+	`, item.TenantID, item.Label, item.KeyBody, item.Fingerprint)
+	if err != nil {
+		return repository.SSHKey{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return repository.SSHKey{}, err
+	}
+	return r.ByID(ctx, id)
+}
+
+func (r *sshKeyRepository) ByID(ctx context.Context, id int64) (repository.SSHKey, error) {
+	row := r.db.QueryRowContext(ctx, `
+	SELECT id, tenant_id, label, key_body, fingerprint, created_at
+	FROM ssh_keys WHERE id = ?`, id)
+	return scanSSHKey(row)
+}
+
+func (r *sshKeyRepository) DeleteByID(ctx context.Context, id int64) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM ssh_keys WHERE id = ?`, id)
+	return err
+}
+
+func (r *sshKeyRepository) ListByTenantID(ctx context.Context, tenantID int64) ([]repository.SSHKey, error) {
+	rows, err := r.db.QueryContext(ctx, `
+	SELECT id, tenant_id, label, key_body, fingerprint, created_at
+	FROM ssh_keys
+	WHERE tenant_id = ?
+	ORDER BY id DESC`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []repository.SSHKey
+	for rows.Next() {
+		item, err := scanSSHKey(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (r *siteRepository) Create(ctx context.Context, item repository.Site) (repository.Site, error) {
+	if item.Path == "" {
+		item.Path = "/public/www"
+	}
+	if item.Metadata == "" {
+		item.Metadata = "{}"
+	}
+	res, err := r.db.ExecContext(ctx, `
+	INSERT INTO sites (tenant_id, name, path, metadata, created_at, updated_at)
+	VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+	`, item.TenantID, item.Name, item.Path, item.Metadata)
+	if err != nil {
+		return repository.Site{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return repository.Site{}, err
+	}
+	return r.ByID(ctx, id)
+}
+
+func (r *siteRepository) ByID(ctx context.Context, id int64) (repository.Site, error) {
+	row := r.db.QueryRowContext(ctx, `
+	SELECT id, tenant_id, name, path, metadata, created_at, updated_at
+	FROM sites
+	WHERE id = ?`, id)
+	return scanSite(row)
+}
+
+func (r *siteRepository) ListByTenantID(ctx context.Context, tenantID int64) ([]repository.Site, error) {
+	rows, err := r.db.QueryContext(ctx, `
+	SELECT id, tenant_id, name, path, metadata, created_at, updated_at
+	FROM sites
+	WHERE tenant_id = ?
+	ORDER BY id DESC`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []repository.Site
+	for rows.Next() {
+		item, err := scanSite(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (r *domainRepository) Create(ctx context.Context, item repository.Domain) (repository.Domain, error) {
+	res, err := r.db.ExecContext(ctx, `
+	INSERT INTO domains (site_id, hostname, dns_status, active, created_at, updated_at)
+	VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+	`, item.SiteID, item.Hostname, item.DNSStatus, boolToInt(item.Active))
+	if err != nil {
+		return repository.Domain{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return repository.Domain{}, err
+	}
+	return r.ByID(ctx, id)
+}
+
+func (r *domainRepository) ByID(ctx context.Context, id int64) (repository.Domain, error) {
+	row := r.db.QueryRowContext(ctx, `
+	SELECT id, site_id, hostname, dns_status, active, created_at, updated_at
+	FROM domains
+	WHERE id = ?`, id)
+	return scanDomain(row)
+}
+
+func (r *domainRepository) ListBySiteID(ctx context.Context, siteID int64) ([]repository.Domain, error) {
+	rows, err := r.db.QueryContext(ctx, `
+	SELECT id, site_id, hostname, dns_status, active, created_at, updated_at
+	FROM domains
+	WHERE site_id = ?
+	ORDER BY id DESC`, siteID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []repository.Domain
+	for rows.Next() {
+		item, err := scanDomain(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (r *domainRepository) DeleteByID(ctx context.Context, id int64) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM domains WHERE id = ?`, id)
+	return err
+}
+
+func (r *domainRepository) UpdateDNSStatus(ctx context.Context, id int64, status string) error {
+	_, err := r.db.ExecContext(ctx, `
+	UPDATE domains
+	SET dns_status = ?, updated_at = CURRENT_TIMESTAMP
+	WHERE id = ?`, status, id)
+	return err
+}
+
+func (r *emailForwardRuleRepository) Create(ctx context.Context, item repository.EmailForwardRule) (repository.EmailForwardRule, error) {
+	res, err := r.db.ExecContext(ctx, `
+	INSERT INTO email_forward_rules (tenant_id, domain_id, source, destination, enabled, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+	`, item.TenantID, nullableInt64(item.DomainID), item.Source, item.Destination, boolToInt(item.Enabled))
+	if err != nil {
+		return repository.EmailForwardRule{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return repository.EmailForwardRule{}, err
+	}
+	return r.ByID(ctx, id)
+}
+
+func (r *emailForwardRuleRepository) ByID(ctx context.Context, id int64) (repository.EmailForwardRule, error) {
+	row := r.db.QueryRowContext(ctx, `
+	SELECT id, tenant_id, domain_id, source, destination, enabled, created_at, updated_at
+	FROM email_forward_rules
+	WHERE id = ?`, id)
+	return scanEmailForwardRule(row)
+}
+
+func (r *emailForwardRuleRepository) Update(ctx context.Context, item repository.EmailForwardRule) (repository.EmailForwardRule, error) {
+	_, err := r.db.ExecContext(ctx, `
+	UPDATE email_forward_rules
+	SET domain_id = ?, source = ?, destination = ?, enabled = ?, updated_at = CURRENT_TIMESTAMP
+	WHERE id = ?`, nullableInt64(item.DomainID), item.Source, item.Destination, boolToInt(item.Enabled), item.ID)
+	if err != nil {
+		return repository.EmailForwardRule{}, err
+	}
+	return r.ByID(ctx, item.ID)
+}
+
+func (r *emailForwardRuleRepository) DeleteByID(ctx context.Context, id int64) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM email_forward_rules WHERE id = ?`, id)
+	return err
+}
+
+func (r *emailForwardRuleRepository) ListByTenantID(ctx context.Context, tenantID int64) ([]repository.EmailForwardRule, error) {
+	rows, err := r.db.QueryContext(ctx, `
+	SELECT id, tenant_id, domain_id, source, destination, enabled, created_at, updated_at
+	FROM email_forward_rules
+	WHERE tenant_id = ?
+	ORDER BY id DESC`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []repository.EmailForwardRule
+	for rows.Next() {
+		item, err := scanEmailForwardRule(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (r *jobRepository) Create(ctx context.Context, job repository.Job) (repository.Job, error) {
+	maxAttempts := job.MaxAttempts
+	if maxAttempts < 1 {
+		maxAttempts = 3
+	}
+	res, err := r.db.ExecContext(ctx, `
+	INSERT INTO jobs (type, attempts, max_attempts, actor_id, tenant_id, payload, status, next_run_at, started_at, finished_at, error, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+	`, job.Type, job.Attempts, maxAttempts, job.ActorID, nullableInt64(job.TenantID), job.Payload, job.Status, nullableTime(job.NextRunAt), nullableTime(job.StartedAt), nullableTime(job.FinishedAt), nullableString(job.Error))
+	if err != nil {
+		return repository.Job{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return repository.Job{}, err
+	}
+	return r.ByID(ctx, id)
+}
+
+func (r *jobRepository) ByID(ctx context.Context, id int64) (repository.Job, error) {
+	row := r.db.QueryRowContext(ctx, `
+	SELECT id, type, attempts, max_attempts, actor_id, tenant_id, payload, status, next_run_at, started_at, finished_at, error, created_at, updated_at
+	FROM jobs WHERE id = ?`, id)
+	return scanJob(row)
+}
+
+func (r *jobRepository) ClaimNextPending(ctx context.Context) (repository.Job, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return repository.Job{}, err
+	}
+	defer tx.Rollback()
+
+	row := tx.QueryRowContext(ctx, `
+	SELECT id, type, attempts, max_attempts, actor_id, tenant_id, payload, status, next_run_at, started_at, finished_at, error, created_at, updated_at
+	FROM jobs
+	WHERE status = 'pending' AND next_run_at <= CURRENT_TIMESTAMP
+	ORDER BY id ASC
+	LIMIT 1`)
+
+	job, err := scanJob(row)
+	if err != nil {
+		return repository.Job{}, err
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+	UPDATE jobs
+	SET status = ?, started_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+	WHERE id = ?`, repository.JobRunning, job.ID); err != nil {
+		return repository.Job{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return repository.Job{}, err
+	}
+	job.Status = repository.JobRunning
+	now := time.Now().UTC()
+	job.StartedAt = &now
+	return job, nil
+}
+
+func (r *jobRepository) UpdateStatus(ctx context.Context, id int64, status repository.JobStatus, errMsg *string) error {
+	_, err := r.db.ExecContext(ctx, `
+	UPDATE jobs
+	SET status = ?, error = ?, finished_at = CASE WHEN ? IN ('succeeded', 'failed') THEN CURRENT_TIMESTAMP ELSE finished_at END, updated_at = CURRENT_TIMESTAMP
+	WHERE id = ?`, status, nullableString(errMsg), status, id)
+	return err
+}
+
+func (r *jobRepository) MarkRetry(ctx context.Context, id int64, attempt int, delay time.Duration, errMsg *string) error {
+	next := time.Now().UTC().Add(delay)
+	_, err := r.db.ExecContext(ctx, `
+	UPDATE jobs
+	SET status = ?, attempts = ?, next_run_at = ?, error = ?, updated_at = CURRENT_TIMESTAMP
+	WHERE id = ?`, repository.JobPending, attempt, next, nullableString(errMsg), id)
+	return err
+}
+
+func (r *jobRepository) ListRecent(ctx context.Context, limit int) ([]repository.Job, error) {
+	rows, err := r.db.QueryContext(ctx, `
+	SELECT id, type, attempts, max_attempts, actor_id, tenant_id, payload, status, next_run_at, started_at, finished_at, error, created_at, updated_at
+	FROM jobs
+	ORDER BY id DESC
+	LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []repository.Job
+	for rows.Next() {
+		job, err := scanJob(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, job)
+	}
+	return out, rows.Err()
+}
+
+func (r *auditLogRepository) Create(ctx context.Context, entry repository.AuditLog) (repository.AuditLog, error) {
+	res, err := r.db.ExecContext(ctx, `
+	INSERT INTO audit_logs (actor_id, actor_role, tenant_id, action, target, result, metadata, created_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+	`, entry.ActorID, entry.ActorRole, nullableInt64(entry.TenantID), entry.Action, entry.Target, entry.Result, entry.Metadata)
+	if err != nil {
+		return repository.AuditLog{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return repository.AuditLog{}, err
+	}
+	row := r.db.QueryRowContext(ctx, `
+	SELECT id, actor_id, actor_role, tenant_id, action, target, result, metadata, created_at
+	FROM audit_logs WHERE id = ?`, id)
+	return scanAuditLog(row)
+}
+
+func (r *auditLogRepository) ListRecent(ctx context.Context, limit int) ([]repository.AuditLog, error) {
+	rows, err := r.db.QueryContext(ctx, `
+	SELECT id, actor_id, actor_role, tenant_id, action, target, result, metadata, created_at
+	FROM audit_logs
+	ORDER BY id DESC
+	LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []repository.AuditLog
+	for rows.Next() {
+		entry, err := scanAuditLog(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, entry)
+	}
+	return out, rows.Err()
+}
+
+func (r *auditLogRepository) DeleteOlderThanDays(ctx context.Context, days int) (int64, error) {
+	res, err := r.db.ExecContext(ctx, `
+	DELETE FROM audit_logs
+	WHERE created_at < datetime('now', '-' || ? || ' day')
+	`, days)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func scanUser(scanner interface{ Scan(dest ...any) error }) (repository.User, error) {
+	var user repository.User
+	var role string
+	var tenantID sql.NullInt64
+	if err := scanner.Scan(&user.ID, &tenantID, &role, &user.Username, &user.PasswordHash, &user.Status, &user.CreatedAt, &user.UpdatedAt); err != nil {
+		return repository.User{}, err
+	}
+	if tenantID.Valid {
+		user.TenantID = &tenantID.Int64
+	}
+	user.Role = repository.Role(role)
+	return user, nil
+}
+
+func scanTenant(scanner interface{ Scan(dest ...any) error }) (repository.Tenant, error) {
+	var item repository.Tenant
+	if err := scanner.Scan(&item.ID, &item.ClientName, &item.LinuxUser, &item.BasePath, &item.Status, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		return repository.Tenant{}, err
+	}
+	return item, nil
+}
+
+func scanSession(scanner interface{ Scan(dest ...any) error }) (repository.Session, error) {
+	var session repository.Session
+	var impersonate int
+	if err := scanner.Scan(&session.ID, &session.UserID, &session.TokenID, &session.CSRFToken, &session.ExpiresAt, &session.LastSeenAt, &session.CreatedAt, &session.RemoteAddr, &session.UserAgent, &impersonate); err != nil {
+		return repository.Session{}, err
+	}
+	session.Impersonate = impersonate == 1
+	return session, nil
+}
+
+func scanAuthFactor(scanner interface{ Scan(dest ...any) error }) (repository.AuthFactor, error) {
+	var factor repository.AuthFactor
+	var secret sql.NullString
+	var publicKey sql.NullString
+	var enabled int
+	if err := scanner.Scan(&factor.ID, &factor.UserID, &factor.Type, &secret, &publicKey, &enabled, &factor.CreatedAt, &factor.UpdatedAt); err != nil {
+		return repository.AuthFactor{}, err
+	}
+	if secret.Valid {
+		factor.Secret = &secret.String
+	}
+	if publicKey.Valid {
+		factor.PublicKey = &publicKey.String
+	}
+	factor.Enabled = enabled == 1
+	return factor, nil
+}
+
+func scanAuditLog(scanner interface{ Scan(dest ...any) error }) (repository.AuditLog, error) {
+	var logEntry repository.AuditLog
+	var actorRole string
+	var tenantID sql.NullInt64
+	if err := scanner.Scan(&logEntry.ID, &logEntry.ActorID, &actorRole, &tenantID, &logEntry.Action, &logEntry.Target, &logEntry.Result, &logEntry.Metadata, &logEntry.CreatedAt); err != nil {
+		return repository.AuditLog{}, err
+	}
+	logEntry.ActorRole = repository.Role(actorRole)
+	if tenantID.Valid {
+		logEntry.TenantID = &tenantID.Int64
+	}
+	return logEntry, nil
+}
+
+func scanSFTPSetting(scanner interface{ Scan(dest ...any) error }) (repository.SFTPSetting, error) {
+	var item repository.SFTPSetting
+	var enabled int
+	var lastRotation sql.NullTime
+	if err := scanner.Scan(&item.ID, &item.TenantID, &enabled, &lastRotation, &item.UpdatedAt); err != nil {
+		return repository.SFTPSetting{}, err
+	}
+	item.PasswordAuthEnabled = enabled == 1
+	if lastRotation.Valid {
+		t := lastRotation.Time
+		item.LastPasswordRotationAt = &t
+	}
+	return item, nil
+}
+
+func scanSSHKey(scanner interface{ Scan(dest ...any) error }) (repository.SSHKey, error) {
+	var item repository.SSHKey
+	if err := scanner.Scan(&item.ID, &item.TenantID, &item.Label, &item.KeyBody, &item.Fingerprint, &item.CreatedAt); err != nil {
+		return repository.SSHKey{}, err
+	}
+	return item, nil
+}
+
+func scanSite(scanner interface{ Scan(dest ...any) error }) (repository.Site, error) {
+	var item repository.Site
+	if err := scanner.Scan(&item.ID, &item.TenantID, &item.Name, &item.Path, &item.Metadata, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		return repository.Site{}, err
+	}
+	return item, nil
+}
+
+func scanDomain(scanner interface{ Scan(dest ...any) error }) (repository.Domain, error) {
+	var item repository.Domain
+	var active int
+	if err := scanner.Scan(&item.ID, &item.SiteID, &item.Hostname, &item.DNSStatus, &active, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		return repository.Domain{}, err
+	}
+	item.Active = active == 1
+	return item, nil
+}
+
+func scanEmailForwardRule(scanner interface{ Scan(dest ...any) error }) (repository.EmailForwardRule, error) {
+	var item repository.EmailForwardRule
+	var domainID sql.NullInt64
+	var enabled int
+	if err := scanner.Scan(&item.ID, &item.TenantID, &domainID, &item.Source, &item.Destination, &enabled, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		return repository.EmailForwardRule{}, err
+	}
+	if domainID.Valid {
+		item.DomainID = &domainID.Int64
+	}
+	item.Enabled = enabled == 1
+	return item, nil
+}
+
+func scanJob(scanner interface{ Scan(dest ...any) error }) (repository.Job, error) {
+	var job repository.Job
+	var status string
+	var tenantID sql.NullInt64
+	var nextRunAt sql.NullTime
+	var startedAt sql.NullTime
+	var finishedAt sql.NullTime
+	var errMsg sql.NullString
+	if err := scanner.Scan(&job.ID, &job.Type, &job.Attempts, &job.MaxAttempts, &job.ActorID, &tenantID, &job.Payload, &status, &nextRunAt, &startedAt, &finishedAt, &errMsg, &job.CreatedAt, &job.UpdatedAt); err != nil {
+		return repository.Job{}, err
+	}
+	job.Status = repository.JobStatus(status)
+	if tenantID.Valid {
+		job.TenantID = &tenantID.Int64
+	}
+	if nextRunAt.Valid {
+		t := nextRunAt.Time
+		job.NextRunAt = &t
+	}
+	if startedAt.Valid {
+		t := startedAt.Time
+		job.StartedAt = &t
+	}
+	if finishedAt.Valid {
+		t := finishedAt.Time
+		job.FinishedAt = &t
+	}
+	if errMsg.Valid {
+		job.Error = &errMsg.String
+	}
+	return job, nil
+}
+
+func nullableInt64(value *int64) any {
+	if value == nil {
+		return nil
+	}
+	return *value
+}
+
+func nullableString(value *string) any {
+	if value == nil {
+		return nil
+	}
+	return *value
+}
+
+func nullableTime(value *time.Time) any {
+	if value == nil {
+		return nil
+	}
+	return value.UTC()
+}
+
+func boolToInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}

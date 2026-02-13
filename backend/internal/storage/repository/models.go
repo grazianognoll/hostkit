@@ -1,0 +1,141 @@
+package repository
+
+import "time"
+
+type Role string
+
+const (
+	RoleAdmin  Role = "admin"
+	RoleClient Role = "client"
+)
+
+type User struct {
+	ID           int64
+	TenantID     *int64
+	Role         Role
+	Username     string
+	PasswordHash string
+	Status       string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+type Tenant struct {
+	ID         int64
+	ClientName string
+	LinuxUser  string
+	BasePath   string
+	Status     string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+type Session struct {
+	ID          int64
+	UserID      int64
+	TokenID     string
+	CSRFToken   string
+	ExpiresAt   time.Time
+	LastSeenAt  time.Time
+	CreatedAt   time.Time
+	RemoteAddr  string
+	UserAgent   string
+	Impersonate bool
+}
+
+type AuthFactor struct {
+	ID        int64
+	UserID    int64
+	Type      string
+	Secret    *string
+	PublicKey *string
+	Enabled   bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type SFTPSetting struct {
+	ID                     int64
+	TenantID               int64
+	PasswordAuthEnabled    bool
+	LastPasswordRotationAt *time.Time
+	UpdatedAt              time.Time
+}
+
+type SSHKey struct {
+	ID          int64
+	TenantID    int64
+	Label       string
+	KeyBody     string
+	Fingerprint string
+	CreatedAt   time.Time
+}
+
+type Site struct {
+	ID        int64
+	TenantID  int64
+	Name      string
+	Path      string
+	Metadata  string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type Domain struct {
+	ID        int64
+	SiteID    int64
+	Hostname  string
+	DNSStatus string
+	Active    bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type EmailForwardRule struct {
+	ID          int64
+	TenantID    int64
+	DomainID    *int64
+	Source      string
+	Destination string
+	Enabled     bool
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type JobStatus string
+
+const (
+	JobPending   JobStatus = "pending"
+	JobRunning   JobStatus = "running"
+	JobSucceeded JobStatus = "succeeded"
+	JobFailed    JobStatus = "failed"
+)
+
+type Job struct {
+	ID          int64
+	Type        string
+	Attempts    int
+	MaxAttempts int
+	ActorID     int64
+	TenantID    *int64
+	Payload     string
+	Status      JobStatus
+	NextRunAt   *time.Time
+	StartedAt   *time.Time
+	FinishedAt  *time.Time
+	Error       *string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type AuditLog struct {
+	ID        int64
+	ActorID   int64
+	ActorRole Role
+	TenantID  *int64
+	Action    string
+	Target    string
+	Result    string
+	Metadata  string
+	CreatedAt time.Time
+}
