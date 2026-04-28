@@ -1,7 +1,7 @@
 package main
 
 import (
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 
@@ -10,15 +10,18 @@ import (
 )
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+
 	addr := envOrDefault("AGENT_ADDR", ":8081")
 	sharedToken := envOrDefault("AGENT_SHARED_TOKEN", "dev-agent-token")
 
 	registry := actions.NewRegistry()
 	srv := server.New(registry, sharedToken)
 
-	log.Printf("hostkit-agent listening on %s", addr)
+	slog.Info("hostkit-agent listening", "addr", addr)
 	if err := http.ListenAndServe(addr, srv.Handler()); err != nil {
-		log.Fatal(err)
+		slog.Error("server stopped", "error", err)
+		os.Exit(1)
 	}
 }
 

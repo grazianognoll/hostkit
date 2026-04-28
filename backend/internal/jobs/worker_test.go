@@ -4,8 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -50,7 +49,7 @@ func TestWorkerProcessesSuccess(t *testing.T) {
 		t.Fatalf("create job: %v", err)
 	}
 
-	worker := NewWorker(store, agentclient.New(agentSrv.URL, "token"), log.New(io.Discard, "", 0))
+	worker := NewWorker(store, agentclient.New(agentSrv.URL, "token"), slog.Default())
 	if err := worker.ProcessOnce(context.Background()); err != nil {
 		t.Fatalf("process once: %v", err)
 	}
@@ -93,7 +92,7 @@ func TestWorkerRetriesOnFailure(t *testing.T) {
 		t.Fatalf("create job: %v", err)
 	}
 
-	worker := NewWorker(store, agentclient.New(agentSrv.URL, "token"), log.New(io.Discard, "", 0))
+	worker := NewWorker(store, agentclient.New(agentSrv.URL, "token"), slog.Default())
 	if err := worker.ProcessOnce(context.Background()); err != nil {
 		t.Fatalf("process once: %v", err)
 	}

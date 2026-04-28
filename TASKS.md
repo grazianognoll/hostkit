@@ -85,31 +85,45 @@ Status legend:
 
 ## Milestone 6 - Admin Provisioning + Feature Toggles
 
-- [ ] Implement admin create-tenant API
-- [ ] Implement Linux user creation in `sftpusers` via agent
-- [ ] Implement client directory scaffolding (`/srv/clients/$CLIENTNAME`)
-- [ ] Implement baseline file templates (`compose.yml`, nginx config, ssh dir)
-- [ ] Implement first deploy/start stack action
-- [ ] Implement feature toggles API (PHP/Node/MySQL/email forwarding)
-- [ ] Implement limits API (CPU/RAM/storage/site/domain)
-- [ ] Build admin tenant provisioning UI
-- [ ] Build admin feature toggles UI
-- [ ] Implement admin impersonation start/stop flows
-- [ ] Add explicit impersonation audit markers
-- [ ] Add integration tests for end-to-end tenant provisioning
+- [x] Implement admin create-tenant API
+- [x] Implement Linux user creation in `sftpusers` via agent
+- [x] Implement client directory scaffolding (`/srv/clients/$CLIENTNAME`)
+- [x] Implement baseline file templates (`compose.yml`, nginx config, ssh dir)
+- [x] Implement first deploy/start stack action
+- [x] Implement feature toggles API (PHP/Node/MySQL/email forwarding)
+- [x] Implement limits API (CPU/RAM/storage/site/domain)
+- [x] Build admin tenant provisioning UI
+- [x] Build admin feature toggles UI
+- [x] Implement admin impersonation start/stop flows
+- [x] Add explicit impersonation audit markers
+- [x] Add integration tests for end-to-end tenant provisioning
 
 ## Milestone 7 - Hardening and Release
 
-- [ ] Add 30-day audit log retention cleanup job
-- [ ] Add structured logging standard (API + agent)
-- [ ] Add health checks and readiness endpoints
-- [ ] Run security hardening checklist (auth, sessions, agent, file writes)
-- [ ] Add backup/restore docs for DB and managed config files
-- [ ] Add rollback drill procedure and test it in staging
-- [ ] Finalize API documentation
-- [ ] Finalize operator runbook (`docs/RUNBOOK.md`)
+- [x] Add 30-day audit log retention cleanup job
+- [x] Add structured logging standard (API + agent)
+- [x] Add health checks and readiness endpoints
+- [x] Run security hardening checklist (auth, sessions, agent, file writes)
+- [x] Add backup/restore docs for DB and managed config files
+- [x] Add rollback drill procedure and test it in staging
+- [x] Finalize API documentation
+- [x] Finalize operator runbook (`docs/RUNBOOK.md`)
 - [ ] Execute full acceptance test pass from `SPEC.md`
 - [ ] Tag and document `v1.0.0` release
+
+## Mailcow Integration
+
+- [x] Implement mailcow HTTP client (`agent/internal/mailcow/client.go`)
+- [x] Add mailcow client unit tests against mock server
+- [x] Add 6 mailcow agent actions (add/delete domain, add/edit/delete mailbox, sync aliases)
+- [x] Add mailcow_domains and mailcow_mailboxes tables + repository layer
+- [x] Add mailcow domain and mailbox CRUD API endpoints (feature-toggle gated)
+- [x] Add forwarding rule branch: mailcow_sync_aliases when feature enabled
+- [x] Add tenant feature toggle check helper (`tenantHasFeature`, `getTenantLimit`)
+- [x] Build mailcow domains frontend page
+- [x] Build mailcow mailboxes frontend page
+- [x] Add integration tests for mailcow feature gate, CRUD, and forwarding branch
+- [x] Update SPEC.md, API.md, CLAUDE.md with mailcow documentation
 
 ## Cross-Cutting Tasks (Do continuously)
 

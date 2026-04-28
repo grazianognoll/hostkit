@@ -11,7 +11,7 @@ import (
 func TestUpdateDomainRoutingWritesManagedBlock(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	exec := NewExecutor(NewRegistry(), root)
+	exec := NewExecutor(NewRegistry(), root, nil)
 
 	payload, _ := json.Marshal(map[string]any{
 		"tenant_linux_user": "client1",
@@ -39,7 +39,7 @@ func TestUpdateDomainRoutingWritesManagedBlock(t *testing.T) {
 func TestUpdateDomainRoutingRollsBackOnInvalidDomain(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	exec := NewExecutor(NewRegistry(), root)
+	exec := NewExecutor(NewRegistry(), root, nil)
 
 	composePath := filepath.Join(root, "client1", "compose.yml")
 	if err := os.MkdirAll(filepath.Dir(composePath), 0o700); err != nil {
@@ -69,7 +69,7 @@ func TestUpdateDomainRoutingRollsBackOnInvalidDomain(t *testing.T) {
 func TestUpdateMailForwardingRollbackAndRecovery(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	exec := NewExecutor(NewRegistry(), root)
+	exec := NewExecutor(NewRegistry(), root, nil)
 
 	user := "client1"
 	mailDir := filepath.Join(root, user, ".hostkit", "mail")

@@ -35,7 +35,7 @@ func TestExecuteSuccess(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/execute", bytes.NewReader([]byte(`{"action":"create_linux_user","job_id":1,"payload":{}}`)))
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/execute", bytes.NewReader([]byte(`{"action":"create_linux_user","job_id":1,"payload":{"tenant_linux_user":"testuser"}}`)))
 	if err != nil {
 		t.Fatalf("new request: %v", err)
 	}

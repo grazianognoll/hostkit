@@ -18,6 +18,9 @@ type Store interface {
 	EmailForwardRules() EmailForwardRuleRepository
 	Jobs() JobRepository
 	AuditLogs() AuditLogRepository
+	FeatureToggles() FeatureToggleRepository
+	MailcowDomains() MailcowDomainRepository
+	MailcowMailboxes() MailcowMailboxRepository
 }
 
 type UserRepository interface {
@@ -97,4 +100,28 @@ type AuditLogRepository interface {
 	Create(context.Context, AuditLog) (AuditLog, error)
 	ListRecent(context.Context, int) ([]AuditLog, error)
 	DeleteOlderThanDays(context.Context, int) (int64, error)
+}
+
+type FeatureToggleRepository interface {
+	ListByTenantID(context.Context, int64) ([]FeatureToggle, error)
+	Upsert(context.Context, FeatureToggle) (FeatureToggle, error)
+	DeleteByTenantIDAndFeature(context.Context, int64, string) error
+}
+
+type MailcowDomainRepository interface {
+	Create(context.Context, MailcowDomain) (MailcowDomain, error)
+	Update(context.Context, MailcowDomain) (MailcowDomain, error)
+	ByID(context.Context, int64) (MailcowDomain, error)
+	ByDomainName(context.Context, string) (MailcowDomain, error)
+	ListByTenantID(context.Context, int64) ([]MailcowDomain, error)
+	DeleteByID(context.Context, int64) error
+}
+
+type MailcowMailboxRepository interface {
+	Create(context.Context, MailcowMailbox) (MailcowMailbox, error)
+	Update(context.Context, MailcowMailbox) (MailcowMailbox, error)
+	ByID(context.Context, int64) (MailcowMailbox, error)
+	ListByDomainID(context.Context, int64) ([]MailcowMailbox, error)
+	ListByTenantID(context.Context, int64) ([]MailcowMailbox, error)
+	DeleteByID(context.Context, int64) error
 }

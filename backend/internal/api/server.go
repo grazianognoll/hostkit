@@ -46,8 +46,9 @@ type Config struct {
 }
 
 type Server struct {
-	store repository.Store
-	cfg   Config
+	store    repository.Store
+	cfg      Config
+	dbPinger DBPinger
 
 	limiter  *auth.LoginLimiter
 	webauthn *webauthnlib.WebAuthn
@@ -162,6 +163,14 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/admin/ping", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminPing), repository.RoleAdmin)))
 	mux.Handle("/api/admin/jobs", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminJobs), repository.RoleAdmin))))
 	mux.Handle("/api/admin/jobs/", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminJobByID), repository.RoleAdmin)))
+	mux.Handle("/api/admin/tenants", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenants), repository.RoleAdmin))))
+	mux.Handle("/api/admin/tenants/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantFeatures), repository.RoleAdmin))))
+	mux.Handle("/api/admin/impersonation/start", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminImpersonationStart), repository.RoleAdmin))))
+	mux.Handle("/api/admin/impersonation/stop", s.withAuth(s.withCSRF(http.HandlerFunc(s.handleAdminImpersonationStop))))
+	mux.Handle("/api/admin/audit-logs", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminAuditLogs), repository.RoleAdmin)))
+	mux.Handle("/api/admin/mailcow/status", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminMailcowStatus), repository.RoleAdmin)))
+	mux.Handle("/api/me/mailcow/domains", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeMailcowDomains), repository.RoleClient))))
+	mux.Handle("/api/me/mailcow/mailboxes", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeMailcowMailboxes), repository.RoleClient))))
 	mux.Handle("/api/tenants/", s.withAuth(http.HandlerFunc(s.handleTenantProfile)))
 	mux.Handle("/api/auth/mfa/totp/enroll", s.withAuth(s.withCSRF(http.HandlerFunc(s.handleTOTPEnroll))))
 	mux.Handle("/api/auth/mfa/totp/verify", s.withAuth(s.withCSRF(http.HandlerFunc(s.handleTOTPVerify))))
@@ -170,8 +179,23 @@ func (s *Server) Handler() http.Handler {
 	return mux
 }
 
-func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if s.dbPinger != nil {
+		if err := s.dbPinger.PingContext(r.Context()); err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "unhealthy", "db": "unreachable"})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "db": "ok"})
+}
+
+// DBPinger allows optional DB health check injection.
+type DBPinger interface {
+	PingContext(ctx context.Context) error
+}
+
+func (s *Server) SetDBPinger(p DBPinger) {
+	s.dbPinger = p
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -1027,6 +1051,537 @@ func (s *Server) handleAdminJobByID(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, item)
 }
 
+func (s *Server) handleAdminTenants(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		tenants, err := s.store.Tenants().List(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list tenants failed"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"tenants": tenants})
+	case http.MethodPost:
+		p := principalFromContext(r.Context())
+		var req struct {
+			ClientName string `json:"client_name"`
+			LinuxUser  string `json:"linux_user"`
+			Password   string `json:"password"`
+		}
+		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		clientName := strings.TrimSpace(req.ClientName)
+		linuxUser := strings.TrimSpace(req.LinuxUser)
+		password := strings.TrimSpace(req.Password)
+		if clientName == "" || linuxUser == "" || password == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "client_name, linux_user, and password are required"})
+			return
+		}
+		if strings.Contains(linuxUser, "/") || strings.Contains(linuxUser, "..") {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "linux_user contains invalid characters"})
+			return
+		}
+		if len(password) < 8 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password must be at least 8 characters"})
+			return
+		}
+
+		tenant, err := s.store.Tenants().Create(r.Context(), repository.Tenant{
+			ClientName: clientName,
+			LinuxUser:  linuxUser,
+			BasePath:   "/srv/clients/" + linuxUser,
+			Status:     "provisioning",
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create tenant failed"})
+			return
+		}
+		hash, err := auth.HashPassword(password)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "hash password failed"})
+			return
+		}
+		user, err := s.store.Users().Create(r.Context(), repository.User{
+			TenantID:     &tenant.ID,
+			Role:         repository.RoleClient,
+			Username:     clientName,
+			PasswordHash: hash,
+			Status:       "active",
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create user failed"})
+			return
+		}
+		job, err := s.enqueueAgentActionJob(r.Context(), p.User, "create_linux_user", &tenant.ID, map[string]any{
+			"tenant_linux_user": linuxUser,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue job failed"})
+			return
+		}
+		_ = s.audit(r.Context(), &p.User, "admin.tenant.create", fmt.Sprintf("tenant:%d", tenant.ID), "success", fmt.Sprintf(`{"job_id":%d,"user_id":%d}`, job.ID, user.ID))
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"tenant": tenant,
+			"user":   map[string]any{"id": user.ID, "username": user.Username, "role": user.Role},
+			"job_id": job.ID,
+		})
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+	}
+}
+
+func (s *Server) handleAdminTenantFeatures(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	if !strings.HasSuffix(path, "/features") {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
+	raw := strings.TrimSuffix(strings.TrimPrefix(path, "/api/admin/tenants/"), "/features")
+	tenantID, err := strconv.ParseInt(strings.Trim(raw, "/"), 10, 64)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid tenant id"})
+		return
+	}
+	if _, err := s.store.Tenants().ByID(r.Context(), tenantID); err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
+		return
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		items, err := s.store.FeatureToggles().ListByTenantID(r.Context(), tenantID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list features failed"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"features": items})
+	case http.MethodPatch:
+		p := principalFromContext(r.Context())
+		var req struct {
+			Features []struct {
+				FeatureName string `json:"feature_name"`
+				Enabled     bool   `json:"enabled"`
+				LimitValue  *int64 `json:"limit_value"`
+			} `json:"features"`
+		}
+		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		var results []repository.FeatureToggle
+		for _, f := range req.Features {
+			name := strings.TrimSpace(f.FeatureName)
+			if name == "" {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "feature_name is required"})
+				return
+			}
+			item, err := s.store.FeatureToggles().Upsert(r.Context(), repository.FeatureToggle{
+				TenantID:    tenantID,
+				FeatureName: name,
+				Enabled:     f.Enabled,
+				LimitValue:  f.LimitValue,
+			})
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "upsert feature failed"})
+				return
+			}
+			results = append(results, item)
+		}
+		_ = s.audit(r.Context(), &p.User, "admin.features.update", fmt.Sprintf("tenant:%d", tenantID), "success", fmt.Sprintf(`{"count":%d}`, len(req.Features)))
+		writeJSON(w, http.StatusOK, map[string]any{"features": results})
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+	}
+}
+
+func (s *Server) handleAdminImpersonationStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	p := principalFromContext(r.Context())
+	var req struct {
+		TargetUserID int64 `json:"target_user_id"`
+	}
+	if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	target, err := s.store.Users().ByID(r.Context(), req.TargetUserID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "target user not found"})
+		return
+	}
+	if target.Role != repository.RoleClient {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "can only impersonate client users"})
+		return
+	}
+	sessionToken, err := auth.NewToken(32)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "session token"})
+		return
+	}
+	csrfToken, err := auth.NewToken(24)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "csrf token"})
+		return
+	}
+	session := repository.Session{
+		UserID:      target.ID,
+		TokenID:     sessionToken,
+		CSRFToken:   csrfToken,
+		ExpiresAt:   time.Now().UTC().Add(s.cfg.SessionTTL),
+		LastSeenAt:  time.Now().UTC(),
+		RemoteAddr:  clientIP(r),
+		UserAgent:   r.UserAgent(),
+		Impersonate: true,
+	}
+	if _, err := s.store.Sessions().Create(r.Context(), session); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create session"})
+		return
+	}
+	s.setSessionCookie(w, sessionToken, session.ExpiresAt)
+	_ = s.audit(r.Context(), &p.User, "admin.impersonation.start", fmt.Sprintf("user:%d", target.ID), "success", fmt.Sprintf(`{"impersonator_id":%d}`, p.User.ID))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"csrf_token":    csrfToken,
+		"impersonating": map[string]any{"id": target.ID, "username": target.Username, "tenant_id": target.TenantID},
+	})
+}
+
+func (s *Server) handleAdminImpersonationStop(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	p := principalFromContext(r.Context())
+	if !p.Session.Impersonate {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "not in impersonation session"})
+		return
+	}
+	if err := s.store.Sessions().DeleteByTokenID(r.Context(), p.Session.TokenID); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "end session failed"})
+		return
+	}
+	s.clearSessionCookie(w)
+	_ = s.audit(r.Context(), &p.User, "admin.impersonation.stop", fmt.Sprintf("user:%d", p.User.ID), "success", "{}")
+	writeJSON(w, http.StatusOK, map[string]string{"status": "impersonation_ended"})
+}
+
+func (s *Server) handleAdminAuditLogs(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	limit := 100
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err == nil && parsed > 0 && parsed <= 500 {
+			limit = parsed
+		}
+	}
+	logs, err := s.store.AuditLogs().ListRecent(r.Context(), limit)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list audit logs failed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"audit_logs": logs})
+}
+
+func (s *Server) requireMailcowFeature(w http.ResponseWriter, r *http.Request) (*int64, bool) {
+	p := principalFromContext(r.Context())
+	if p.User.TenantID == nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant required"})
+		return nil, false
+	}
+	if !s.tenantHasFeature(r.Context(), *p.User.TenantID, "mailcow") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "mailcow not enabled for this tenant"})
+		return nil, false
+	}
+	return p.User.TenantID, true
+}
+
+func (s *Server) handleAdminMailcowStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "integration": "mailcow"})
+}
+
+func (s *Server) handleMeMailcowDomains(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := s.requireMailcowFeature(w, r)
+	if !ok {
+		return
+	}
+	p := principalFromContext(r.Context())
+
+	switch r.Method {
+	case http.MethodGet:
+		items, err := s.store.MailcowDomains().ListByTenantID(r.Context(), *tenantID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list mailcow domains failed"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"domains": items})
+	case http.MethodPost:
+		var req struct {
+			DomainName   string `json:"domain_name"`
+			MaxMailboxes int    `json:"max_mailboxes"`
+			MaxAliases   int    `json:"max_aliases"`
+			QuotaMB      int    `json:"quota_mb"`
+		}
+		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		domainName := strings.ToLower(strings.TrimSpace(req.DomainName))
+		if domainName == "" || strings.Contains(domainName, " ") {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "valid domain_name is required"})
+			return
+		}
+		if req.MaxMailboxes <= 0 {
+			req.MaxMailboxes = s.getTenantLimit(r.Context(), *tenantID, "mailcow_mailboxes", 10)
+		}
+		if req.MaxAliases <= 0 {
+			req.MaxAliases = s.getTenantLimit(r.Context(), *tenantID, "mailcow_aliases", 50)
+		}
+		if req.QuotaMB <= 0 {
+			req.QuotaMB = s.getTenantLimit(r.Context(), *tenantID, "mailcow_quota_mb", 1024)
+		}
+		item, err := s.store.MailcowDomains().Create(r.Context(), repository.MailcowDomain{
+			TenantID:      *tenantID,
+			DomainName:    domainName,
+			MailcowActive: true,
+			MaxMailboxes:  req.MaxMailboxes,
+			MaxAliases:    req.MaxAliases,
+			QuotaMB:       req.QuotaMB,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create mailcow domain failed"})
+			return
+		}
+		job, err := s.enqueueAgentActionJob(r.Context(), p.User, "mailcow_add_domain", tenantID, map[string]any{
+			"domain":        domainName,
+			"max_mailboxes": req.MaxMailboxes,
+			"max_aliases":   req.MaxAliases,
+			"quota_mb":      req.QuotaMB,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue mailcow job failed"})
+			return
+		}
+		_ = s.audit(r.Context(), &p.User, "me.mailcow.domain.create", fmt.Sprintf("mailcow_domain:%d", item.ID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
+		writeJSON(w, http.StatusAccepted, map[string]any{"domain": item, "job_id": job.ID})
+	case http.MethodDelete:
+		rawID := strings.TrimSpace(r.URL.Query().Get("domain_id"))
+		domainID, err := strconv.ParseInt(rawID, 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "domain_id query parameter is required"})
+			return
+		}
+		item, err := s.store.MailcowDomains().ByID(r.Context(), domainID)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "mailcow domain not found"})
+			return
+		}
+		if item.TenantID != *tenantID {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+			return
+		}
+		if err := s.store.MailcowDomains().DeleteByID(r.Context(), domainID); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "delete mailcow domain failed"})
+			return
+		}
+		job, err := s.enqueueAgentActionJob(r.Context(), p.User, "mailcow_delete_domain", tenantID, map[string]any{
+			"domain": item.DomainName,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue mailcow job failed"})
+			return
+		}
+		_ = s.audit(r.Context(), &p.User, "me.mailcow.domain.delete", fmt.Sprintf("mailcow_domain:%d", domainID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
+		writeJSON(w, http.StatusAccepted, map[string]any{"deleted_domain_id": domainID, "job_id": job.ID})
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+	}
+}
+
+func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := s.requireMailcowFeature(w, r)
+	if !ok {
+		return
+	}
+	p := principalFromContext(r.Context())
+
+	switch r.Method {
+	case http.MethodGet:
+		items, err := s.store.MailcowMailboxes().ListByTenantID(r.Context(), *tenantID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list mailboxes failed"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"mailboxes": items})
+	case http.MethodPost:
+		var req struct {
+			MailcowDomainID int64  `json:"mailcow_domain_id"`
+			LocalPart       string `json:"local_part"`
+			DisplayName     string `json:"display_name"`
+			Password        string `json:"password"`
+			QuotaMB         int    `json:"quota_mb"`
+		}
+		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		localPart := strings.ToLower(strings.TrimSpace(req.LocalPart))
+		if localPart == "" || req.Password == "" || req.MailcowDomainID == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mailcow_domain_id, local_part, and password are required"})
+			return
+		}
+		if len(req.Password) < 8 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password must be at least 8 characters"})
+			return
+		}
+		mcDomain, err := s.store.MailcowDomains().ByID(r.Context(), req.MailcowDomainID)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "mailcow domain not found"})
+			return
+		}
+		if mcDomain.TenantID != *tenantID {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+			return
+		}
+		// Check mailbox limit
+		existing, err := s.store.MailcowMailboxes().ListByDomainID(r.Context(), mcDomain.ID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load mailboxes failed"})
+			return
+		}
+		if len(existing) >= mcDomain.MaxMailboxes {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mailbox limit reached for this domain"})
+			return
+		}
+		if req.QuotaMB <= 0 {
+			req.QuotaMB = 256
+		}
+		item, err := s.store.MailcowMailboxes().Create(r.Context(), repository.MailcowMailbox{
+			TenantID:        *tenantID,
+			MailcowDomainID: mcDomain.ID,
+			LocalPart:       localPart,
+			DisplayName:     strings.TrimSpace(req.DisplayName),
+			QuotaMB:         req.QuotaMB,
+			Active:          true,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create mailbox failed"})
+			return
+		}
+		job, err := s.enqueueAgentActionJob(r.Context(), p.User, "mailcow_add_mailbox", tenantID, map[string]any{
+			"local_part": localPart,
+			"domain":     mcDomain.DomainName,
+			"name":       req.DisplayName,
+			"password":   req.Password,
+			"quota_mb":   req.QuotaMB,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue mailcow job failed"})
+			return
+		}
+		_ = s.audit(r.Context(), &p.User, "me.mailcow.mailbox.create", fmt.Sprintf("mailcow_mailbox:%d", item.ID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
+		writeJSON(w, http.StatusAccepted, map[string]any{"mailbox": item, "job_id": job.ID})
+	case http.MethodPatch:
+		var req struct {
+			MailboxID   int64  `json:"mailbox_id"`
+			DisplayName string `json:"display_name"`
+			QuotaMB     *int   `json:"quota_mb"`
+			Active      *bool  `json:"active"`
+		}
+		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		item, err := s.store.MailcowMailboxes().ByID(r.Context(), req.MailboxID)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "mailbox not found"})
+			return
+		}
+		if item.TenantID != *tenantID {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+			return
+		}
+		if strings.TrimSpace(req.DisplayName) != "" {
+			item.DisplayName = strings.TrimSpace(req.DisplayName)
+		}
+		if req.QuotaMB != nil {
+			item.QuotaMB = *req.QuotaMB
+		}
+		if req.Active != nil {
+			item.Active = *req.Active
+		}
+		item, err = s.store.MailcowMailboxes().Update(r.Context(), item)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update mailbox failed"})
+			return
+		}
+		mcDomain, err := s.store.MailcowDomains().ByID(r.Context(), item.MailcowDomainID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load domain failed"})
+			return
+		}
+		mailboxAddr := item.LocalPart + "@" + mcDomain.DomainName
+		job, err := s.enqueueAgentActionJob(r.Context(), p.User, "mailcow_edit_mailbox", tenantID, map[string]any{
+			"mailbox":  mailboxAddr,
+			"name":     item.DisplayName,
+			"quota_mb": item.QuotaMB,
+			"active":   item.Active,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue mailcow job failed"})
+			return
+		}
+		_ = s.audit(r.Context(), &p.User, "me.mailcow.mailbox.update", fmt.Sprintf("mailcow_mailbox:%d", item.ID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
+		writeJSON(w, http.StatusAccepted, map[string]any{"mailbox": item, "job_id": job.ID})
+	case http.MethodDelete:
+		rawID := strings.TrimSpace(r.URL.Query().Get("mailbox_id"))
+		mailboxID, err := strconv.ParseInt(rawID, 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mailbox_id query parameter is required"})
+			return
+		}
+		item, err := s.store.MailcowMailboxes().ByID(r.Context(), mailboxID)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "mailbox not found"})
+			return
+		}
+		if item.TenantID != *tenantID {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+			return
+		}
+		mcDomain, err := s.store.MailcowDomains().ByID(r.Context(), item.MailcowDomainID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load domain failed"})
+			return
+		}
+		if err := s.store.MailcowMailboxes().DeleteByID(r.Context(), mailboxID); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "delete mailbox failed"})
+			return
+		}
+		mailboxAddr := item.LocalPart + "@" + mcDomain.DomainName
+		job, err := s.enqueueAgentActionJob(r.Context(), p.User, "mailcow_delete_mailbox", tenantID, map[string]any{
+			"mailbox": mailboxAddr,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue mailcow job failed"})
+			return
+		}
+		_ = s.audit(r.Context(), &p.User, "me.mailcow.mailbox.delete", fmt.Sprintf("mailcow_mailbox:%d", mailboxID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
+		writeJSON(w, http.StatusAccepted, map[string]any{"deleted_mailbox_id": mailboxID, "job_id": job.ID})
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+	}
+}
+
 func (s *Server) handleTOTPEnroll(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
@@ -1452,6 +2007,11 @@ func dnsInstructions(hostname string) map[string]any {
 }
 
 func (s *Server) enqueueMailForwardingRefresh(ctx context.Context, user repository.User, tenantID int64) (repository.Job, error) {
+	// If tenant has mailcow enabled, sync aliases via mailcow API instead of Postfix maps
+	if s.tenantHasFeature(ctx, tenantID, "mailcow") {
+		return s.enqueueMailcowAliasSync(ctx, user, tenantID)
+	}
+
 	tenant, err := s.store.Tenants().ByID(ctx, tenantID)
 	if err != nil {
 		return repository.Job{}, err
@@ -1472,6 +2032,61 @@ func (s *Server) enqueueMailForwardingRefresh(ctx context.Context, user reposito
 		"tenant_linux_user": tenant.LinuxUser,
 		"rules":             payloadRules,
 	})
+}
+
+func (s *Server) enqueueMailcowAliasSync(ctx context.Context, user repository.User, tenantID int64) (repository.Job, error) {
+	rules, err := s.store.EmailForwardRules().ListByTenantID(ctx, tenantID)
+	if err != nil {
+		return repository.Job{}, err
+	}
+	mcDomains, err := s.store.MailcowDomains().ListByTenantID(ctx, tenantID)
+	if err != nil {
+		return repository.Job{}, err
+	}
+
+	// Group rules by domain (extract domain from source address)
+	type aliasEntry struct {
+		Source      string `json:"source"`
+		Destination string `json:"destination"`
+		Active      bool   `json:"active"`
+	}
+	domainAliases := map[string][]aliasEntry{}
+	for _, rule := range rules {
+		domain := ""
+		if idx := strings.Index(rule.Source, "@"); idx >= 0 {
+			domain = rule.Source[idx+1:]
+		}
+		if domain == "" {
+			continue
+		}
+		domainAliases[domain] = append(domainAliases[domain], aliasEntry{
+			Source:      rule.Source,
+			Destination: rule.Destination,
+			Active:      rule.Enabled,
+		})
+	}
+
+	// Enqueue a sync job for each mailcow domain that has rules
+	var lastJob repository.Job
+	for _, mcDomain := range mcDomains {
+		aliases := domainAliases[mcDomain.DomainName]
+		job, err := s.enqueueAgentActionJob(ctx, user, "mailcow_sync_aliases", &tenantID, map[string]any{
+			"domain":  mcDomain.DomainName,
+			"aliases": aliases,
+		})
+		if err != nil {
+			return repository.Job{}, err
+		}
+		lastJob = job
+	}
+	if lastJob.ID == 0 {
+		// No mailcow domains — enqueue a no-op that succeeds
+		return s.enqueueAgentActionJob(ctx, user, "mailcow_sync_aliases", &tenantID, map[string]any{
+			"domain":  "none",
+			"aliases": []aliasEntry{},
+		})
+	}
+	return lastJob, nil
 }
 
 func (s *Server) validateForwardingOwnership(ctx context.Context, tenantID int64, domainID *int64) error {
@@ -1693,6 +2308,32 @@ func principalFromContext(ctx context.Context) Principal {
 		}
 	}
 	return Principal{}
+}
+
+func (s *Server) tenantHasFeature(ctx context.Context, tenantID int64, feature string) bool {
+	toggles, err := s.store.FeatureToggles().ListByTenantID(ctx, tenantID)
+	if err != nil {
+		return false
+	}
+	for _, t := range toggles {
+		if t.FeatureName == feature && t.Enabled {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) getTenantLimit(ctx context.Context, tenantID int64, feature string, defaultVal int) int {
+	toggles, err := s.store.FeatureToggles().ListByTenantID(ctx, tenantID)
+	if err != nil {
+		return defaultVal
+	}
+	for _, t := range toggles {
+		if t.FeatureName == feature && t.Enabled && t.LimitValue != nil {
+			return int(*t.LimitValue)
+		}
+	}
+	return defaultVal
 }
 
 func canAccessTenant(user repository.User, tenantID int64) bool {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
@@ -14,7 +14,7 @@ import (
 type Worker struct {
 	store  repository.Store
 	agent  *agentclient.Client
-	logger *log.Logger
+	logger *slog.Logger
 }
 
 type JobPayload struct {
@@ -22,7 +22,7 @@ type JobPayload struct {
 	Input  json.RawMessage `json:"input"`
 }
 
-func NewWorker(store repository.Store, agent *agentclient.Client, logger *log.Logger) *Worker {
+func NewWorker(store repository.Store, agent *agentclient.Client, logger *slog.Logger) *Worker {
 	return &Worker{
 		store:  store,
 		agent:  agent,
@@ -39,7 +39,7 @@ func (w *Worker) Start(ctx context.Context, interval time.Duration) {
 			return
 		case <-ticker.C:
 			if err := w.ProcessOnce(ctx); err != nil && err != sql.ErrNoRows {
-				w.logger.Printf("job worker error: %v", err)
+				w.logger.Error("job worker error", "error", err)
 			}
 		}
 	}

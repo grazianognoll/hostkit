@@ -80,6 +80,8 @@ Root `go.work` links `./backend` and `./agent` as a Go multi-module workspace. B
 | `WEBAUTHN_RPID` | backend | WebAuthn relying party ID |
 | `WEBAUTHN_ORIGIN` | backend | WebAuthn expected origin |
 | `NEXT_PUBLIC_API_BASE` | frontend | Backend API URL for browser requests |
+| `MAILCOW_API_URL` | agent | mailcow API base URL (optional) |
+| `MAILCOW_API_KEY` | agent | mailcow read-write API key (optional) |
 
 ## Key References
 

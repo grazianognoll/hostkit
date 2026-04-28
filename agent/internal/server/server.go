@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/emanuele/hostkit/agent/internal/actions"
+	"github.com/emanuele/hostkit/agent/internal/mailcow"
 )
 
 type Server struct {
@@ -31,9 +32,14 @@ func New(registry actions.Registry, sharedToken string) *Server {
 	if clientsRoot == "" {
 		clientsRoot = "./tmp/clients"
 	}
+	var mc *mailcow.Client
+	if mcURL := os.Getenv("MAILCOW_API_URL"); mcURL != "" {
+		mcKey := os.Getenv("MAILCOW_API_KEY")
+		mc = mailcow.NewClient(mcURL, mcKey)
+	}
 	return &Server{
 		registry:    registry,
-		executor:    actions.NewExecutor(registry, clientsRoot),
+		executor:    actions.NewExecutor(registry, clientsRoot, mc),
 		sharedToken: sharedToken,
 	}
 }
@@ -47,7 +53,15 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+	clientsRoot := os.Getenv("CLIENTS_ROOT")
+	if clientsRoot == "" {
+		clientsRoot = "./tmp/clients"
+	}
+	if err := os.MkdirAll(clientsRoot, 0o700); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "unhealthy", "clients_root": "not writable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "clients_root": "ok"})
 }
 
 func (s *Server) handleActions(w http.ResponseWriter, _ *http.Request) {

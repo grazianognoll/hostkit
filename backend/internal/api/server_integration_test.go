@@ -483,6 +483,416 @@ func TestEmailForwardingCRUDAndJobQueue(t *testing.T) {
 	}
 }
 
+func TestAdminCreateTenant(t *testing.T) {
+	t.Parallel()
+
+	db := mustOpenTestDB(t)
+	store := sqlite.NewStore(db)
+	seedAuthFixture(t, db)
+
+	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	ts := httptest.NewServer(server.Handler())
+	t.Cleanup(ts.Close)
+
+	client := newTestClient(t)
+	loginResp := postJSON(t, client, ts.URL+"/api/auth/login", map[string]any{
+		"username": "admin",
+		"password": "secret-admin",
+	})
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected admin login 200, got %d", loginResp.StatusCode)
+	}
+	var loginBody map[string]any
+	decodeBody(t, loginResp, &loginBody)
+	csrfToken, _ := loginBody["csrf_token"].(string)
+
+	// Create tenant
+	createReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/admin/tenants", bytes.NewReader([]byte(`{"client_name":"new-client","linux_user":"newclient","password":"long-password-123"}`)))
+	createReq.Header.Set("Content-Type", "application/json")
+	createReq.Header.Set("X-CSRF-Token", csrfToken)
+	createResp, err := client.Do(createReq)
+	if err != nil {
+		t.Fatalf("create tenant request: %v", err)
+	}
+	defer createResp.Body.Close()
+	if createResp.StatusCode != http.StatusAccepted {
+		raw, _ := io.ReadAll(createResp.Body)
+		t.Fatalf("expected 202, got %d body=%s", createResp.StatusCode, string(raw))
+	}
+
+	// Verify tenant in DB
+	row := db.QueryRow(`SELECT COUNT(1) FROM tenants WHERE client_name = 'new-client'`)
+	var count int
+	if err := row.Scan(&count); err != nil {
+		t.Fatalf("count tenants: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("expected 1 new tenant, got %d", count)
+	}
+
+	// Verify user created
+	row = db.QueryRow(`SELECT COUNT(1) FROM users WHERE username = 'new-client'`)
+	if err := row.Scan(&count); err != nil {
+		t.Fatalf("count users: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("expected 1 new user, got %d", count)
+	}
+
+	// Verify job queued
+	row = db.QueryRow(`SELECT COUNT(1) FROM jobs WHERE payload LIKE '%create_linux_user%'`)
+	if err := row.Scan(&count); err != nil {
+		t.Fatalf("count jobs: %v", err)
+	}
+	if count < 1 {
+		t.Fatalf("expected create_linux_user job, got %d", count)
+	}
+
+	// Non-admin cannot create tenant
+	clientHttp := newTestClient(t)
+	clientLoginResp := postJSON(t, clientHttp, ts.URL+"/api/auth/login", map[string]any{
+		"username": "client1",
+		"password": "secret-client1",
+	})
+	if clientLoginResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected client login 200, got %d", clientLoginResp.StatusCode)
+	}
+	clientTenantResp := get(t, clientHttp, ts.URL+"/api/admin/tenants")
+	if clientTenantResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for client accessing admin tenants, got %d", clientTenantResp.StatusCode)
+	}
+}
+
+func TestFeatureToggleCRUD(t *testing.T) {
+	t.Parallel()
+
+	db := mustOpenTestDB(t)
+	store := sqlite.NewStore(db)
+	seedAuthFixture(t, db)
+
+	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	ts := httptest.NewServer(server.Handler())
+	t.Cleanup(ts.Close)
+
+	client := newTestClient(t)
+	loginResp := postJSON(t, client, ts.URL+"/api/auth/login", map[string]any{
+		"username": "admin",
+		"password": "secret-admin",
+	})
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected admin login 200, got %d", loginResp.StatusCode)
+	}
+	var loginBody map[string]any
+	decodeBody(t, loginResp, &loginBody)
+	csrfToken, _ := loginBody["csrf_token"].(string)
+
+	// Upsert feature
+	patchReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPatch, ts.URL+"/api/admin/tenants/1/features", bytes.NewReader([]byte(`{"features":[{"feature_name":"php","enabled":true,"limit_value":512}]}`)))
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchReq.Header.Set("X-CSRF-Token", csrfToken)
+	patchResp, err := client.Do(patchReq)
+	if err != nil {
+		t.Fatalf("upsert feature request: %v", err)
+	}
+	defer patchResp.Body.Close()
+	if patchResp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(patchResp.Body)
+		t.Fatalf("expected 200, got %d body=%s", patchResp.StatusCode, string(raw))
+	}
+
+	// List features
+	listResp := get(t, client, ts.URL+"/api/admin/tenants/1/features")
+	if listResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected list features 200, got %d", listResp.StatusCode)
+	}
+	var listBody map[string]any
+	decodeBody(t, listResp, &listBody)
+	features, ok := listBody["features"].([]any)
+	if !ok || len(features) != 1 {
+		t.Fatalf("expected 1 feature, got %#v", listBody)
+	}
+}
+
+func TestImpersonationStartStop(t *testing.T) {
+	t.Parallel()
+
+	db := mustOpenTestDB(t)
+	store := sqlite.NewStore(db)
+	seedAuthFixture(t, db)
+
+	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	ts := httptest.NewServer(server.Handler())
+	t.Cleanup(ts.Close)
+
+	client := newTestClient(t)
+	loginResp := postJSON(t, client, ts.URL+"/api/auth/login", map[string]any{
+		"username": "admin",
+		"password": "secret-admin",
+	})
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected admin login 200, got %d", loginResp.StatusCode)
+	}
+	var loginBody map[string]any
+	decodeBody(t, loginResp, &loginBody)
+	csrfToken, _ := loginBody["csrf_token"].(string)
+
+	// Start impersonation
+	startReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/admin/impersonation/start", bytes.NewReader([]byte(`{"target_user_id":1}`)))
+	startReq.Header.Set("Content-Type", "application/json")
+	startReq.Header.Set("X-CSRF-Token", csrfToken)
+	startResp, err := client.Do(startReq)
+	if err != nil {
+		t.Fatalf("start impersonation request: %v", err)
+	}
+	defer startResp.Body.Close()
+	if startResp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(startResp.Body)
+		t.Fatalf("expected 200, got %d body=%s", startResp.StatusCode, string(raw))
+	}
+	var startBody map[string]any
+	if err := json.NewDecoder(startResp.Body).Decode(&startBody); err != nil {
+		t.Fatalf("decode start body: %v", err)
+	}
+	newCSRF, _ := startBody["csrf_token"].(string)
+	if newCSRF == "" {
+		t.Fatal("expected csrf_token in impersonation start response")
+	}
+
+	// Verify we are now impersonating client1
+	meResp := get(t, client, ts.URL+"/api/me")
+	if meResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected /api/me 200, got %d", meResp.StatusCode)
+	}
+	var meBody map[string]any
+	decodeBody(t, meResp, &meBody)
+	if meBody["username"] != "client1" {
+		t.Fatalf("expected impersonating client1, got %v", meBody["username"])
+	}
+
+	// Stop impersonation
+	stopReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/admin/impersonation/stop", nil)
+	stopReq.Header.Set("X-CSRF-Token", newCSRF)
+	stopResp, err := client.Do(stopReq)
+	if err != nil {
+		t.Fatalf("stop impersonation request: %v", err)
+	}
+	defer stopResp.Body.Close()
+	if stopResp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(stopResp.Body)
+		t.Fatalf("expected 200, got %d body=%s", stopResp.StatusCode, string(raw))
+	}
+
+	// Verify audit logs contain impersonation markers
+	row := db.QueryRow(`SELECT COUNT(1) FROM audit_logs WHERE action = 'admin.impersonation.start'`)
+	var count int
+	if err := row.Scan(&count); err != nil {
+		t.Fatalf("count audit logs: %v", err)
+	}
+	if count < 1 {
+		t.Fatalf("expected impersonation.start audit entry, got %d", count)
+	}
+}
+
+func TestAdminAuditLogs(t *testing.T) {
+	t.Parallel()
+
+	db := mustOpenTestDB(t)
+	store := sqlite.NewStore(db)
+	seedAuthFixture(t, db)
+
+	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	ts := httptest.NewServer(server.Handler())
+	t.Cleanup(ts.Close)
+
+	client := newTestClient(t)
+	loginResp := postJSON(t, client, ts.URL+"/api/auth/login", map[string]any{
+		"username": "admin",
+		"password": "secret-admin",
+	})
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected admin login 200, got %d", loginResp.StatusCode)
+	}
+
+	resp := get(t, client, ts.URL+"/api/admin/audit-logs")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", resp.StatusCode)
+	}
+	var body map[string]any
+	decodeBody(t, resp, &body)
+	if _, ok := body["audit_logs"]; !ok {
+		t.Fatalf("expected audit_logs key in response")
+	}
+}
+
+func TestMailcowDomainRequiresFeatureToggle(t *testing.T) {
+	t.Parallel()
+
+	db := mustOpenTestDB(t)
+	store := sqlite.NewStore(db)
+	seedAuthFixture(t, db)
+
+	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	ts := httptest.NewServer(server.Handler())
+	t.Cleanup(ts.Close)
+
+	client := newTestClient(t)
+	loginResp := postJSON(t, client, ts.URL+"/api/auth/login", map[string]any{
+		"username": "client1",
+		"password": "secret-client1",
+	})
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected login 200, got %d", loginResp.StatusCode)
+	}
+
+	// Without mailcow feature enabled, should get 403
+	resp := get(t, client, ts.URL+"/api/me/mailcow/domains")
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 without mailcow feature, got %d", resp.StatusCode)
+	}
+}
+
+func TestMailcowDomainAndMailboxCRUD(t *testing.T) {
+	t.Parallel()
+
+	db := mustOpenTestDB(t)
+	store := sqlite.NewStore(db)
+	seedAuthFixture(t, db)
+
+	// Enable mailcow feature for tenant 1
+	execSQL(t, db, `INSERT INTO feature_toggles (tenant_id, feature_name, enabled) VALUES (1, 'mailcow', 1)`)
+
+	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	ts := httptest.NewServer(server.Handler())
+	t.Cleanup(ts.Close)
+
+	client := newTestClient(t)
+	loginResp := postJSON(t, client, ts.URL+"/api/auth/login", map[string]any{
+		"username": "client1",
+		"password": "secret-client1",
+	})
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected login 200, got %d", loginResp.StatusCode)
+	}
+	var loginBody map[string]any
+	decodeBody(t, loginResp, &loginBody)
+	csrfToken, _ := loginBody["csrf_token"].(string)
+
+	// Create mailcow domain
+	createDomainReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/mailcow/domains", bytes.NewReader([]byte(`{"domain_name":"test.example.com"}`)))
+	createDomainReq.Header.Set("Content-Type", "application/json")
+	createDomainReq.Header.Set("X-CSRF-Token", csrfToken)
+	createDomainResp, err := client.Do(createDomainReq)
+	if err != nil {
+		t.Fatalf("create domain request: %v", err)
+	}
+	defer createDomainResp.Body.Close()
+	if createDomainResp.StatusCode != http.StatusAccepted {
+		raw, _ := io.ReadAll(createDomainResp.Body)
+		t.Fatalf("expected 202, got %d body=%s", createDomainResp.StatusCode, string(raw))
+	}
+	var domainBody map[string]any
+	if err := json.NewDecoder(createDomainResp.Body).Decode(&domainBody); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	domainID := mustMapInt64(t, domainBody["domain"].(map[string]any), "id", "ID")
+
+	// List domains
+	listResp := get(t, client, ts.URL+"/api/me/mailcow/domains")
+	if listResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", listResp.StatusCode)
+	}
+	var listBody map[string]any
+	decodeBody(t, listResp, &listBody)
+	domains := listBody["domains"].([]any)
+	if len(domains) != 1 {
+		t.Fatalf("expected 1 domain, got %d", len(domains))
+	}
+
+	// Create mailbox
+	createMbReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/mailcow/mailboxes", bytes.NewReader([]byte(
+		`{"mailcow_domain_id":`+strconv.FormatInt(domainID, 10)+`,"local_part":"admin","display_name":"Admin","password":"securepass123"}`,
+	)))
+	createMbReq.Header.Set("Content-Type", "application/json")
+	createMbReq.Header.Set("X-CSRF-Token", csrfToken)
+	createMbResp, err := client.Do(createMbReq)
+	if err != nil {
+		t.Fatalf("create mailbox request: %v", err)
+	}
+	defer createMbResp.Body.Close()
+	if createMbResp.StatusCode != http.StatusAccepted {
+		raw, _ := io.ReadAll(createMbResp.Body)
+		t.Fatalf("expected 202, got %d body=%s", createMbResp.StatusCode, string(raw))
+	}
+
+	// List mailboxes
+	listMbResp := get(t, client, ts.URL+"/api/me/mailcow/mailboxes")
+	if listMbResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", listMbResp.StatusCode)
+	}
+
+	// Verify jobs were created
+	row := db.QueryRow(`SELECT COUNT(1) FROM jobs WHERE payload LIKE '%mailcow_%'`)
+	var count int
+	if err := row.Scan(&count); err != nil {
+		t.Fatalf("count jobs: %v", err)
+	}
+	if count < 2 {
+		t.Fatalf("expected at least 2 mailcow jobs, got %d", count)
+	}
+}
+
+func TestMailcowForwardingBranch(t *testing.T) {
+	t.Parallel()
+
+	db := mustOpenTestDB(t)
+	store := sqlite.NewStore(db)
+	seedAuthFixture(t, db)
+
+	// Enable mailcow + add a mailcow domain
+	execSQL(t, db, `INSERT INTO feature_toggles (tenant_id, feature_name, enabled) VALUES (1, 'mailcow', 1)`)
+	execSQL(t, db, `INSERT INTO mailcow_domains (tenant_id, domain_name) VALUES (1, 'example.com')`)
+
+	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	ts := httptest.NewServer(server.Handler())
+	t.Cleanup(ts.Close)
+
+	client := newTestClient(t)
+	loginResp := postJSON(t, client, ts.URL+"/api/auth/login", map[string]any{
+		"username": "client1",
+		"password": "secret-client1",
+	})
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected login 200, got %d", loginResp.StatusCode)
+	}
+	var loginBody map[string]any
+	decodeBody(t, loginResp, &loginBody)
+	csrfToken, _ := loginBody["csrf_token"].(string)
+
+	// Create forwarding rule — should enqueue mailcow_sync_aliases instead of update_mail_forwarding
+	createReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/email-forwarding-rules", bytes.NewReader([]byte(`{"source":"info@example.com","destination":"admin@example.com"}`)))
+	createReq.Header.Set("Content-Type", "application/json")
+	createReq.Header.Set("X-CSRF-Token", csrfToken)
+	createResp, err := client.Do(createReq)
+	if err != nil {
+		t.Fatalf("create forwarding request: %v", err)
+	}
+	defer createResp.Body.Close()
+	if createResp.StatusCode != http.StatusAccepted {
+		raw, _ := io.ReadAll(createResp.Body)
+		t.Fatalf("expected 202, got %d body=%s", createResp.StatusCode, string(raw))
+	}
+
+	// Verify that mailcow_sync_aliases job was created (not update_mail_forwarding)
+	row := db.QueryRow(`SELECT COUNT(1) FROM jobs WHERE payload LIKE '%mailcow_sync_aliases%'`)
+	var count int
+	if err := row.Scan(&count); err != nil {
+		t.Fatalf("count jobs: %v", err)
+	}
+	if count < 1 {
+		t.Fatalf("expected mailcow_sync_aliases job, got %d", count)
+	}
+}
+
 func seedAuthFixture(t *testing.T, db *sql.DB) {
 	t.Helper()
 	execSQL(t, db, `
@@ -596,6 +1006,39 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		error TEXT,
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE TABLE feature_toggles (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		tenant_id INTEGER NOT NULL,
+		feature_name TEXT NOT NULL,
+		enabled INTEGER NOT NULL DEFAULT 1,
+		limit_value INTEGER,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(tenant_id, feature_name)
+	);
+	CREATE TABLE mailcow_domains (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		tenant_id INTEGER NOT NULL,
+		domain_name TEXT NOT NULL UNIQUE,
+		mailcow_active INTEGER NOT NULL DEFAULT 1,
+		max_mailboxes INTEGER NOT NULL DEFAULT 10,
+		max_aliases INTEGER NOT NULL DEFAULT 50,
+		quota_mb INTEGER NOT NULL DEFAULT 1024,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE TABLE mailcow_mailboxes (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		tenant_id INTEGER NOT NULL,
+		mailcow_domain_id INTEGER NOT NULL,
+		local_part TEXT NOT NULL,
+		display_name TEXT NOT NULL DEFAULT '',
+		quota_mb INTEGER NOT NULL DEFAULT 256,
+		active INTEGER NOT NULL DEFAULT 1,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(mailcow_domain_id, local_part)
 	);
 	`)
 

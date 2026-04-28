@@ -130,6 +130,20 @@ All mutating infrastructure actions must execute as async jobs through the agent
 - Agent reloads mail service on successful updates
 - UI shows DNS guidance for MX/SPF/DKIM/DMARC and basic status checks
 
+## 8b. Mailcow Integration (Optional)
+
+- Per-tenant feature toggle (`mailcow`) controls whether mail operations use mailcow API or legacy Postfix maps
+- Agent communicates with mailcow's REST API (`/api/v1/`) using `X-API-Key` auth
+- Supported operations via agent actions:
+  - Domain management: `mailcow_add_domain`, `mailcow_delete_domain`
+  - Mailbox management: `mailcow_add_mailbox`, `mailcow_edit_mailbox`, `mailcow_delete_mailbox`
+  - Alias sync: `mailcow_sync_aliases` (idempotent convergence — adds, updates, deletes to match desired state)
+- When mailcow is enabled, forwarding rule changes automatically enqueue `mailcow_sync_aliases` instead of `update_mail_forwarding`
+- Mailbox limits enforced per-domain (`max_mailboxes` in `mailcow_domains` table)
+- Quota limits configurable per domain and per mailbox
+- mailcow runs as a separate Docker Compose stack; agent connects via shared Docker network or exposed port
+- Environment: `MAILCOW_API_URL`, `MAILCOW_API_KEY` on agent
+
 ## 9. Security Requirements
 
 - Password hashing: Argon2id (bcrypt acceptable fallback)

@@ -14,6 +14,13 @@ const (
 	ActionSyncAuthorizedKeys   = "sync_authorized_keys"
 	ActionUpdateDomainRouting  = "update_domain_routing"
 	ActionUpdateMailForwarding = "update_mail_forwarding"
+
+	ActionMailcowAddDomain     = "mailcow_add_domain"
+	ActionMailcowDeleteDomain  = "mailcow_delete_domain"
+	ActionMailcowAddMailbox    = "mailcow_add_mailbox"
+	ActionMailcowEditMailbox   = "mailcow_edit_mailbox"
+	ActionMailcowDeleteMailbox = "mailcow_delete_mailbox"
+	ActionMailcowSyncAliases   = "mailcow_sync_aliases"
 )
 
 type Registry struct {
@@ -30,6 +37,12 @@ func NewRegistry() Registry {
 		ActionSyncAuthorizedKeys,
 		ActionUpdateDomainRouting,
 		ActionUpdateMailForwarding,
+		ActionMailcowAddDomain,
+		ActionMailcowDeleteDomain,
+		ActionMailcowAddMailbox,
+		ActionMailcowEditMailbox,
+		ActionMailcowDeleteMailbox,
+		ActionMailcowSyncAliases,
 	}
 	slices.Sort(allowed)
 	return Registry{allowed: allowed}

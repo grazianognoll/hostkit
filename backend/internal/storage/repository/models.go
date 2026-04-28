@@ -139,3 +139,37 @@ type AuditLog struct {
 	Metadata  string
 	CreatedAt time.Time
 }
+
+type FeatureToggle struct {
+	ID          int64
+	TenantID    int64
+	FeatureName string
+	Enabled     bool
+	LimitValue  *int64
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type MailcowDomain struct {
+	ID            int64
+	TenantID      int64
+	DomainName    string
+	MailcowActive bool
+	MaxMailboxes  int
+	MaxAliases    int
+	QuotaMB       int
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+type MailcowMailbox struct {
+	ID              int64
+	TenantID        int64
+	MailcowDomainID int64
+	LocalPart       string
+	DisplayName     string
+	QuotaMB         int
+	Active          bool
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}

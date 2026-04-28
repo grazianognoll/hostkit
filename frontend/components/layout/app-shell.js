@@ -11,7 +11,10 @@ export function AppShell({ title, subtitle, children }) {
           <Link href="/settings/access">Access</Link>
           <Link href="/sites/domains">Domains</Link>
           <Link href="/email/forwarding">Mail</Link>
+          <Link href="/mail/mailboxes">Mailboxes</Link>
           <Link href="/admin/jobs">Jobs</Link>
+          <Link href="/admin/tenants">Tenants</Link>
+          <Link href="/admin/features">Features</Link>
         </div>
       </nav>
         <header className="hero">
