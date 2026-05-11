@@ -6,14 +6,23 @@ import (
 )
 
 const (
-	ActionCreateLinuxUser      = "create_linux_user"
-	ActionScaffoldTenantFiles  = "scaffold_tenant_files"
-	ActionDeployTenantStack    = "deploy_tenant_stack"
-	ActionRotateSFTPPassword   = "rotate_sftp_password"
-	ActionSetSFTPPasswordAuth  = "set_sftp_password_auth"
-	ActionSyncAuthorizedKeys   = "sync_authorized_keys"
-	ActionUpdateDomainRouting  = "update_domain_routing"
-	ActionUpdateMailForwarding = "update_mail_forwarding"
+	ActionCreateLinuxUser     = "create_linux_user"
+	ActionScaffoldTenantFiles = "scaffold_tenant_files"
+	ActionDeployTenantStack   = "deploy_tenant_stack"
+	ActionRotateSFTPPassword  = "rotate_sftp_password"
+	ActionSetSFTPPasswordAuth = "set_sftp_password_auth"
+	ActionSyncAuthorizedKeys  = "sync_authorized_keys"
+	ActionUpdateDomainRouting = "update_domain_routing"
+
+	ActionCollectResourceUsage = "collect_resource_usage"
+	ActionSetContainerLimits   = "set_container_limits"
+	ActionCollectAccessStats   = "collect_access_stats"
+	ActionMysqlCreateDatabase  = "mysql_create_database"
+	ActionMysqlDropDatabase    = "mysql_drop_database"
+	ActionMysqlCreateUser      = "mysql_create_user"
+	ActionMysqlDropUser        = "mysql_drop_user"
+	ActionMysqlGrant           = "mysql_grant"
+	ActionMysqlRevoke          = "mysql_revoke"
 
 	ActionMailcowAddDomain     = "mailcow_add_domain"
 	ActionMailcowDeleteDomain  = "mailcow_delete_domain"
@@ -36,7 +45,15 @@ func NewRegistry() Registry {
 		ActionSetSFTPPasswordAuth,
 		ActionSyncAuthorizedKeys,
 		ActionUpdateDomainRouting,
-		ActionUpdateMailForwarding,
+		ActionCollectResourceUsage,
+		ActionSetContainerLimits,
+		ActionCollectAccessStats,
+		ActionMysqlCreateDatabase,
+		ActionMysqlDropDatabase,
+		ActionMysqlCreateUser,
+		ActionMysqlDropUser,
+		ActionMysqlGrant,
+		ActionMysqlRevoke,
 		ActionMailcowAddDomain,
 		ActionMailcowDeleteDomain,
 		ActionMailcowAddMailbox,

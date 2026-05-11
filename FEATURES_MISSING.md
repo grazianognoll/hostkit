@@ -1,0 +1,45 @@
+# HostKit — Missing Features & Shortcomings
+
+Current state: ~85% to v1.0.0. Architecture, security model, and core flows are solid.
+
+## P0 — Blockers (must-fix before v1.0.0)
+
+- [x] **Password reset flow** — Admin generates reset token via `POST /api/admin/password-reset`, client consumes it via `POST /api/auth/reset-password`. Frontend page at `/auth/reset-password`.
+- [x] **Feature limit enforcement** — Site creation checks `max_sites` toggle, domain creation checks `max_domains` toggle, mailbox creation checks `max_mailboxes` per domain. Returns 403 when limit reached.
+- [x] **Client password change** — `POST /api/me/password` endpoint with current password verification. Frontend page at `/settings/password`.
+- [x] **Tenant suspension/deactivation** — `POST /api/admin/tenants/status` to set active/suspended/provisioning. Auth middleware blocks suspended tenants with 403.
+- [x] **TOTP recovery codes** — `POST /api/auth/mfa/recovery-codes` generates 8 one-time codes. Login accepts `recovery_code` field as MFA fallback. Codes are hashed, single-use.
+
+## P1 — Release Quality
+
+- [x] **CSRF handling consistency** — All 12 pages now use shared `useCsrf()` hook that auto-reads from cookie. Manual CSRF input fields removed.
+- [x] **Job completion feedback** — Shared `useJobStatus()` hook polls job status every 2s (up to 30s). All pages that trigger jobs show inline "pending/running/succeeded/failed" status.
+- [x] **Account profile page** — `/settings/profile` shows username, role, tenant, MFA status (TOTP, passkeys, recovery codes), links to settings.
+- [x] **Client-facing audit log** — `GET /api/me/audit-logs` returns client's own actions. Frontend at `/settings/audit`.
+- [x] **Loading/empty states** — All tables show "Loading..." during fetch and "No items yet" when empty. Shared `TableLoading`/`TableEmpty` components.
+- [x] **WebAuthn credential management** — `GET /api/auth/mfa/passkeys` lists credentials, `DELETE /api/auth/mfa/passkeys/{id}` revokes them. Passkey page shows table with revoke buttons.
+
+## P2 — Operational
+
+- [x] **SSL/TLS certificate management** — Handled automatically by Traefik's ACME resolver. No HostKit-side implementation needed.
+- [x] **Resource usage tracking** — Agent action `collect_resource_usage` measures disk (via `du`) and container count (via `docker compose ps`). `resource_usage` table stores snapshots. `GET /api/me/resource-usage` returns latest. Auto-cleaned after 90 days.
+- [x] **Automated backups** — Daily SQLite backup via file copy to `$BACKUP_DIR`. 7-day retention with automatic cleanup. Backup log stored in `backup_log` table. `GET /api/admin/backups` lists recent backups.
+- [x] **Webhook/event system** — `webhooks` table with CRUD via `GET/POST/DELETE /api/me/webhooks`. Worker fires `job.succeeded`/`job.failed` webhooks with HMAC-SHA256 signatures. Best-effort delivery with 10s timeout.
+- [x] **Per-tenant API rate limiting** — Token bucket rate limiter (100 burst, 5 req/s refill) in auth middleware. Per-tenant key. Returns 429 when exceeded.
+- [x] **Startup config validation** — Backend pings agent `/healthz` at startup (warn if unreachable). Validates `WEBAUTHN_RPID` is non-empty. `db.Ping()` verifies database at boot.
+
+## P3 — Growth Features
+
+- [ ] **Client API keys** — Currently only session-based auth. Clients who want CI/CD automation need API key auth.
+- [ ] **Multi-user per tenant** — One user per tenant currently. Real hosting panels let clients add team members with sub-roles.
+- [ ] **Database management** — Feature toggles mention MySQL but no DB provisioning, phpMyAdmin link, or credential rotation exists.
+- [ ] **Web file manager** — Clients manage files via SFTP only. Web-based file manager would reduce support load.
+- [ ] **Log viewer** — No way for clients to see container/nginx access logs through the panel.
+- [ ] **Billing/metering** — Usage tracking + payment gateway hooks for commercial hosting.
+
+## Architecture Limitations (known, accepted for v1)
+
+- **SQLite single-writer** — Fine for small deployments, won't scale past ~50 concurrent tenants. Repository pattern enables future migration.
+- **No horizontal scaling** — Single backend, single agent, single worker goroutine. Job processing is sequential.
+- **Agent assumes local filesystem** — All actions write to `$CLIENTS_ROOT` on the same machine. No multi-server support.
+- **SQLite-specific SQL** — `AUTOINCREMENT`, `datetime('now')` etc. Postgres migration would need SQL refactoring.

@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS mailcow_domains (
     quota_mb INTEGER NOT NULL DEFAULT 1024,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (tenant_id) REFERENCES tenants(id)
+    FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS mailcow_mailboxes (
@@ -21,8 +21,8 @@ CREATE TABLE IF NOT EXISTS mailcow_mailboxes (
     active INTEGER NOT NULL DEFAULT 1,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (tenant_id) REFERENCES tenants(id),
-    FOREIGN KEY (mailcow_domain_id) REFERENCES mailcow_domains(id),
+    FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
+    FOREIGN KEY (mailcow_domain_id) REFERENCES mailcow_domains(id) ON DELETE CASCADE,
     UNIQUE(mailcow_domain_id, local_part)
 );
 

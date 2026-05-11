@@ -1,159 +1,114 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { Button } from "../../../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../../components/ui/card";
 import { Input } from "../../../components/ui/input";
 import { Badge } from "../../../components/ui/badge";
+import { TableEmpty, TableLoading } from "../../../components/ui/table-status";
+import { useCsrf } from "../../../hooks/use-csrf";
+import { useJobStatus } from "../../../hooks/use-job-status";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
 
 export default function EmailForwardingPage() {
-  const [csrfToken, setCsrfToken] = useState("");
+  const csrfToken = useCsrf();
+  const job = useJobStatus();
   const [rules, setRules] = useState([]);
+  const [rulesLoading, setRulesLoading] = useState(false);
   const [guidance, setGuidance] = useState(null);
-  const [form, setForm] = useState({
-    source: "",
-    destination: "",
-    enabled: true
-  });
+  const [form, setForm] = useState({ source: "", destination: "", enabled: true });
   const [status, setStatus] = useState("");
 
+  useEffect(() => { loadRules(); }, []);
+
   async function loadRules() {
-    const response = await fetch(`${API_BASE}/api/me/email-forwarding-rules`, {
-      credentials: "include"
-    });
-    const payload = await response.json();
-    if (!response.ok) {
-      setStatus(`Load failed: ${payload.error || "unknown error"}`);
-      return;
-    }
-    setRules(payload.items || []);
-    setGuidance(payload.dns_guidance || null);
-    setStatus(`Loaded ${payload.items?.length || 0} forwarding rules`);
+    setRulesLoading(true);
+    try {
+      const response = await fetch(`${API_BASE}/api/me/email-forwarding-rules`, { credentials: "include" });
+      const payload = await response.json();
+      if (!response.ok) { setStatus(`Load failed: ${payload.error}`); return; }
+      setRules(payload.items || []);
+      setGuidance(payload.dns_guidance || null);
+      setStatus("");
+    } catch (err) { setStatus(`Network error: ${err.message}`); }
+    finally { setRulesLoading(false); }
   }
 
   async function createRule() {
+    setStatus("");
     const response = await fetch(`${API_BASE}/api/me/email-forwarding-rules`, {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-        "X-CSRF-Token": csrfToken
-      },
+      method: "POST", credentials: "include",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
       body: JSON.stringify(form)
     });
     const payload = await response.json();
-    if (!response.ok) {
-      setStatus(`Create failed: ${payload.error || "unknown error"}`);
-      return;
-    }
-    setStatus(`Rule created and sync queued (job ${payload.job_id})`);
+    if (!response.ok) { setStatus(`Create failed: ${payload.error}`); return; }
+    job.trackJob(payload.job_id);
     setForm({ source: "", destination: "", enabled: true });
     await loadRules();
   }
 
   async function toggleRule(rule) {
+    setStatus("");
     const response = await fetch(`${API_BASE}/api/me/email-forwarding-rules`, {
-      method: "PATCH",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-        "X-CSRF-Token": csrfToken
-      },
-      body: JSON.stringify({
-        rule_id: rule.id,
-        enabled: !rule.enabled
-      })
+      method: "PATCH", credentials: "include",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+      body: JSON.stringify({ rule_id: rule.id || rule.ID, enabled: !(rule.enabled ?? rule.Enabled) })
     });
     const payload = await response.json();
-    if (!response.ok) {
-      setStatus(`Toggle failed: ${payload.error || "unknown error"}`);
-      return;
-    }
-    setStatus(`Rule updated (job ${payload.job_id})`);
+    if (!response.ok) { setStatus(`Toggle failed: ${payload.error}`); return; }
+    job.trackJob(payload.job_id);
     await loadRules();
   }
 
   async function deleteRule(ruleID) {
+    setStatus("");
     const response = await fetch(`${API_BASE}/api/me/email-forwarding-rules?rule_id=${ruleID}`, {
-      method: "DELETE",
-      credentials: "include",
-      headers: {
-        "X-CSRF-Token": csrfToken
-      }
+      method: "DELETE", credentials: "include",
+      headers: { "X-CSRF-Token": csrfToken }
     });
     const payload = await response.json();
-    if (!response.ok) {
-      setStatus(`Delete failed: ${payload.error || "unknown error"}`);
-      return;
-    }
-    setStatus(`Rule deleted (job ${payload.job_id})`);
+    if (!response.ok) { setStatus(`Delete failed: ${payload.error}`); return; }
+    job.trackJob(payload.job_id);
     await loadRules();
   }
 
   return (
-    <AppShell title="Email Forwarding" subtitle="Self-hosted Postfix-style forwarding rules with safe reloads.">
+    <AppShell title="Email Forwarding" subtitle="Manage forwarding rules synced to mailcow.">
       <Card>
         <CardHeader>
           <CardTitle>Forwarding Rules</CardTitle>
           <CardDescription>Create catch-all or mailbox redirects; updates are asynchronous jobs.</CardDescription>
         </CardHeader>
         <CardContent>
-          <label>
-            CSRF Token
-            <Input value={csrfToken} onChange={(event) => setCsrfToken(event.target.value)} />
-          </label>
-          <label>
-            Source (`user@domain.tld` or `@domain.tld`)
-            <Input value={form.source} onChange={(event) => setForm({ ...form, source: event.target.value })} />
-          </label>
-          <label>
-            Destination(s) comma-separated
-            <Input value={form.destination} onChange={(event) => setForm({ ...form, destination: event.target.value })} />
-          </label>
+          <label>Source (`user@domain.tld` or `@domain.tld`)<Input value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })} /></label>
+          <label>Destination(s) comma-separated<Input value={form.destination} onChange={(e) => setForm({ ...form, destination: e.target.value })} /></label>
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
             <Button onClick={createRule}>Create Rule</Button>
             <Button variant="secondary" onClick={loadRules}>Refresh</Button>
           </div>
-          <p className="status-text" style={{ marginTop: "0.75rem" }}>{status}</p>
+          {status && <p className="status-text" style={{ marginTop: "0.75rem" }}>{status}</p>}
+          {job.jobLabel() && <p className="status-text" style={{ marginTop: "0.5rem" }}>{job.jobLabel()}</p>}
         </CardContent>
       </Card>
 
       <Card style={{ marginTop: "1rem" }}>
-        <CardHeader>
-          <CardTitle>Configured Rules</CardTitle>
-        </CardHeader>
+        <CardHeader><CardTitle>Configured Rules</CardTitle></CardHeader>
         <CardContent>
           <table className="table">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Source</th>
-                <th>Destination</th>
-                <th>Status</th>
-                <th />
-              </tr>
-            </thead>
+            <thead><tr><th>ID</th><th>Source</th><th>Destination</th><th>Status</th><th /></tr></thead>
             <tbody>
-              {rules.map((rule) => (
-                <tr key={rule.id}>
-                  <td>{rule.id}</td>
-                  <td>{rule.source}</td>
-                  <td>{rule.destination}</td>
+              {rulesLoading ? <TableLoading cols={5} /> :
+               rules.length === 0 ? <TableEmpty cols={5} message="No forwarding rules yet" /> :
+               rules.map((rule) => (
+                <tr key={rule.id || rule.ID}>
+                  <td>{rule.id || rule.ID}</td><td>{rule.source || rule.Source}</td><td>{rule.destination || rule.Destination}</td>
+                  <td><Badge variant={(rule.enabled ?? rule.Enabled) ? "default" : "warning"}>{(rule.enabled ?? rule.Enabled) ? "enabled" : "disabled"}</Badge></td>
                   <td>
-                    <Badge variant={rule.enabled ? "default" : "warning"}>
-                      {rule.enabled ? "enabled" : "disabled"}
-                    </Badge>
-                  </td>
-                  <td>
-                    <Button variant="secondary" onClick={() => toggleRule(rule)}>
-                      {rule.enabled ? "Disable" : "Enable"}
-                    </Button>
-                    <Button variant="danger" onClick={() => deleteRule(rule.id)} style={{ marginLeft: "0.4rem" }}>
-                      Delete
-                    </Button>
+                    <Button variant="secondary" onClick={() => toggleRule(rule)}>{(rule.enabled ?? rule.Enabled) ? "Disable" : "Enable"}</Button>
+                    <Button variant="danger" onClick={() => deleteRule(rule.id || rule.ID)} style={{ marginLeft: "0.4rem" }}>Delete</Button>
                   </td>
                 </tr>
               ))}
@@ -162,12 +117,9 @@ export default function EmailForwardingPage() {
         </CardContent>
       </Card>
 
-      {guidance ? (
+      {guidance && (
         <Card style={{ marginTop: "1rem" }}>
-          <CardHeader>
-            <CardTitle>DNS Guidance</CardTitle>
-            <CardDescription>These checks are advisory only and do not block activation.</CardDescription>
-          </CardHeader>
+          <CardHeader><CardTitle>DNS Guidance</CardTitle><CardDescription>Advisory only — does not block activation.</CardDescription></CardHeader>
           <CardContent>
             <p className="status-text"><strong>MX:</strong> {guidance.mx}</p>
             <p className="status-text"><strong>SPF:</strong> {guidance.spf}</p>
@@ -175,7 +127,7 @@ export default function EmailForwardingPage() {
             <p className="status-text"><strong>DMARC:</strong> {guidance.dmarc}</p>
           </CardContent>
         </Card>
-      ) : null}
+      )}
     </AppShell>
   );
 }

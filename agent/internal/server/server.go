@@ -35,7 +35,9 @@ func New(registry actions.Registry, sharedToken string) *Server {
 	var mc *mailcow.Client
 	if mcURL := os.Getenv("MAILCOW_API_URL"); mcURL != "" {
 		mcKey := os.Getenv("MAILCOW_API_KEY")
-		mc = mailcow.NewClient(mcURL, mcKey)
+		if mcKey != "" {
+			mc = mailcow.NewClient(mcURL, mcKey)
+		}
 	}
 	return &Server{
 		registry:    registry,
@@ -64,7 +66,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "clients_root": "ok"})
 }
 
-func (s *Server) handleActions(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleActions(w http.ResponseWriter, r *http.Request) {
+	if !s.isAuthorized(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"allowed_actions": strings.Split(s.registry.String(), ",")})
 }
 

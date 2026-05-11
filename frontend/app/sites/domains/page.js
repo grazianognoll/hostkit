@@ -1,124 +1,114 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { Button } from "../../../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../../components/ui/card";
 import { Input } from "../../../components/ui/input";
 import { Badge } from "../../../components/ui/badge";
+import { TableEmpty, TableLoading } from "../../../components/ui/table-status";
+import { useCsrf } from "../../../hooks/use-csrf";
+import { useJobStatus } from "../../../hooks/use-job-status";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
 
 export default function SitesDomainsPage() {
-  const [csrfToken, setCsrfToken] = useState("");
+  const csrfToken = useCsrf();
+  const job = useJobStatus();
   const [sites, setSites] = useState([]);
+  const [sitesLoading, setSitesLoading] = useState(false);
   const [siteName, setSiteName] = useState("");
   const [selectedSiteID, setSelectedSiteID] = useState("");
   const [domains, setDomains] = useState([]);
+  const [domainsLoading, setDomainsLoading] = useState(false);
   const [domainHost, setDomainHost] = useState("");
   const [dnsInfo, setDNSInfo] = useState(null);
   const [status, setStatus] = useState("");
 
+  useEffect(() => { loadSites(); }, []);
+
   async function loadSites() {
-    const response = await fetch(`${API_BASE}/api/me/sites`, { credentials: "include" });
-    const payload = await response.json();
-    if (!response.ok) {
-      setStatus(`Load sites failed: ${payload.error || "unknown error"}`);
-      return;
-    }
-    setSites(payload.items || []);
-    setStatus(`Loaded ${payload.items?.length || 0} sites`);
+    setSitesLoading(true);
+    try {
+      const response = await fetch(`${API_BASE}/api/me/sites`, { credentials: "include" });
+      const payload = await response.json();
+      if (!response.ok) { setStatus(`Load sites failed: ${payload.error}`); return; }
+      setSites(payload.items || []);
+      setStatus("");
+    } catch (err) { setStatus(`Network error: ${err.message}`); }
+    finally { setSitesLoading(false); }
   }
 
   async function createSite() {
+    setStatus("");
     const response = await fetch(`${API_BASE}/api/me/sites`, {
-      method: "POST",
-      credentials: "include",
+      method: "POST", credentials: "include",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
       body: JSON.stringify({ name: siteName })
     });
     const payload = await response.json();
-    if (!response.ok) {
-      setStatus(`Create site failed: ${payload.error || "unknown error"}`);
-      return;
-    }
-    setStatus(`Site created: ${payload.name}`);
+    if (!response.ok) { setStatus(`Create site failed: ${payload.error}`); return; }
     setSiteName("");
     await loadSites();
   }
 
   async function loadDomains(siteID) {
-    const response = await fetch(`${API_BASE}/api/me/sites/${siteID}/domains`, { credentials: "include" });
-    const payload = await response.json();
-    if (!response.ok) {
-      setStatus(`Load domains failed: ${payload.error || "unknown error"}`);
-      return;
-    }
-    setSelectedSiteID(String(siteID));
-    setDomains(payload.items || []);
+    setDomainsLoading(true);
+    try {
+      const response = await fetch(`${API_BASE}/api/me/sites/${siteID}/domains`, { credentials: "include" });
+      const payload = await response.json();
+      if (!response.ok) { setStatus(`Load domains failed: ${payload.error}`); return; }
+      setSelectedSiteID(String(siteID));
+      setDomains(payload.items || []);
+    } catch (err) { setStatus(`Network error: ${err.message}`); }
+    finally { setDomainsLoading(false); }
   }
 
   async function addDomain() {
-    if (!selectedSiteID) {
-      setStatus("Select a site first.");
-      return;
-    }
+    if (!selectedSiteID) { setStatus("Select a site first."); return; }
+    setStatus("");
     const response = await fetch(`${API_BASE}/api/me/sites/${selectedSiteID}/domains`, {
-      method: "POST",
-      credentials: "include",
+      method: "POST", credentials: "include",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
       body: JSON.stringify({ hostname: domainHost })
     });
     const payload = await response.json();
-    if (!response.ok) {
-      setStatus(`Add domain failed: ${payload.error || "unknown error"}`);
-      return;
-    }
-    setStatus(`Domain queued for routing update (job ${payload.job_id})`);
+    if (!response.ok) { setStatus(`Add domain failed: ${payload.error}`); return; }
+    job.trackJob(payload.job_id);
     setDomainHost("");
     await loadDomains(selectedSiteID);
   }
 
   async function removeDomain(domainID) {
+    setStatus("");
     const response = await fetch(`${API_BASE}/api/me/sites/${selectedSiteID}/domains?domain_id=${domainID}`, {
-      method: "DELETE",
-      credentials: "include",
+      method: "DELETE", credentials: "include",
       headers: { "X-CSRF-Token": csrfToken }
     });
     const payload = await response.json();
-    if (!response.ok) {
-      setStatus(`Remove domain failed: ${payload.error || "unknown error"}`);
-      return;
-    }
-    setStatus(`Domain removed, routing update queued (job ${payload.job_id})`);
+    if (!response.ok) { setStatus(`Remove domain failed: ${payload.error}`); return; }
+    job.trackJob(payload.job_id);
     await loadDomains(selectedSiteID);
   }
 
   async function checkDNS(domainID) {
-    const response = await fetch(`${API_BASE}/api/me/domains/${domainID}/dns-status`, {
-      credentials: "include"
-    });
+    const response = await fetch(`${API_BASE}/api/me/domains/${domainID}/dns-status`, { credentials: "include" });
     const payload = await response.json();
-    if (!response.ok) {
-      setStatus(`DNS check failed: ${payload.error || "unknown error"}`);
-      return;
-    }
+    if (!response.ok) { setStatus(`DNS check failed: ${payload.error}`); return; }
     setDNSInfo(payload);
-    setStatus(`DNS status for ${payload.hostname}: ${payload.dns_status} (warning only).`);
     await loadDomains(selectedSiteID);
   }
 
   return (
-    <AppShell title="Sites & Domains" subtitle="Attach domains without activation blocking, then verify DNS status.">
+    <AppShell title="Sites & Domains" subtitle="Attach domains and verify DNS status.">
       <Card>
         <CardHeader>
           <CardTitle>Site Management</CardTitle>
-          <CardDescription>Create tenant sites, then attach domains to route traffic.</CardDescription>
+          <CardDescription>Create tenant sites, then attach domains.</CardDescription>
         </CardHeader>
         <CardContent>
-          <label>CSRF Token<Input value={csrfToken} onChange={(event) => setCsrfToken(event.target.value)} /></label>
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-            <Input placeholder="Site name" value={siteName} onChange={(event) => setSiteName(event.target.value)} />
+            <Input placeholder="Site name" value={siteName} onChange={(e) => setSiteName(e.target.value)} />
             <Button onClick={createSite}>Create Site</Button>
             <Button variant="secondary" onClick={loadSites}>Refresh Sites</Button>
           </div>
@@ -129,16 +119,14 @@ export default function SitesDomainsPage() {
         <CardHeader><CardTitle>Sites</CardTitle></CardHeader>
         <CardContent>
           <table className="table">
-            <thead>
-              <tr><th>ID</th><th>Name</th><th>Path</th><th /></tr>
-            </thead>
+            <thead><tr><th>ID</th><th>Name</th><th>Path</th><th /></tr></thead>
             <tbody>
-              {sites.map((site) => (
-                <tr key={site.id}>
-                  <td>{site.id}</td>
-                  <td>{site.name}</td>
-                  <td>{site.path}</td>
-                  <td><Button variant="secondary" onClick={() => loadDomains(site.id)}>Manage Domains</Button></td>
+              {sitesLoading ? <TableLoading cols={4} /> :
+               sites.length === 0 ? <TableEmpty cols={4} message="No sites yet — create one above" /> :
+               sites.map((site) => (
+                <tr key={site.id || site.ID}>
+                  <td>{site.id || site.ID}</td><td>{site.name || site.Name}</td><td>{site.path || site.Path}</td>
+                  <td><Button variant="secondary" onClick={() => loadDomains(site.id || site.ID)}>Manage Domains</Button></td>
                 </tr>
               ))}
             </tbody>
@@ -147,45 +135,38 @@ export default function SitesDomainsPage() {
       </Card>
 
       <Card style={{ marginTop: "1rem" }}>
-        <CardHeader>
-          <CardTitle>Domains for Site {selectedSiteID || "-"}</CardTitle>
-        </CardHeader>
+        <CardHeader><CardTitle>Domains for Site {selectedSiteID || "—"}</CardTitle></CardHeader>
         <CardContent>
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-            <Input placeholder="example.com" value={domainHost} onChange={(event) => setDomainHost(event.target.value)} />
+            <Input placeholder="example.com" value={domainHost} onChange={(e) => setDomainHost(e.target.value)} />
             <Button onClick={addDomain}>Add Domain</Button>
           </div>
           <table className="table" style={{ marginTop: "0.75rem" }}>
-            <thead>
-              <tr><th>ID</th><th>Hostname</th><th>Status</th><th /></tr>
-            </thead>
+            <thead><tr><th>ID</th><th>Hostname</th><th>Status</th><th /></tr></thead>
             <tbody>
-              {domains.map((domain) => (
-                <tr key={domain.id}>
-                  <td>{domain.id}</td>
-                  <td>{domain.hostname}</td>
+              {domainsLoading ? <TableLoading cols={4} /> :
+               !selectedSiteID ? <TableEmpty cols={4} message="Select a site to view domains" /> :
+               domains.length === 0 ? <TableEmpty cols={4} message="No domains yet" /> :
+               domains.map((d) => (
+                <tr key={d.id || d.ID}>
+                  <td>{d.id || d.ID}</td><td>{d.hostname || d.Hostname}</td>
+                  <td><Badge variant={(d.dns_status || d.DNSStatus) === "configured" ? "default" : "warning"}>{d.dns_status || d.DNSStatus}</Badge></td>
                   <td>
-                    <Badge variant={domain.dns_status === "configured" ? "default" : "warning"}>
-                      {domain.dns_status}
-                    </Badge>
-                  </td>
-                  <td>
-                    <Button variant="secondary" onClick={() => checkDNS(domain.id)}>Check DNS</Button>
-                    <Button variant="danger" onClick={() => removeDomain(domain.id)} style={{ marginLeft: "0.4rem" }}>Delete</Button>
+                    <Button variant="secondary" onClick={() => checkDNS(d.id || d.ID)}>Check DNS</Button>
+                    <Button variant="danger" onClick={() => removeDomain(d.id || d.ID)} style={{ marginLeft: "0.4rem" }}>Delete</Button>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {dnsInfo ? (
+          {dnsInfo && (
             <div style={{ marginTop: "0.75rem" }}>
-              <p className="status-text">DNS setup instructions for <strong>{dnsInfo.hostname}</strong>:</p>
-              <ul>
-                {dnsInfo.dns_instructions?.steps?.map((step) => <li key={step} className="status-text">{step}</li>)}
-              </ul>
+              <p className="status-text">DNS instructions for <strong>{dnsInfo.hostname}</strong>:</p>
+              <ul>{dnsInfo.dns_instructions?.steps?.map((step) => <li key={step} className="status-text">{step}</li>)}</ul>
             </div>
-          ) : null}
-          <p className="status-text">{status}</p>
+          )}
+          {status && <p className="status-text">{status}</p>}
+          {job.jobLabel() && <p className="status-text">{job.jobLabel()}</p>}
         </CardContent>
       </Card>
     </AppShell>

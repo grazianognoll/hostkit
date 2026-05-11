@@ -34,7 +34,7 @@ HostKit is a multi-tenant hosting panel with three services:
 
 **Backend** (`backend/`) — Unprivileged Go API. Handles auth, sessions, RBAC, CRUD, and job queuing. Uses SQLite via a repository-pattern interface (`internal/storage/repository/` for interfaces, `internal/storage/sqlite/` for implementation). All infrastructure mutations are queued as async jobs rather than executed directly.
 
-**Agent** (`agent/`) — Privileged Go service with a strict action allowlist (no generic shell). Executes infrastructure operations: Linux user creation, tenant stack deployment, SFTP password rotation, SSH key sync, domain routing, mail forwarding. Authenticated via `X-Agent-Token` header with a shared secret.
+**Agent** (`agent/`) — Privileged Go service with a strict action allowlist (no generic shell). Executes infrastructure operations: Linux user creation, tenant stack deployment, SFTP password rotation, SSH key sync, domain routing, mailcow management. Authenticated via `X-Agent-Token` header with a shared secret.
 
 **Frontend** (`frontend/`) — Next.js 15 (App Router) with React 19. Plain CSS, no framework. Pages under `app/`, reusable components in `components/ui/`.
 
@@ -82,6 +82,10 @@ Root `go.work` links `./backend` and `./agent` as a Go multi-module workspace. B
 | `NEXT_PUBLIC_API_BASE` | frontend | Backend API URL for browser requests |
 | `MAILCOW_API_URL` | agent | mailcow API base URL (optional) |
 | `MAILCOW_API_KEY` | agent | mailcow read-write API key (optional) |
+| `MYSQL_HOST` | agent | MySQL host for managed databases (default `mysql`) |
+| `MYSQL_PORT` | agent | MySQL port (default `3306`) |
+| `MYSQL_ROOT_PASSWORD` | agent | MySQL root password for admin operations |
+| `BACKUP_DIR` | backend | Directory for automated backups (default `/var/backups/hostkit`) |
 
 ## Key References
 

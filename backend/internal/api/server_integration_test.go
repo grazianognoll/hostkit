@@ -473,13 +473,13 @@ func TestEmailForwardingCRUDAndJobQueue(t *testing.T) {
 		t.Fatalf("expected delete 202, got %d body=%s", deleteResp.StatusCode, string(raw))
 	}
 
-	row := db.QueryRow(`SELECT COUNT(1) FROM jobs WHERE payload LIKE '%update_mail_forwarding%'`)
+	row := db.QueryRow(`SELECT COUNT(1) FROM jobs WHERE payload LIKE '%mailcow_sync_aliases%'`)
 	var count int
 	if err := row.Scan(&count); err != nil {
 		t.Fatalf("count forwarding jobs: %v", err)
 	}
 	if count < 3 {
-		t.Fatalf("expected forwarding jobs for create/patch/delete, got %d", count)
+		t.Fatalf("expected mailcow sync jobs for create/patch/delete, got %d", count)
 	}
 }
 
@@ -868,7 +868,7 @@ func TestMailcowForwardingBranch(t *testing.T) {
 	decodeBody(t, loginResp, &loginBody)
 	csrfToken, _ := loginBody["csrf_token"].(string)
 
-	// Create forwarding rule — should enqueue mailcow_sync_aliases instead of update_mail_forwarding
+	// Create forwarding rule — should enqueue mailcow_sync_aliases
 	createReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/email-forwarding-rules", bytes.NewReader([]byte(`{"source":"info@example.com","destination":"admin@example.com"}`)))
 	createReq.Header.Set("Content-Type", "application/json")
 	createReq.Header.Set("X-CSRF-Token", csrfToken)
@@ -882,7 +882,7 @@ func TestMailcowForwardingBranch(t *testing.T) {
 		t.Fatalf("expected 202, got %d body=%s", createResp.StatusCode, string(raw))
 	}
 
-	// Verify that mailcow_sync_aliases job was created (not update_mail_forwarding)
+	// Verify that mailcow_sync_aliases job was created
 	row := db.QueryRow(`SELECT COUNT(1) FROM jobs WHERE payload LIKE '%mailcow_sync_aliases%'`)
 	var count int
 	if err := row.Scan(&count); err != nil {
@@ -890,6 +890,227 @@ func TestMailcowForwardingBranch(t *testing.T) {
 	}
 	if count < 1 {
 		t.Fatalf("expected mailcow_sync_aliases job, got %d", count)
+	}
+}
+
+func TestClientPasswordChange(t *testing.T) {
+	t.Parallel()
+
+	db := mustOpenTestDB(t)
+	store := sqlite.NewStore(db)
+	seedAuthFixture(t, db)
+
+	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	ts := httptest.NewServer(server.Handler())
+	t.Cleanup(ts.Close)
+
+	client := newTestClient(t)
+	loginResp := postJSON(t, client, ts.URL+"/api/auth/login", map[string]any{
+		"username": "client1",
+		"password": "secret-client1",
+	})
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected login 200, got %d", loginResp.StatusCode)
+	}
+	var loginBody map[string]any
+	decodeBody(t, loginResp, &loginBody)
+	csrfToken, _ := loginBody["csrf_token"].(string)
+
+	// Change password
+	changeReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/password", bytes.NewReader([]byte(`{"current_password":"secret-client1","new_password":"new-secure-pass-123"}`)))
+	changeReq.Header.Set("Content-Type", "application/json")
+	changeReq.Header.Set("X-CSRF-Token", csrfToken)
+	changeResp, err := client.Do(changeReq)
+	if err != nil {
+		t.Fatalf("change password request: %v", err)
+	}
+	defer changeResp.Body.Close()
+	if changeResp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(changeResp.Body)
+		t.Fatalf("expected 200, got %d body=%s", changeResp.StatusCode, string(raw))
+	}
+
+	// Verify new password works
+	client2 := newTestClient(t)
+	loginResp2 := postJSON(t, client2, ts.URL+"/api/auth/login", map[string]any{
+		"username": "client1",
+		"password": "new-secure-pass-123",
+	})
+	if loginResp2.StatusCode != http.StatusOK {
+		t.Fatalf("expected login with new password 200, got %d", loginResp2.StatusCode)
+	}
+}
+
+func TestAdminPasswordResetFlow(t *testing.T) {
+	t.Parallel()
+
+	db := mustOpenTestDB(t)
+	store := sqlite.NewStore(db)
+	seedAuthFixture(t, db)
+
+	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	ts := httptest.NewServer(server.Handler())
+	t.Cleanup(ts.Close)
+
+	// Admin logs in and generates reset token
+	adminClient := newTestClient(t)
+	loginResp := postJSON(t, adminClient, ts.URL+"/api/auth/login", map[string]any{
+		"username": "admin",
+		"password": "secret-admin",
+	})
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected admin login 200, got %d", loginResp.StatusCode)
+	}
+	var loginBody map[string]any
+	decodeBody(t, loginResp, &loginBody)
+	csrfToken, _ := loginBody["csrf_token"].(string)
+
+	resetReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/admin/password-reset", bytes.NewReader([]byte(`{"target_user_id":1}`)))
+	resetReq.Header.Set("Content-Type", "application/json")
+	resetReq.Header.Set("X-CSRF-Token", csrfToken)
+	resetResp, err := adminClient.Do(resetReq)
+	if err != nil {
+		t.Fatalf("reset request: %v", err)
+	}
+	defer resetResp.Body.Close()
+	if resetResp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resetResp.Body)
+		t.Fatalf("expected 200, got %d body=%s", resetResp.StatusCode, string(raw))
+	}
+	var resetBody map[string]any
+	if err := json.NewDecoder(resetResp.Body).Decode(&resetBody); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	resetToken, _ := resetBody["reset_token"].(string)
+	if resetToken == "" {
+		t.Fatal("expected reset_token in response")
+	}
+
+	// Use the reset token (no auth required)
+	useResetResp := postJSON(t, &http.Client{}, ts.URL+"/api/auth/reset-password", map[string]any{
+		"token":        resetToken,
+		"new_password": "reset-password-456",
+	})
+	if useResetResp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(useResetResp.Body)
+		t.Fatalf("expected 200, got %d body=%s", useResetResp.StatusCode, string(raw))
+	}
+
+	// Verify new password works
+	client := newTestClient(t)
+	finalLogin := postJSON(t, client, ts.URL+"/api/auth/login", map[string]any{
+		"username": "client1",
+		"password": "reset-password-456",
+	})
+	if finalLogin.StatusCode != http.StatusOK {
+		t.Fatalf("expected login with reset password 200, got %d", finalLogin.StatusCode)
+	}
+}
+
+func TestTenantSuspension(t *testing.T) {
+	t.Parallel()
+
+	db := mustOpenTestDB(t)
+	store := sqlite.NewStore(db)
+	seedAuthFixture(t, db)
+
+	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	ts := httptest.NewServer(server.Handler())
+	t.Cleanup(ts.Close)
+
+	// Admin suspends tenant 1
+	adminClient := newTestClient(t)
+	loginResp := postJSON(t, adminClient, ts.URL+"/api/auth/login", map[string]any{
+		"username": "admin",
+		"password": "secret-admin",
+	})
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected admin login 200, got %d", loginResp.StatusCode)
+	}
+	var loginBody map[string]any
+	decodeBody(t, loginResp, &loginBody)
+	csrfToken, _ := loginBody["csrf_token"].(string)
+
+	suspendReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/admin/tenants/status", bytes.NewReader([]byte(`{"tenant_id":1,"status":"suspended"}`)))
+	suspendReq.Header.Set("Content-Type", "application/json")
+	suspendReq.Header.Set("X-CSRF-Token", csrfToken)
+	suspendResp, err := adminClient.Do(suspendReq)
+	if err != nil {
+		t.Fatalf("suspend request: %v", err)
+	}
+	defer suspendResp.Body.Close()
+	if suspendResp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(suspendResp.Body)
+		t.Fatalf("expected 200, got %d body=%s", suspendResp.StatusCode, string(raw))
+	}
+
+	// Client1 should now be blocked
+	clientHttp := newTestClient(t)
+	clientLogin := postJSON(t, clientHttp, ts.URL+"/api/auth/login", map[string]any{
+		"username": "client1",
+		"password": "secret-client1",
+	})
+	if clientLogin.StatusCode != http.StatusOK {
+		t.Fatalf("expected login 200 (session created), got %d", clientLogin.StatusCode)
+	}
+	meResp := get(t, clientHttp, ts.URL+"/api/me")
+	if meResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for suspended tenant, got %d", meResp.StatusCode)
+	}
+}
+
+func TestSiteLimitEnforcement(t *testing.T) {
+	t.Parallel()
+
+	db := mustOpenTestDB(t)
+	store := sqlite.NewStore(db)
+	seedAuthFixture(t, db)
+
+	// Set max_sites limit to 1
+	execSQL(t, db, `INSERT INTO feature_toggles (tenant_id, feature_name, enabled, limit_value) VALUES (1, 'max_sites', 1, 1)`)
+
+	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	ts := httptest.NewServer(server.Handler())
+	t.Cleanup(ts.Close)
+
+	client := newTestClient(t)
+	loginResp := postJSON(t, client, ts.URL+"/api/auth/login", map[string]any{
+		"username": "client1",
+		"password": "secret-client1",
+	})
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected login 200, got %d", loginResp.StatusCode)
+	}
+	var loginBody map[string]any
+	decodeBody(t, loginResp, &loginBody)
+	csrfToken, _ := loginBody["csrf_token"].(string)
+
+	// First site should succeed
+	req1, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/sites", bytes.NewReader([]byte(`{"name":"site1"}`)))
+	req1.Header.Set("Content-Type", "application/json")
+	req1.Header.Set("X-CSRF-Token", csrfToken)
+	resp1, err := client.Do(req1)
+	if err != nil {
+		t.Fatalf("first site request: %v", err)
+	}
+	defer resp1.Body.Close()
+	if resp1.StatusCode != http.StatusCreated {
+		raw, _ := io.ReadAll(resp1.Body)
+		t.Fatalf("expected 201 for first site, got %d body=%s", resp1.StatusCode, string(raw))
+	}
+
+	// Second site should be blocked by limit
+	req2, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/sites", bytes.NewReader([]byte(`{"name":"site2"}`)))
+	req2.Header.Set("Content-Type", "application/json")
+	req2.Header.Set("X-CSRF-Token", csrfToken)
+	resp2, err := client.Do(req2)
+	if err != nil {
+		t.Fatalf("second site request: %v", err)
+	}
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusForbidden {
+		raw, _ := io.ReadAll(resp2.Body)
+		t.Fatalf("expected 403 for second site (limit=1), got %d body=%s", resp2.StatusCode, string(raw))
 	}
 }
 
@@ -902,6 +1123,7 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		linux_user TEXT NOT NULL UNIQUE,
 		base_path TEXT NOT NULL UNIQUE,
 		status TEXT NOT NULL DEFAULT 'active',
+		agent_id INTEGER,
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
@@ -1027,6 +1249,81 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		quota_mb INTEGER NOT NULL DEFAULT 1024,
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE TABLE password_reset_tokens (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		user_id INTEGER NOT NULL,
+		token TEXT NOT NULL UNIQUE,
+		expires_at DATETIME NOT NULL,
+		used INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE TABLE recovery_codes (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		user_id INTEGER NOT NULL,
+		code_hash TEXT NOT NULL,
+		used INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE TABLE resource_usage (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		tenant_id INTEGER NOT NULL,
+		disk_bytes INTEGER NOT NULL DEFAULT 0,
+		container_count INTEGER NOT NULL DEFAULT 0,
+		measured_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE TABLE webhooks (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		tenant_id INTEGER NOT NULL,
+		url TEXT NOT NULL,
+		events TEXT NOT NULL DEFAULT 'job.succeeded,job.failed',
+		secret TEXT NOT NULL,
+		active INTEGER NOT NULL DEFAULT 1,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE TABLE agents (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL UNIQUE,
+		url TEXT NOT NULL,
+		token TEXT NOT NULL,
+		status TEXT NOT NULL DEFAULT 'active',
+		last_seen_at DATETIME,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE TABLE managed_databases (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		tenant_id INTEGER NOT NULL,
+		db_name TEXT NOT NULL UNIQUE,
+		size_limit_mb INTEGER NOT NULL DEFAULT 256,
+		status TEXT NOT NULL DEFAULT 'active',
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE TABLE managed_database_users (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		tenant_id INTEGER NOT NULL,
+		username TEXT NOT NULL UNIQUE,
+		status TEXT NOT NULL DEFAULT 'active',
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE TABLE managed_database_grants (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		database_id INTEGER NOT NULL,
+		user_id INTEGER NOT NULL,
+		privilege TEXT NOT NULL DEFAULT 'ALL',
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(database_id, user_id)
+	);
+	CREATE TABLE backup_log (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		type TEXT NOT NULL,
+		path TEXT NOT NULL,
+		size_bytes INTEGER NOT NULL DEFAULT 0,
+		status TEXT NOT NULL DEFAULT 'ok',
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
 	CREATE TABLE mailcow_mailboxes (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -56,11 +56,30 @@ func (r *userRepository) ByUsername(ctx context.Context, username string) (repos
 	return scanUser(row)
 }
 
+func (r *userRepository) ListByTenantID(ctx context.Context, tenantID int64) ([]repository.User, error) {
+	rows, err := r.db.QueryContext(ctx, `
+	SELECT id, tenant_id, role, username, password_hash, status, created_at, updated_at
+	FROM users WHERE tenant_id = ? ORDER BY id ASC`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []repository.User
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
 func (r *tenantRepository) Create(ctx context.Context, tenant repository.Tenant) (repository.Tenant, error) {
 	res, err := r.db.ExecContext(ctx, `
-	INSERT INTO tenants (client_name, linux_user, base_path, status, created_at, updated_at)
-	VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-	`, tenant.ClientName, tenant.LinuxUser, tenant.BasePath, tenant.Status)
+	INSERT INTO tenants (client_name, linux_user, base_path, status, agent_id, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+	`, tenant.ClientName, tenant.LinuxUser, tenant.BasePath, tenant.Status, nullableInt64(tenant.AgentID))
 	if err != nil {
 		return repository.Tenant{}, err
 	}
@@ -74,9 +93,9 @@ func (r *tenantRepository) Create(ctx context.Context, tenant repository.Tenant)
 func (r *tenantRepository) Update(ctx context.Context, tenant repository.Tenant) (repository.Tenant, error) {
 	_, err := r.db.ExecContext(ctx, `
 	UPDATE tenants
-	SET client_name = ?, linux_user = ?, base_path = ?, status = ?, updated_at = CURRENT_TIMESTAMP
+	SET client_name = ?, linux_user = ?, base_path = ?, status = ?, agent_id = ?, updated_at = CURRENT_TIMESTAMP
 	WHERE id = ?
-	`, tenant.ClientName, tenant.LinuxUser, tenant.BasePath, tenant.Status, tenant.ID)
+	`, tenant.ClientName, tenant.LinuxUser, tenant.BasePath, tenant.Status, nullableInt64(tenant.AgentID), tenant.ID)
 	if err != nil {
 		return repository.Tenant{}, err
 	}
@@ -85,21 +104,21 @@ func (r *tenantRepository) Update(ctx context.Context, tenant repository.Tenant)
 
 func (r *tenantRepository) ByID(ctx context.Context, id int64) (repository.Tenant, error) {
 	row := r.db.QueryRowContext(ctx, `
-	SELECT id, client_name, linux_user, base_path, status, created_at, updated_at
+	SELECT id, client_name, linux_user, base_path, status, agent_id, created_at, updated_at
 	FROM tenants WHERE id = ?`, id)
 	return scanTenant(row)
 }
 
 func (r *tenantRepository) ByClientName(ctx context.Context, clientName string) (repository.Tenant, error) {
 	row := r.db.QueryRowContext(ctx, `
-	SELECT id, client_name, linux_user, base_path, status, created_at, updated_at
+	SELECT id, client_name, linux_user, base_path, status, agent_id, created_at, updated_at
 	FROM tenants WHERE client_name = ?`, clientName)
 	return scanTenant(row)
 }
 
 func (r *tenantRepository) List(ctx context.Context) ([]repository.Tenant, error) {
 	rows, err := r.db.QueryContext(ctx, `
-	SELECT id, client_name, linux_user, base_path, status, created_at, updated_at
+	SELECT id, client_name, linux_user, base_path, status, agent_id, created_at, updated_at
 	FROM tenants ORDER BY id DESC`)
 	if err != nil {
 		return nil, err
@@ -617,8 +636,12 @@ func scanUser(scanner interface{ Scan(dest ...any) error }) (repository.User, er
 
 func scanTenant(scanner interface{ Scan(dest ...any) error }) (repository.Tenant, error) {
 	var item repository.Tenant
-	if err := scanner.Scan(&item.ID, &item.ClientName, &item.LinuxUser, &item.BasePath, &item.Status, &item.CreatedAt, &item.UpdatedAt); err != nil {
+	var agentID sql.NullInt64
+	if err := scanner.Scan(&item.ID, &item.ClientName, &item.LinuxUser, &item.BasePath, &item.Status, &agentID, &item.CreatedAt, &item.UpdatedAt); err != nil {
 		return repository.Tenant{}, err
+	}
+	if agentID.Valid {
+		item.AgentID = &agentID.Int64
 	}
 	return item, nil
 }
@@ -997,6 +1020,482 @@ func scanMailcowMailbox(scanner interface{ Scan(dest ...any) error }) (repositor
 	}
 	item.Active = active == 1
 	return item, nil
+}
+
+// --- Agent Repository ---
+
+func (r *agentRepository) Create(ctx context.Context, a repository.Agent) (repository.Agent, error) {
+	res, err := r.db.ExecContext(ctx, `INSERT INTO agents (name, url, token, status, created_at, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, a.Name, a.URL, a.Token, a.Status)
+	if err != nil {
+		return repository.Agent{}, err
+	}
+	id, _ := res.LastInsertId()
+	return r.ByID(ctx, id)
+}
+
+func (r *agentRepository) Update(ctx context.Context, a repository.Agent) (repository.Agent, error) {
+	_, err := r.db.ExecContext(ctx, `UPDATE agents SET name=?, url=?, token=?, status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`, a.Name, a.URL, a.Token, a.Status, a.ID)
+	if err != nil {
+		return repository.Agent{}, err
+	}
+	return r.ByID(ctx, a.ID)
+}
+
+func (r *agentRepository) ByID(ctx context.Context, id int64) (repository.Agent, error) {
+	var a repository.Agent
+	var lastSeen sql.NullTime
+	row := r.db.QueryRowContext(ctx, `SELECT id, name, url, token, status, last_seen_at, created_at, updated_at FROM agents WHERE id=?`, id)
+	if err := row.Scan(&a.ID, &a.Name, &a.URL, &a.Token, &a.Status, &lastSeen, &a.CreatedAt, &a.UpdatedAt); err != nil {
+		return repository.Agent{}, err
+	}
+	if lastSeen.Valid {
+		a.LastSeenAt = &lastSeen.Time
+	}
+	return a, nil
+}
+
+func (r *agentRepository) List(ctx context.Context) ([]repository.Agent, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id, name, url, token, status, last_seen_at, created_at, updated_at FROM agents ORDER BY name ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []repository.Agent
+	for rows.Next() {
+		var a repository.Agent
+		var lastSeen sql.NullTime
+		if err := rows.Scan(&a.ID, &a.Name, &a.URL, &a.Token, &a.Status, &lastSeen, &a.CreatedAt, &a.UpdatedAt); err != nil {
+			return nil, err
+		}
+		if lastSeen.Valid {
+			a.LastSeenAt = &lastSeen.Time
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (r *agentRepository) DeleteByID(ctx context.Context, id int64) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM agents WHERE id=?`, id)
+	return err
+}
+
+func (r *agentRepository) TouchLastSeen(ctx context.Context, id int64) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE agents SET last_seen_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?`, id)
+	return err
+}
+
+// --- ManagedDatabase Repository ---
+
+func (r *managedDatabaseRepository) Create(ctx context.Context, item repository.ManagedDatabase) (repository.ManagedDatabase, error) {
+	res, err := r.db.ExecContext(ctx, `
+	INSERT INTO managed_databases (tenant_id, db_name, size_limit_mb, status, created_at, updated_at)
+	VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+	`, item.TenantID, item.DBName, item.SizeLimitMB, item.Status)
+	if err != nil {
+		return repository.ManagedDatabase{}, err
+	}
+	id, _ := res.LastInsertId()
+	return r.ByID(ctx, id)
+}
+
+func (r *managedDatabaseRepository) ByID(ctx context.Context, id int64) (repository.ManagedDatabase, error) {
+	var item repository.ManagedDatabase
+	row := r.db.QueryRowContext(ctx, `SELECT id, tenant_id, db_name, size_limit_mb, status, created_at, updated_at FROM managed_databases WHERE id = ?`, id)
+	if err := row.Scan(&item.ID, &item.TenantID, &item.DBName, &item.SizeLimitMB, &item.Status, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		return repository.ManagedDatabase{}, err
+	}
+	return item, nil
+}
+
+func (r *managedDatabaseRepository) ListByTenantID(ctx context.Context, tenantID int64) ([]repository.ManagedDatabase, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id, tenant_id, db_name, size_limit_mb, status, created_at, updated_at FROM managed_databases WHERE tenant_id = ? ORDER BY db_name ASC`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []repository.ManagedDatabase
+	for rows.Next() {
+		var item repository.ManagedDatabase
+		if err := rows.Scan(&item.ID, &item.TenantID, &item.DBName, &item.SizeLimitMB, &item.Status, &item.CreatedAt, &item.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (r *managedDatabaseRepository) Update(ctx context.Context, item repository.ManagedDatabase) (repository.ManagedDatabase, error) {
+	_, err := r.db.ExecContext(ctx, `UPDATE managed_databases SET size_limit_mb = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, item.SizeLimitMB, item.Status, item.ID)
+	if err != nil {
+		return repository.ManagedDatabase{}, err
+	}
+	return r.ByID(ctx, item.ID)
+}
+
+func (r *managedDatabaseRepository) DeleteByID(ctx context.Context, id int64) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM managed_databases WHERE id = ?`, id)
+	return err
+}
+
+// --- ManagedDatabaseUser Repository ---
+
+func (r *managedDatabaseUserRepository) Create(ctx context.Context, item repository.ManagedDatabaseUser) (repository.ManagedDatabaseUser, error) {
+	res, err := r.db.ExecContext(ctx, `
+	INSERT INTO managed_database_users (tenant_id, username, status, created_at, updated_at)
+	VALUES (?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+	`, item.TenantID, item.Username, item.Status)
+	if err != nil {
+		return repository.ManagedDatabaseUser{}, err
+	}
+	id, _ := res.LastInsertId()
+	return r.ByID(ctx, id)
+}
+
+func (r *managedDatabaseUserRepository) ByID(ctx context.Context, id int64) (repository.ManagedDatabaseUser, error) {
+	var item repository.ManagedDatabaseUser
+	row := r.db.QueryRowContext(ctx, `SELECT id, tenant_id, username, status, created_at, updated_at FROM managed_database_users WHERE id = ?`, id)
+	if err := row.Scan(&item.ID, &item.TenantID, &item.Username, &item.Status, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		return repository.ManagedDatabaseUser{}, err
+	}
+	return item, nil
+}
+
+func (r *managedDatabaseUserRepository) ListByTenantID(ctx context.Context, tenantID int64) ([]repository.ManagedDatabaseUser, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id, tenant_id, username, status, created_at, updated_at FROM managed_database_users WHERE tenant_id = ? ORDER BY username ASC`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []repository.ManagedDatabaseUser
+	for rows.Next() {
+		var item repository.ManagedDatabaseUser
+		if err := rows.Scan(&item.ID, &item.TenantID, &item.Username, &item.Status, &item.CreatedAt, &item.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (r *managedDatabaseUserRepository) DeleteByID(ctx context.Context, id int64) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM managed_database_users WHERE id = ?`, id)
+	return err
+}
+
+// --- ManagedDatabaseGrant Repository ---
+
+func (r *managedDatabaseGrantRepository) Create(ctx context.Context, item repository.ManagedDatabaseGrant) (repository.ManagedDatabaseGrant, error) {
+	res, err := r.db.ExecContext(ctx, `
+	INSERT INTO managed_database_grants (database_id, user_id, privilege, created_at)
+	VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+	`, item.DatabaseID, item.UserID, item.Privilege)
+	if err != nil {
+		return repository.ManagedDatabaseGrant{}, err
+	}
+	id, _ := res.LastInsertId()
+	item.ID = id
+	return item, nil
+}
+
+func (r *managedDatabaseGrantRepository) ListByDatabaseID(ctx context.Context, databaseID int64) ([]repository.ManagedDatabaseGrant, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id, database_id, user_id, privilege, created_at FROM managed_database_grants WHERE database_id = ?`, databaseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []repository.ManagedDatabaseGrant
+	for rows.Next() {
+		var item repository.ManagedDatabaseGrant
+		if err := rows.Scan(&item.ID, &item.DatabaseID, &item.UserID, &item.Privilege, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (r *managedDatabaseGrantRepository) ListByUserID(ctx context.Context, userID int64) ([]repository.ManagedDatabaseGrant, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id, database_id, user_id, privilege, created_at FROM managed_database_grants WHERE user_id = ?`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []repository.ManagedDatabaseGrant
+	for rows.Next() {
+		var item repository.ManagedDatabaseGrant
+		if err := rows.Scan(&item.ID, &item.DatabaseID, &item.UserID, &item.Privilege, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (r *managedDatabaseGrantRepository) DeleteByID(ctx context.Context, id int64) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM managed_database_grants WHERE id = ?`, id)
+	return err
+}
+
+// --- ResourceUsage Repository ---
+
+func (r *resourceUsageRepository) Create(ctx context.Context, item repository.ResourceUsage) (repository.ResourceUsage, error) {
+	res, err := r.db.ExecContext(ctx, `
+	INSERT INTO resource_usage (tenant_id, disk_bytes, container_count, measured_at)
+	VALUES (?, ?, ?, ?)
+	`, item.TenantID, item.DiskBytes, item.ContainerCount, item.MeasuredAt.UTC())
+	if err != nil {
+		return repository.ResourceUsage{}, err
+	}
+	id, _ := res.LastInsertId()
+	item.ID = id
+	return item, nil
+}
+
+func (r *resourceUsageRepository) LatestByTenantID(ctx context.Context, tenantID int64) (repository.ResourceUsage, error) {
+	var item repository.ResourceUsage
+	row := r.db.QueryRowContext(ctx, `
+	SELECT id, tenant_id, disk_bytes, container_count, measured_at
+	FROM resource_usage WHERE tenant_id = ? ORDER BY measured_at DESC LIMIT 1`, tenantID)
+	if err := row.Scan(&item.ID, &item.TenantID, &item.DiskBytes, &item.ContainerCount, &item.MeasuredAt); err != nil {
+		return repository.ResourceUsage{}, err
+	}
+	return item, nil
+}
+
+func (r *resourceUsageRepository) DeleteOlderThanDays(ctx context.Context, days int) (int64, error) {
+	res, err := r.db.ExecContext(ctx, `DELETE FROM resource_usage WHERE measured_at < datetime('now', '-' || ? || ' day')`, days)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// --- Webhook Repository ---
+
+func (r *webhookRepository) Create(ctx context.Context, item repository.Webhook) (repository.Webhook, error) {
+	res, err := r.db.ExecContext(ctx, `
+	INSERT INTO webhooks (tenant_id, url, events, secret, active, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+	`, item.TenantID, item.URL, item.Events, item.Secret, boolToInt(item.Active))
+	if err != nil {
+		return repository.Webhook{}, err
+	}
+	id, _ := res.LastInsertId()
+	return r.ByID(ctx, id)
+}
+
+func (r *webhookRepository) ByID(ctx context.Context, id int64) (repository.Webhook, error) {
+	var item repository.Webhook
+	var active int
+	row := r.db.QueryRowContext(ctx, `
+	SELECT id, tenant_id, url, events, secret, active, created_at, updated_at
+	FROM webhooks WHERE id = ?`, id)
+	if err := row.Scan(&item.ID, &item.TenantID, &item.URL, &item.Events, &item.Secret, &active, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		return repository.Webhook{}, err
+	}
+	item.Active = active == 1
+	return item, nil
+}
+
+func (r *webhookRepository) ListByTenantID(ctx context.Context, tenantID int64) ([]repository.Webhook, error) {
+	rows, err := r.db.QueryContext(ctx, `
+	SELECT id, tenant_id, url, events, secret, active, created_at, updated_at
+	FROM webhooks WHERE tenant_id = ? ORDER BY id DESC`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []repository.Webhook
+	for rows.Next() {
+		var item repository.Webhook
+		var active int
+		if err := rows.Scan(&item.ID, &item.TenantID, &item.URL, &item.Events, &item.Secret, &active, &item.CreatedAt, &item.UpdatedAt); err != nil {
+			return nil, err
+		}
+		item.Active = active == 1
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (r *webhookRepository) ListByEvent(ctx context.Context, event string) ([]repository.Webhook, error) {
+	rows, err := r.db.QueryContext(ctx, `
+	SELECT id, tenant_id, url, events, secret, active, created_at, updated_at
+	FROM webhooks WHERE active = 1 AND events LIKE '%' || ? || '%'`, event)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []repository.Webhook
+	for rows.Next() {
+		var item repository.Webhook
+		var active int
+		if err := rows.Scan(&item.ID, &item.TenantID, &item.URL, &item.Events, &item.Secret, &active, &item.CreatedAt, &item.UpdatedAt); err != nil {
+			return nil, err
+		}
+		item.Active = active == 1
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (r *webhookRepository) Update(ctx context.Context, item repository.Webhook) (repository.Webhook, error) {
+	_, err := r.db.ExecContext(ctx, `
+	UPDATE webhooks SET url = ?, events = ?, active = ?, updated_at = CURRENT_TIMESTAMP
+	WHERE id = ?`, item.URL, item.Events, boolToInt(item.Active), item.ID)
+	if err != nil {
+		return repository.Webhook{}, err
+	}
+	return r.ByID(ctx, item.ID)
+}
+
+func (r *webhookRepository) DeleteByID(ctx context.Context, id int64) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM webhooks WHERE id = ?`, id)
+	return err
+}
+
+// --- BackupLog Repository ---
+
+func (r *backupLogRepository) Create(ctx context.Context, item repository.BackupLog) (repository.BackupLog, error) {
+	res, err := r.db.ExecContext(ctx, `
+	INSERT INTO backup_log (type, path, size_bytes, status, created_at)
+	VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`, item.Type, item.Path, item.SizeBytes, item.Status)
+	if err != nil {
+		return repository.BackupLog{}, err
+	}
+	id, _ := res.LastInsertId()
+	item.ID = id
+	return item, nil
+}
+
+func (r *backupLogRepository) ListRecent(ctx context.Context, limit int) ([]repository.BackupLog, error) {
+	rows, err := r.db.QueryContext(ctx, `
+	SELECT id, type, path, size_bytes, status, created_at
+	FROM backup_log ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []repository.BackupLog
+	for rows.Next() {
+		var item repository.BackupLog
+		if err := rows.Scan(&item.ID, &item.Type, &item.Path, &item.SizeBytes, &item.Status, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// --- PasswordResetToken Repository ---
+
+func (r *passwordResetTokenRepository) Create(ctx context.Context, item repository.PasswordResetToken) (repository.PasswordResetToken, error) {
+	res, err := r.db.ExecContext(ctx, `
+	INSERT INTO password_reset_tokens (user_id, token, expires_at, used, created_at)
+	VALUES (?, ?, ?, 0, CURRENT_TIMESTAMP)
+	`, item.UserID, item.Token, item.ExpiresAt.UTC())
+	if err != nil {
+		return repository.PasswordResetToken{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return repository.PasswordResetToken{}, err
+	}
+	return r.byID(ctx, id)
+}
+
+func (r *passwordResetTokenRepository) byID(ctx context.Context, id int64) (repository.PasswordResetToken, error) {
+	row := r.db.QueryRowContext(ctx, `
+	SELECT id, user_id, token, expires_at, used, created_at
+	FROM password_reset_tokens WHERE id = ?`, id)
+	return scanPasswordResetToken(row)
+}
+
+func (r *passwordResetTokenRepository) ByToken(ctx context.Context, token string) (repository.PasswordResetToken, error) {
+	row := r.db.QueryRowContext(ctx, `
+	SELECT id, user_id, token, expires_at, used, created_at
+	FROM password_reset_tokens WHERE token = ?`, token)
+	return scanPasswordResetToken(row)
+}
+
+func (r *passwordResetTokenRepository) MarkUsed(ctx context.Context, id int64) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE password_reset_tokens SET used = 1 WHERE id = ?`, id)
+	return err
+}
+
+func (r *passwordResetTokenRepository) DeleteExpired(ctx context.Context) (int64, error) {
+	res, err := r.db.ExecContext(ctx, `DELETE FROM password_reset_tokens WHERE expires_at <= CURRENT_TIMESTAMP OR used = 1`)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func scanPasswordResetToken(scanner interface{ Scan(dest ...any) error }) (repository.PasswordResetToken, error) {
+	var item repository.PasswordResetToken
+	var used int
+	if err := scanner.Scan(&item.ID, &item.UserID, &item.Token, &item.ExpiresAt, &used, &item.CreatedAt); err != nil {
+		return repository.PasswordResetToken{}, err
+	}
+	item.Used = used == 1
+	return item, nil
+}
+
+// --- RecoveryCode Repository ---
+
+func (r *recoveryCodeRepository) CreateBatch(ctx context.Context, userID int64, codeHashes []string) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Clear existing codes for this user
+	if _, err := tx.ExecContext(ctx, `DELETE FROM recovery_codes WHERE user_id = ?`, userID); err != nil {
+		return err
+	}
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO recovery_codes (user_id, code_hash, used, created_at) VALUES (?, ?, 0, CURRENT_TIMESTAMP)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, hash := range codeHashes {
+		if _, err := stmt.ExecContext(ctx, userID, hash); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (r *recoveryCodeRepository) ListUnusedByUserID(ctx context.Context, userID int64) ([]repository.RecoveryCode, error) {
+	rows, err := r.db.QueryContext(ctx, `
+	SELECT id, user_id, code_hash, used, created_at
+	FROM recovery_codes WHERE user_id = ? AND used = 0 ORDER BY id ASC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []repository.RecoveryCode
+	for rows.Next() {
+		var item repository.RecoveryCode
+		var used int
+		if err := rows.Scan(&item.ID, &item.UserID, &item.CodeHash, &used, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		item.Used = used == 1
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (r *recoveryCodeRepository) MarkUsed(ctx context.Context, id int64) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE recovery_codes SET used = 1 WHERE id = ?`, id)
+	return err
+}
+
+func (r *recoveryCodeRepository) DeleteByUserID(ctx context.Context, userID int64) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM recovery_codes WHERE user_id = ?`, userID)
+	return err
 }
 
 func boolToInt(value bool) int {

@@ -1,0 +1,84 @@
+package postgres
+
+import (
+	"database/sql"
+
+	"github.com/emanuele/hostkit/backend/internal/storage/repository"
+)
+
+// Store implements repository.Store for PostgreSQL.
+type Store struct {
+	db *sql.DB
+}
+
+func NewStore(db *sql.DB) *Store {
+	return &Store{db: db}
+}
+
+func (s *Store) Users() repository.UserRepository               { return &userRepo{db: s.db} }
+func (s *Store) Tenants() repository.TenantRepository           { return &tenantRepo{db: s.db} }
+func (s *Store) Sessions() repository.SessionRepository         { return &sessionRepo{db: s.db} }
+func (s *Store) AuthFactors() repository.AuthFactorRepository   { return &authFactorRepo{db: s.db} }
+func (s *Store) SFTPSettings() repository.SFTPSettingRepository { return &sftpSettingRepo{db: s.db} }
+func (s *Store) SSHKeys() repository.SSHKeyRepository           { return &sshKeyRepo{db: s.db} }
+func (s *Store) Sites() repository.SiteRepository               { return &siteRepo{db: s.db} }
+func (s *Store) Domains() repository.DomainRepository           { return &domainRepo{db: s.db} }
+func (s *Store) EmailForwardRules() repository.EmailForwardRuleRepository {
+	return &emailForwardRuleRepo{db: s.db}
+}
+func (s *Store) Jobs() repository.JobRepository           { return &jobRepo{db: s.db} }
+func (s *Store) AuditLogs() repository.AuditLogRepository { return &auditLogRepo{db: s.db} }
+func (s *Store) FeatureToggles() repository.FeatureToggleRepository {
+	return &featureToggleRepo{db: s.db}
+}
+func (s *Store) MailcowDomains() repository.MailcowDomainRepository {
+	return &mailcowDomainRepo{db: s.db}
+}
+func (s *Store) MailcowMailboxes() repository.MailcowMailboxRepository {
+	return &mailcowMailboxRepo{db: s.db}
+}
+func (s *Store) PasswordResetTokens() repository.PasswordResetTokenRepository {
+	return &passwordResetTokenRepo{db: s.db}
+}
+func (s *Store) RecoveryCodes() repository.RecoveryCodeRepository {
+	return &recoveryCodeRepo{db: s.db}
+}
+func (s *Store) ManagedDatabases() repository.ManagedDatabaseRepository {
+	return &managedDatabaseRepo{db: s.db}
+}
+func (s *Store) ManagedDatabaseUsers() repository.ManagedDatabaseUserRepository {
+	return &managedDatabaseUserRepo{db: s.db}
+}
+func (s *Store) ManagedDatabaseGrants() repository.ManagedDatabaseGrantRepository {
+	return &managedDatabaseGrantRepo{db: s.db}
+}
+func (s *Store) ResourceUsages() repository.ResourceUsageRepository {
+	return &resourceUsageRepo{db: s.db}
+}
+func (s *Store) Webhooks() repository.WebhookRepository     { return &webhookRepo{db: s.db} }
+func (s *Store) BackupLogs() repository.BackupLogRepository { return &backupLogRepo{db: s.db} }
+func (s *Store) Agents() repository.AgentRepository         { return &agentRepo{db: s.db} }
+
+type userRepo struct{ db *sql.DB }
+type agentRepo struct{ db *sql.DB }
+type tenantRepo struct{ db *sql.DB }
+type sessionRepo struct{ db *sql.DB }
+type authFactorRepo struct{ db *sql.DB }
+type sftpSettingRepo struct{ db *sql.DB }
+type sshKeyRepo struct{ db *sql.DB }
+type siteRepo struct{ db *sql.DB }
+type domainRepo struct{ db *sql.DB }
+type emailForwardRuleRepo struct{ db *sql.DB }
+type jobRepo struct{ db *sql.DB }
+type auditLogRepo struct{ db *sql.DB }
+type featureToggleRepo struct{ db *sql.DB }
+type mailcowDomainRepo struct{ db *sql.DB }
+type mailcowMailboxRepo struct{ db *sql.DB }
+type passwordResetTokenRepo struct{ db *sql.DB }
+type recoveryCodeRepo struct{ db *sql.DB }
+type managedDatabaseRepo struct{ db *sql.DB }
+type managedDatabaseUserRepo struct{ db *sql.DB }
+type managedDatabaseGrantRepo struct{ db *sql.DB }
+type resourceUsageRepo struct{ db *sql.DB }
+type webhookRepo struct{ db *sql.DB }
+type backupLogRepo struct{ db *sql.DB }

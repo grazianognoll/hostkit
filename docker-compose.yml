@@ -1,19 +1,47 @@
 services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: hostkit
+      POSTGRES_USER: hostkit
+      POSTGRES_PASSWORD: hostkit-dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  mysql:
+    image: mysql:8
+    environment:
+      MYSQL_ROOT_PASSWORD: hostkit-mysql-root
+      MYSQL_DATABASE: hostkit_default
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysqldata:/var/lib/mysql
+
   agent:
     image: golang:1.25
     working_dir: /workspace
     command: >
-      sh -c "mkdir -p /workspace/tmp/clients &&
+      sh -c "mkdir -p /srv/clients &&
              cd /workspace/agent &&
              go run ./cmd/agent"
     environment:
       AGENT_ADDR: ":8081"
       AGENT_SHARED_TOKEN: "dev-agent-token"
-      CLIENTS_ROOT: "/workspace/tmp/clients"
+      CLIENTS_ROOT: "/srv/clients"
+      MYSQL_HOST: "mysql"
+      MYSQL_PORT: "3306"
+      MYSQL_ROOT_PASSWORD: "hostkit-mysql-root"
     ports:
       - "8081:8081"
+    depends_on:
+      - mysql
     volumes:
       - ./:/workspace
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /srv/clients:/srv/clients
       - gomodcache:/go/pkg/mod
       - gocache:/root/.cache/go-build
 
@@ -21,24 +49,25 @@ services:
     image: golang:1.25
     working_dir: /workspace
     command: >
-      sh -c "mkdir -p /workspace/tmp/data &&
-             cd /workspace/backend &&
-             go run ./cmd/migrate --dsn /workspace/tmp/data/hostkit.db --migrations /workspace/backend/migrations &&
-             go run ./cmd/seed --dsn /workspace/tmp/data/hostkit.db --username admin --password-hash 'dev-sha256:240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9' &&
+      sh -c "cd /workspace/backend &&
+             go run ./cmd/migrate --dsn 'postgresql://hostkit:hostkit-dev@postgres:5432/hostkit?sslmode=disable' --migrations /workspace/backend/migrations-pg &&
+             go run ./cmd/seed --dsn 'postgresql://hostkit:hostkit-dev@postgres:5432/hostkit?sslmode=disable' --username admin --password-hash 'dev-sha256:240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9' &&
              go run ./cmd/api"
     environment:
       API_ADDR: ":8080"
-      DB_DSN: "/workspace/tmp/data/hostkit.db"
+      DB_DSN: "postgresql://hostkit:hostkit-dev@postgres:5432/hostkit?sslmode=disable"
       COOKIE_INSECURE: "1"
       AGENT_URL: "http://agent:8081"
       AGENT_SHARED_TOKEN: "dev-agent-token"
       WEBAUTHN_RPID: "localhost"
       WEBAUTHN_ORIGIN: "http://localhost:3000"
       WEBAUTHN_DISPLAY_NAME: "HostKit Local"
+      BACKUP_DIR: "/workspace/tmp/backups"
     ports:
       - "8080:8080"
     depends_on:
       - agent
+      - postgres
     volumes:
       - ./:/workspace
       - gomodcache:/go/pkg/mod
@@ -62,3 +91,5 @@ volumes:
   gomodcache:
   gocache:
   node_modules:
+  pgdata:
+  mysqldata:

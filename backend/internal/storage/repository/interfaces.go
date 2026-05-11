@@ -21,6 +21,15 @@ type Store interface {
 	FeatureToggles() FeatureToggleRepository
 	MailcowDomains() MailcowDomainRepository
 	MailcowMailboxes() MailcowMailboxRepository
+	PasswordResetTokens() PasswordResetTokenRepository
+	RecoveryCodes() RecoveryCodeRepository
+	Agents() AgentRepository
+	ManagedDatabases() ManagedDatabaseRepository
+	ManagedDatabaseUsers() ManagedDatabaseUserRepository
+	ManagedDatabaseGrants() ManagedDatabaseGrantRepository
+	ResourceUsages() ResourceUsageRepository
+	Webhooks() WebhookRepository
+	BackupLogs() BackupLogRepository
 }
 
 type UserRepository interface {
@@ -28,6 +37,7 @@ type UserRepository interface {
 	Update(context.Context, User) (User, error)
 	ByID(context.Context, int64) (User, error)
 	ByUsername(context.Context, string) (User, error)
+	ListByTenantID(context.Context, int64) ([]User, error)
 }
 
 type TenantRepository interface {
@@ -106,6 +116,71 @@ type FeatureToggleRepository interface {
 	ListByTenantID(context.Context, int64) ([]FeatureToggle, error)
 	Upsert(context.Context, FeatureToggle) (FeatureToggle, error)
 	DeleteByTenantIDAndFeature(context.Context, int64, string) error
+}
+
+type AgentRepository interface {
+	Create(context.Context, Agent) (Agent, error)
+	Update(context.Context, Agent) (Agent, error)
+	ByID(context.Context, int64) (Agent, error)
+	List(context.Context) ([]Agent, error)
+	DeleteByID(context.Context, int64) error
+	TouchLastSeen(context.Context, int64) error
+}
+
+type ManagedDatabaseRepository interface {
+	Create(context.Context, ManagedDatabase) (ManagedDatabase, error)
+	ByID(context.Context, int64) (ManagedDatabase, error)
+	ListByTenantID(context.Context, int64) ([]ManagedDatabase, error)
+	Update(context.Context, ManagedDatabase) (ManagedDatabase, error)
+	DeleteByID(context.Context, int64) error
+}
+
+type ManagedDatabaseUserRepository interface {
+	Create(context.Context, ManagedDatabaseUser) (ManagedDatabaseUser, error)
+	ByID(context.Context, int64) (ManagedDatabaseUser, error)
+	ListByTenantID(context.Context, int64) ([]ManagedDatabaseUser, error)
+	DeleteByID(context.Context, int64) error
+}
+
+type ManagedDatabaseGrantRepository interface {
+	Create(context.Context, ManagedDatabaseGrant) (ManagedDatabaseGrant, error)
+	ListByDatabaseID(context.Context, int64) ([]ManagedDatabaseGrant, error)
+	ListByUserID(context.Context, int64) ([]ManagedDatabaseGrant, error)
+	DeleteByID(context.Context, int64) error
+}
+
+type ResourceUsageRepository interface {
+	Create(context.Context, ResourceUsage) (ResourceUsage, error)
+	LatestByTenantID(context.Context, int64) (ResourceUsage, error)
+	DeleteOlderThanDays(context.Context, int) (int64, error)
+}
+
+type WebhookRepository interface {
+	Create(context.Context, Webhook) (Webhook, error)
+	ByID(context.Context, int64) (Webhook, error)
+	ListByTenantID(context.Context, int64) ([]Webhook, error)
+	ListByEvent(context.Context, string) ([]Webhook, error)
+	Update(context.Context, Webhook) (Webhook, error)
+	DeleteByID(context.Context, int64) error
+}
+
+type BackupLogRepository interface {
+	Create(context.Context, BackupLog) (BackupLog, error)
+	ListRecent(context.Context, int) ([]BackupLog, error)
+}
+
+type PasswordResetTokenRepository interface {
+	Create(context.Context, PasswordResetToken) (PasswordResetToken, error)
+	ByToken(context.Context, string) (PasswordResetToken, error)
+	MarkUsed(context.Context, int64) error
+	DeleteExpired(context.Context) (int64, error)
+}
+
+type RecoveryCodeRepository interface {
+	CreateBatch(context.Context, int64, []string) error // userID, codeHashes
+	ListUnusedByUserID(context.Context, int64) ([]RecoveryCode, error)
+	MarkUsed(context.Context, int64) error
+	DeleteByUserID(context.Context, int64) error
 }
 
 type MailcowDomainRepository interface {

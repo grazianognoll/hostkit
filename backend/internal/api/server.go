@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/mail"
@@ -46,9 +47,10 @@ type Config struct {
 }
 
 type Server struct {
-	store    repository.Store
-	cfg      Config
-	dbPinger DBPinger
+	store      repository.Store
+	cfg        Config
+	dbPinger   DBPinger
+	apiLimiter *auth.APIRateLimiter
 
 	limiter  *auth.LoginLimiter
 	webauthn *webauthnlib.WebAuthn
@@ -138,6 +140,7 @@ func NewServer(store repository.Store, cfg Config) *Server {
 	return &Server{
 		store:                  store,
 		cfg:                    cfg,
+		apiLimiter:             auth.NewAPIRateLimiter(100, 5.0), // 100 burst, 5 req/s refill
 		limiter:                auth.NewLoginLimiter(cfg.MaxBadLogins, cfg.LockWindow),
 		webauthn:               wa,
 		registrationChallenges: map[int64]*webauthnlib.SessionData{},
@@ -152,23 +155,46 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/auth/login/passkey/finish", s.handlePasskeyLoginFinish)
 	mux.Handle("/api/auth/logout", s.withAuth(s.withCSRF(http.HandlerFunc(s.handleLogout))))
 	mux.Handle("/api/me", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMe), repository.RoleAdmin, repository.RoleClient)))
+	mux.Handle("/api/me/password", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMePassword), repository.RoleAdmin, repository.RoleClient))))
 	mux.Handle("/api/me/sftp/password", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSFTPPassword), repository.RoleClient))))
 	mux.Handle("/api/me/sftp/password-auth-toggle", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSFTPPasswordToggle), repository.RoleClient))))
-	mux.Handle("/api/me/ssh-keys", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeSSHKeys), repository.RoleClient)))
+	mux.Handle("/api/me/ssh-keys", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSSHKeys), repository.RoleClient))))
 	mux.Handle("/api/me/ssh-keys/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSSHKeyByID), repository.RoleClient))))
-	mux.Handle("/api/me/sites", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeSites), repository.RoleClient)))
+	mux.Handle("/api/me/sites", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSites), repository.RoleClient))))
 	mux.Handle("/api/me/sites/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSiteDomains), repository.RoleClient))))
 	mux.Handle("/api/me/domains/", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeDomainDNSStatus), repository.RoleClient)))
 	mux.Handle("/api/me/email-forwarding-rules", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeEmailForwardingRules), repository.RoleClient))))
+	mux.Handle("/api/me/audit-logs", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeAuditLogs), repository.RoleClient)))
+	mux.Handle("/api/me/profile", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeProfile), repository.RoleAdmin, repository.RoleClient)))
+	mux.Handle("/api/auth/mfa/passkeys", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyList))))
+	mux.Handle("/api/auth/mfa/passkeys/", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyDelete))))
 	mux.Handle("/api/admin/ping", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminPing), repository.RoleAdmin)))
 	mux.Handle("/api/admin/jobs", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminJobs), repository.RoleAdmin))))
 	mux.Handle("/api/admin/jobs/", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminJobByID), repository.RoleAdmin)))
 	mux.Handle("/api/admin/tenants", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenants), repository.RoleAdmin))))
 	mux.Handle("/api/admin/tenants/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantFeatures), repository.RoleAdmin))))
 	mux.Handle("/api/admin/impersonation/start", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminImpersonationStart), repository.RoleAdmin))))
-	mux.Handle("/api/admin/impersonation/stop", s.withAuth(s.withCSRF(http.HandlerFunc(s.handleAdminImpersonationStop))))
+	mux.Handle("/api/admin/impersonation/stop", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminImpersonationStop), repository.RoleAdmin, repository.RoleClient))))
 	mux.Handle("/api/admin/audit-logs", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminAuditLogs), repository.RoleAdmin)))
+	mux.Handle("/api/admin/password-reset", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminPasswordReset), repository.RoleAdmin))))
+	mux.Handle("/api/admin/tenants/status", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantStatus), repository.RoleAdmin))))
+	mux.HandleFunc("/api/auth/reset-password", s.handleResetPassword)
+	mux.Handle("/api/auth/mfa/recovery-codes", s.withAuth(s.withCSRF(http.HandlerFunc(s.handleRecoveryCodes))))
 	mux.Handle("/api/admin/mailcow/status", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminMailcowStatus), repository.RoleAdmin)))
+	mux.Handle("/api/me/webhooks", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeWebhooks), repository.RoleClient))))
+	mux.Handle("/api/me/resource-usage", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeResourceUsage), repository.RoleClient)))
+	mux.Handle("/api/admin/backups", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminBackups), repository.RoleAdmin)))
+	mux.Handle("/api/me/security-score", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeSecurityScore), repository.RoleAdmin, repository.RoleClient)))
+	mux.Handle("/api/admin/security-report", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminSecurityReport), repository.RoleAdmin)))
+	mux.Handle("/api/admin/dashboard", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminDashboard), repository.RoleAdmin)))
+	mux.Handle("/api/admin/agents", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminAgents), repository.RoleAdmin))))
+	mux.Handle("/api/admin/agents/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminAgentByID), repository.RoleAdmin))))
+	mux.Handle("/api/admin/tenants/assign-agent", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantAssignAgent), repository.RoleAdmin))))
+	mux.Handle("/api/me/container-limits", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeContainerLimits), repository.RoleClient))))
+	mux.Handle("/api/me/access-stats", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeAccessStats), repository.RoleClient))))
+	mux.Handle("/api/me/databases", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabases), repository.RoleClient))))
+	mux.Handle("/api/me/database-users", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabaseUsers), repository.RoleClient))))
+	mux.Handle("/api/me/database-grants", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabaseGrants), repository.RoleClient))))
 	mux.Handle("/api/me/mailcow/domains", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeMailcowDomains), repository.RoleClient))))
 	mux.Handle("/api/me/mailcow/mailboxes", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeMailcowMailboxes), repository.RoleClient))))
 	mux.Handle("/api/tenants/", s.withAuth(http.HandlerFunc(s.handleTenantProfile)))
@@ -205,9 +231,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-		TOTPCode string `json:"totp_code"`
+		Username     string `json:"username"`
+		Password     string `json:"password"`
+		TOTPCode     string `json:"totp_code"`
+		RecoveryCode string `json:"recovery_code"`
 	}
 	if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -259,6 +286,22 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Recovery code fallback for MFA
+	if (totpEnabled || passkeyEnabled) && strings.TrimSpace(req.RecoveryCode) != "" {
+		codes, _ := s.store.RecoveryCodes().ListUnusedByUserID(ctx, user.ID)
+		for _, rc := range codes {
+			if auth.VerifyPassword(rc.CodeHash, req.RecoveryCode) {
+				_ = s.store.RecoveryCodes().MarkUsed(ctx, rc.ID)
+				s.createSessionAndRespond(w, r, user, `{"mfa":"recovery_code"}`)
+				s.limiter.RecordSuccess(key)
+				return
+			}
+		}
+		s.limiter.RecordFailure(key, time.Now())
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid recovery code"})
+		return
+	}
+
 	if passkeyEnabled {
 		mfaTicket, options, err := s.beginPasskeyLogin(user, passkeyCredentials)
 		if err != nil {
@@ -277,7 +320,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusUnauthorized, map[string]any{
 		"error":        "mfa required",
 		"mfa_required": true,
-		"methods":      []string{"totp"},
+		"methods":      []string{"totp", "recovery_code"},
 	})
 }
 
@@ -601,6 +644,17 @@ func (s *Server) handleMeSites(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": items})
 	case http.MethodPost:
+		// Enforce site limit
+		existingSites, err := s.store.Sites().ListByTenantID(r.Context(), *p.User.TenantID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load sites failed"})
+			return
+		}
+		maxSites := s.getTenantLimit(r.Context(), *p.User.TenantID, "max_sites", 10)
+		if len(existingSites) >= maxSites {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": fmt.Sprintf("site limit reached (%d)", maxSites)})
+			return
+		}
 		var req struct {
 			Name string `json:"name"`
 			Path string `json:"path"`
@@ -664,6 +718,17 @@ func (s *Server) handleMeSiteDomains(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": items})
 	case http.MethodPost:
+		// Enforce domain limit per tenant
+		allDomains, collectErr := s.collectTenantDomains(r.Context(), *p.User.TenantID)
+		if collectErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "count domains failed"})
+			return
+		}
+		maxDomains := s.getTenantLimit(r.Context(), *p.User.TenantID, "max_domains", 20)
+		if len(allDomains) >= maxDomains {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": fmt.Sprintf("domain limit reached (%d)", maxDomains)})
+			return
+		}
 		var req struct {
 			Hostname string `json:"hostname"`
 		}
@@ -797,11 +862,10 @@ func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Req
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"items":          items,
-			"dns_guidance":   emailDNSGuidance(),
-			"warning_only":   true,
-			"integration":    "postfix_virtual_alias_maps",
-			"reload_command": "postfix reload",
+			"items":        items,
+			"dns_guidance": emailDNSGuidance(),
+			"warning_only": true,
+			"integration":  "mailcow",
 		})
 	case http.MethodPost:
 		var req struct {
@@ -1301,6 +1365,1265 @@ func (s *Server) requireMailcowFeature(w http.ResponseWriter, r *http.Request) (
 	return p.User.TenantID, true
 }
 
+// --- P0: Client password change ---
+
+func (s *Server) handleMeProfile(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	p := principalFromContext(r.Context())
+	factors, _ := s.store.AuthFactors().ListByUserID(r.Context(), p.User.ID)
+	totpEnabled, passkeyEnabled := enabledMethods(factors)
+	recoveryCodes, _ := s.store.RecoveryCodes().ListUnusedByUserID(r.Context(), p.User.ID)
+
+	secScore, _ := s.computeSecurityScore(r.Context(), p.User)
+	profile := map[string]any{
+		"id":                       p.User.ID,
+		"username":                 p.User.Username,
+		"role":                     p.User.Role,
+		"tenant_id":                p.User.TenantID,
+		"status":                   p.User.Status,
+		"totp_enabled":             totpEnabled,
+		"passkey_enabled":          passkeyEnabled,
+		"recovery_codes_remaining": len(recoveryCodes),
+		"impersonating":            p.Session.Impersonate,
+		"security_score":           secScore,
+		"security_grade":           securityGrade(secScore),
+	}
+	if p.User.TenantID != nil {
+		tenant, err := s.store.Tenants().ByID(r.Context(), *p.User.TenantID)
+		if err == nil {
+			profile["tenant_name"] = tenant.ClientName
+			profile["tenant_status"] = tenant.Status
+		}
+	}
+	writeJSON(w, http.StatusOK, profile)
+}
+
+func (s *Server) handleMeAuditLogs(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	p := principalFromContext(r.Context())
+	limit := 50
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err == nil && parsed > 0 && parsed <= 200 {
+			limit = parsed
+		}
+	}
+	// Fetch recent logs and filter to this user's actions
+	all, err := s.store.AuditLogs().ListRecent(r.Context(), 500)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load audit logs failed"})
+		return
+	}
+	var filtered []repository.AuditLog
+	for _, entry := range all {
+		if entry.ActorID == p.User.ID {
+			filtered = append(filtered, entry)
+			if len(filtered) >= limit {
+				break
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"audit_logs": filtered})
+}
+
+func (s *Server) handlePasskeyList(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	p := principalFromContext(r.Context())
+	factors, err := s.store.AuthFactors().ListByUserID(r.Context(), p.User.ID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load auth factors failed"})
+		return
+	}
+	var passkeys []map[string]any
+	for _, f := range factors {
+		if f.Type == "webauthn" {
+			passkeys = append(passkeys, map[string]any{
+				"id":         f.ID,
+				"enabled":    f.Enabled,
+				"created_at": f.CreatedAt,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"passkeys": passkeys})
+}
+
+func (s *Server) handlePasskeyDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	p := principalFromContext(r.Context())
+	raw := strings.TrimPrefix(r.URL.Path, "/api/auth/mfa/passkeys/")
+	factorID, err := strconv.ParseInt(strings.Trim(raw, "/"), 10, 64)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid passkey id"})
+		return
+	}
+	factor, err := s.store.AuthFactors().ByID(r.Context(), factorID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "passkey not found"})
+		return
+	}
+	if factor.UserID != p.User.ID || factor.Type != "webauthn" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return
+	}
+	if err := s.store.AuthFactors().SetEnabled(r.Context(), factorID, false); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "revoke passkey failed"})
+		return
+	}
+	_ = s.audit(r.Context(), &p.User, "auth.mfa.passkey.revoke", fmt.Sprintf("factor:%d", factorID), "success", "{}")
+	writeJSON(w, http.StatusOK, map[string]string{"status": "passkey_revoked"})
+}
+
+func (s *Server) handleMePassword(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	p := principalFromContext(r.Context())
+	var req struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if len(req.NewPassword) < 8 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "new password must be at least 8 characters"})
+		return
+	}
+	if !auth.VerifyPassword(p.User.PasswordHash, req.CurrentPassword) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "current password is incorrect"})
+		return
+	}
+	hash, err := auth.HashPassword(req.NewPassword)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "hash password failed"})
+		return
+	}
+	p.User.PasswordHash = hash
+	if _, err := s.store.Users().Update(r.Context(), p.User); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update password failed"})
+		return
+	}
+	_ = s.audit(r.Context(), &p.User, "me.password.change", "user:"+p.User.Username, "success", "{}")
+	writeJSON(w, http.StatusOK, map[string]string{"status": "password_changed"})
+}
+
+// --- P0: Admin password reset (generates a one-time token) ---
+
+func (s *Server) handleAdminPasswordReset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	p := principalFromContext(r.Context())
+	var req struct {
+		TargetUserID int64 `json:"target_user_id"`
+	}
+	if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	target, err := s.store.Users().ByID(r.Context(), req.TargetUserID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
+		return
+	}
+	token, err := auth.NewToken(32)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "generate token failed"})
+		return
+	}
+	resetToken, err := s.store.PasswordResetTokens().Create(r.Context(), repository.PasswordResetToken{
+		UserID:    target.ID,
+		Token:     token,
+		ExpiresAt: time.Now().UTC().Add(1 * time.Hour),
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create reset token failed"})
+		return
+	}
+	_ = s.audit(r.Context(), &p.User, "admin.password_reset.create", fmt.Sprintf("user:%d", target.ID), "success", fmt.Sprintf(`{"token_id":%d}`, resetToken.ID))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"reset_token": token,
+		"expires_at":  resetToken.ExpiresAt,
+		"target_user": target.Username,
+	})
+}
+
+// --- P0: Public password reset endpoint (consumes token) ---
+
+func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	// Rate limit password reset attempts by IP
+	resetKey := "reset|" + clientIP(r)
+	if !s.apiLimiter.Allow(resetKey, time.Now()) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many attempts, try again later"})
+		return
+	}
+	var req struct {
+		Token       string `json:"token"`
+		NewPassword string `json:"new_password"`
+	}
+	if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if len(req.NewPassword) < 8 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password must be at least 8 characters"})
+		return
+	}
+	resetToken, err := s.store.PasswordResetTokens().ByToken(r.Context(), req.Token)
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired reset token"})
+		return
+	}
+	if resetToken.Used || resetToken.ExpiresAt.Before(time.Now().UTC()) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired reset token"})
+		return
+	}
+	user, err := s.store.Users().ByID(r.Context(), resetToken.UserID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load user failed"})
+		return
+	}
+	hash, err := auth.HashPassword(req.NewPassword)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "hash password failed"})
+		return
+	}
+	user.PasswordHash = hash
+	if _, err := s.store.Users().Update(r.Context(), user); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update password failed"})
+		return
+	}
+	_ = s.store.PasswordResetTokens().MarkUsed(r.Context(), resetToken.ID)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "password_reset"})
+}
+
+// --- P0: Tenant suspension ---
+
+func (s *Server) handleAdminTenantStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	p := principalFromContext(r.Context())
+	var req struct {
+		TenantID int64  `json:"tenant_id"`
+		Status   string `json:"status"`
+	}
+	if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	validStatuses := map[string]bool{"active": true, "suspended": true, "provisioning": true}
+	if !validStatuses[req.Status] {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "status must be active, suspended, or provisioning"})
+		return
+	}
+	tenant, err := s.store.Tenants().ByID(r.Context(), req.TenantID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
+		return
+	}
+	tenant.Status = req.Status
+	tenant, err = s.store.Tenants().Update(r.Context(), tenant)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update tenant failed"})
+		return
+	}
+	_ = s.audit(r.Context(), &p.User, "admin.tenant.status", fmt.Sprintf("tenant:%d", tenant.ID), "success", fmt.Sprintf(`{"status":"%s"}`, req.Status))
+	writeJSON(w, http.StatusOK, map[string]any{"tenant": tenant})
+}
+
+// --- P0: Recovery codes ---
+
+func (s *Server) handleRecoveryCodes(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	switch r.Method {
+	case http.MethodPost:
+		// Generate new recovery codes
+		var codes []string
+		var hashes []string
+		for i := 0; i < 8; i++ {
+			code, err := auth.NewToken(6) // ~8 char base64url codes
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "generate code failed"})
+				return
+			}
+			codes = append(codes, code)
+			h, _ := auth.HashPassword(code)
+			hashes = append(hashes, h)
+		}
+		if err := s.store.RecoveryCodes().CreateBatch(r.Context(), p.User.ID, hashes); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "save recovery codes failed"})
+			return
+		}
+		_ = s.audit(r.Context(), &p.User, "auth.mfa.recovery_codes.generate", "user:"+p.User.Username, "success", "{}")
+		writeJSON(w, http.StatusOK, map[string]any{
+			"codes":   codes,
+			"warning": "Save these codes securely. They will not be shown again.",
+		})
+	case http.MethodGet:
+		// Show count of remaining codes (not the codes themselves)
+		remaining, err := s.store.RecoveryCodes().ListUnusedByUserID(r.Context(), p.User.ID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load recovery codes failed"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"remaining_count": len(remaining)})
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+	}
+}
+
+// --- Agent Management ---
+
+func (s *Server) handleAdminAgents(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		agents, err := s.store.Agents().List(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list agents failed"})
+			return
+		}
+		// Mask tokens in response
+		var safe []map[string]any
+		for _, a := range agents {
+			safe = append(safe, map[string]any{
+				"id": a.ID, "name": a.Name, "url": a.URL, "status": a.Status,
+				"last_seen_at": a.LastSeenAt, "created_at": a.CreatedAt,
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"agents": safe})
+	case http.MethodPost:
+		p := principalFromContext(r.Context())
+		var req struct {
+			Name  string `json:"name"`
+			URL   string `json:"url"`
+			Token string `json:"token"`
+		}
+		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.URL) == "" || strings.TrimSpace(req.Token) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name, url, and token are required"})
+			return
+		}
+		agent, err := s.store.Agents().Create(r.Context(), repository.Agent{
+			Name: strings.TrimSpace(req.Name), URL: strings.TrimSpace(req.URL),
+			Token: req.Token, Status: "active",
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create agent failed"})
+			return
+		}
+		_ = s.audit(r.Context(), &p.User, "admin.agent.create", fmt.Sprintf("agent:%d", agent.ID), "success", "{}")
+		writeJSON(w, http.StatusCreated, map[string]any{"agent": map[string]any{
+			"id": agent.ID, "name": agent.Name, "url": agent.URL, "status": agent.Status,
+		}})
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+	}
+}
+
+func (s *Server) handleAdminAgentByID(w http.ResponseWriter, r *http.Request) {
+	raw := strings.TrimPrefix(r.URL.Path, "/api/admin/agents/")
+	agentID, err := strconv.ParseInt(strings.Trim(raw, "/"), 10, 64)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid agent id"})
+		return
+	}
+	p := principalFromContext(r.Context())
+
+	switch r.Method {
+	case http.MethodGet:
+		agent, err := s.store.Agents().ByID(r.Context(), agentID)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "agent not found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id": agent.ID, "name": agent.Name, "url": agent.URL,
+			"status": agent.Status, "last_seen_at": agent.LastSeenAt,
+		})
+	case http.MethodPatch:
+		agent, err := s.store.Agents().ByID(r.Context(), agentID)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "agent not found"})
+			return
+		}
+		var req struct {
+			Name   string `json:"name"`
+			URL    string `json:"url"`
+			Token  string `json:"token"`
+			Status string `json:"status"`
+		}
+		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if req.Name != "" {
+			agent.Name = req.Name
+		}
+		if req.URL != "" {
+			agent.URL = req.URL
+		}
+		if req.Token != "" {
+			agent.Token = req.Token
+		}
+		if req.Status != "" {
+			agent.Status = req.Status
+		}
+		agent, err = s.store.Agents().Update(r.Context(), agent)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update agent failed"})
+			return
+		}
+		_ = s.audit(r.Context(), &p.User, "admin.agent.update", fmt.Sprintf("agent:%d", agent.ID), "success", "{}")
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id": agent.ID, "name": agent.Name, "url": agent.URL, "status": agent.Status,
+		})
+	case http.MethodDelete:
+		if err := s.store.Agents().DeleteByID(r.Context(), agentID); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "delete agent failed"})
+			return
+		}
+		_ = s.audit(r.Context(), &p.User, "admin.agent.delete", fmt.Sprintf("agent:%d", agentID), "success", "{}")
+		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+	}
+}
+
+func (s *Server) handleAdminTenantAssignAgent(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	p := principalFromContext(r.Context())
+	var req struct {
+		TenantID int64  `json:"tenant_id"`
+		AgentID  *int64 `json:"agent_id"` // null = use default agent
+	}
+	if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	tenant, err := s.store.Tenants().ByID(r.Context(), req.TenantID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
+		return
+	}
+	// Validate agent exists if specified
+	if req.AgentID != nil {
+		agent, err := s.store.Agents().ByID(r.Context(), *req.AgentID)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "agent not found"})
+			return
+		}
+		if agent.Status != "active" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "agent is not active"})
+			return
+		}
+	}
+	tenant.AgentID = req.AgentID
+	tenant, err = s.store.Tenants().Update(r.Context(), tenant)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update tenant failed"})
+		return
+	}
+	_ = s.audit(r.Context(), &p.User, "admin.tenant.assign_agent", fmt.Sprintf("tenant:%d", tenant.ID), "success",
+		fmt.Sprintf(`{"agent_id":%v}`, req.AgentID))
+	writeJSON(w, http.StatusOK, map[string]any{"tenant": tenant})
+}
+
+// --- Security Audit Report ---
+
+type securityCheck struct {
+	Name   string `json:"name"`
+	Pass   bool   `json:"pass"`
+	Detail string `json:"detail"`
+	Weight int    `json:"weight"`
+}
+
+func (s *Server) computeSecurityScore(ctx context.Context, user repository.User) (int, []securityCheck) {
+	var checks []securityCheck
+
+	// 1. MFA enabled (TOTP or passkey) — 25 points
+	factors, _ := s.store.AuthFactors().ListByUserID(ctx, user.ID)
+	totpOn, passkeyOn := enabledMethods(factors)
+	mfaEnabled := totpOn || passkeyOn
+	detail := "no MFA configured"
+	if totpOn && passkeyOn {
+		detail = "TOTP + passkey enabled"
+	} else if totpOn {
+		detail = "TOTP enabled"
+	} else if passkeyOn {
+		detail = "passkey enabled"
+	}
+	checks = append(checks, securityCheck{Name: "mfa_enabled", Pass: mfaEnabled, Detail: detail, Weight: 25})
+
+	// 2. Recovery codes generated — 15 points
+	codes, _ := s.store.RecoveryCodes().ListUnusedByUserID(ctx, user.ID)
+	hasRecovery := len(codes) > 0
+	recoveryDetail := fmt.Sprintf("%d codes remaining", len(codes))
+	if !hasRecovery {
+		recoveryDetail = "no recovery codes generated"
+	}
+	checks = append(checks, securityCheck{Name: "recovery_codes", Pass: hasRecovery, Detail: recoveryDetail, Weight: 15})
+
+	// 3. SFTP key-only mode — 20 points (clients only)
+	keyOnly := false
+	keyOnlyDetail := "not applicable (admin)"
+	if user.TenantID != nil {
+		sftp, err := s.store.SFTPSettings().ByTenantID(ctx, *user.TenantID)
+		if err == nil {
+			if !sftp.PasswordAuthEnabled {
+				keyOnly = true
+				keyOnlyDetail = "password auth disabled (key-only)"
+			} else {
+				keyOnlyDetail = "password auth still enabled"
+			}
+		} else {
+			keyOnlyDetail = "no SFTP settings configured"
+		}
+	}
+	checks = append(checks, securityCheck{Name: "sftp_key_only", Pass: keyOnly, Detail: keyOnlyDetail, Weight: 20})
+
+	// 4. SSH keys configured — 15 points (clients only)
+	hasKeys := false
+	keysDetail := "not applicable (admin)"
+	if user.TenantID != nil {
+		keys, _ := s.store.SSHKeys().ListByTenantID(ctx, *user.TenantID)
+		hasKeys = len(keys) > 0
+		keysDetail = fmt.Sprintf("%d SSH keys configured", len(keys))
+		if !hasKeys {
+			keysDetail = "no SSH keys configured"
+		}
+	}
+	checks = append(checks, securityCheck{Name: "ssh_keys_configured", Pass: hasKeys, Detail: keysDetail, Weight: 15})
+
+	// 5. Multiple MFA methods — 10 points
+	multiMFA := totpOn && passkeyOn
+	multiDetail := "single or no MFA method"
+	if multiMFA {
+		multiDetail = "both TOTP and passkey enabled"
+	}
+	checks = append(checks, securityCheck{Name: "multiple_mfa_methods", Pass: multiMFA, Detail: multiDetail, Weight: 10})
+
+	// 6. Active account status — 15 points
+	activeAccount := user.Status == "active"
+	checks = append(checks, securityCheck{Name: "account_active", Pass: activeAccount, Detail: "status: " + user.Status, Weight: 15})
+
+	// Calculate score
+	var score int
+	for _, c := range checks {
+		if c.Pass {
+			score += c.Weight
+		}
+	}
+	return score, checks
+}
+
+func securityGrade(score int) string {
+	switch {
+	case score >= 90:
+		return "A"
+	case score >= 75:
+		return "B"
+	case score >= 55:
+		return "C"
+	case score >= 35:
+		return "D"
+	default:
+		return "F"
+	}
+}
+
+func (s *Server) handleMeSecurityScore(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	p := principalFromContext(r.Context())
+	score, checks := s.computeSecurityScore(r.Context(), p.User)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"score":  score,
+		"grade":  securityGrade(score),
+		"max":    100,
+		"checks": checks,
+	})
+}
+
+func (s *Server) handleAdminSecurityReport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	ctx := r.Context()
+	tenants, err := s.store.Tenants().List(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list tenants failed"})
+		return
+	}
+
+	type tenantScore struct {
+		TenantID   int64  `json:"tenant_id"`
+		ClientName string `json:"client_name"`
+		Score      int    `json:"score"`
+		Grade      string `json:"grade"`
+		Status     string `json:"status"`
+	}
+	var report []tenantScore
+	var totalScore, gradeA, gradeB, gradeC, gradeDorF int
+
+	for _, t := range tenants {
+		users, err := s.store.Users().ListByTenantID(ctx, t.ID)
+		if err != nil || len(users) == 0 {
+			continue
+		}
+		user := users[0] // Score the primary user for the tenant
+		score, _ := s.computeSecurityScore(ctx, user)
+		grade := securityGrade(score)
+		totalScore += score
+		switch grade {
+		case "A":
+			gradeA++
+		case "B":
+			gradeB++
+		case "C":
+			gradeC++
+		default:
+			gradeDorF++
+		}
+		report = append(report, tenantScore{
+			TenantID: t.ID, ClientName: t.ClientName, Score: score, Grade: grade, Status: t.Status,
+		})
+	}
+
+	avgScore := 0
+	if len(report) > 0 {
+		avgScore = totalScore / len(report)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"tenants": report,
+		"summary": map[string]any{
+			"total":     len(report),
+			"avg_score": avgScore,
+			"avg_grade": securityGrade(avgScore),
+			"grade_a":   gradeA,
+			"grade_b":   gradeB,
+			"grade_c":   gradeC,
+			"grade_d_f": gradeDorF,
+		},
+	})
+}
+
+// --- Admin Dashboard ---
+
+func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	ctx := r.Context()
+
+	// Tenant counts
+	tenants, _ := s.store.Tenants().List(ctx)
+	var active, suspended, provisioning int
+	for _, t := range tenants {
+		switch t.Status {
+		case "active":
+			active++
+		case "suspended":
+			suspended++
+		case "provisioning":
+			provisioning++
+		}
+	}
+
+	// Job counts
+	recentJobs, _ := s.store.Jobs().ListRecent(ctx, 200)
+	jobCounts := map[string]int{"pending": 0, "running": 0, "succeeded": 0, "failed": 0}
+	for _, j := range recentJobs {
+		jobCounts[string(j.Status)]++
+	}
+
+	// Recent failed jobs (last 5)
+	var recentFailed []map[string]any
+	for _, j := range recentJobs {
+		if j.Status == repository.JobFailed && len(recentFailed) < 5 {
+			errMsg := ""
+			if j.Error != nil {
+				errMsg = *j.Error
+			}
+			recentFailed = append(recentFailed, map[string]any{
+				"id": j.ID, "type": j.Type, "error": errMsg, "created_at": j.CreatedAt,
+			})
+		}
+	}
+
+	// System health
+	dbOk := true
+	if s.dbPinger != nil {
+		if err := s.dbPinger.PingContext(ctx); err != nil {
+			dbOk = false
+		}
+	}
+
+	// Backup info
+	backups, _ := s.store.BackupLogs().ListRecent(ctx, 1)
+	var lastBackup any
+	if len(backups) > 0 {
+		lastBackup = map[string]any{
+			"path": backups[0].Path, "size_bytes": backups[0].SizeBytes,
+			"status": backups[0].Status, "created_at": backups[0].CreatedAt,
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"tenants": map[string]any{
+			"total": len(tenants), "active": active, "suspended": suspended, "provisioning": provisioning,
+		},
+		"jobs": map[string]any{
+			"pending": jobCounts["pending"], "running": jobCounts["running"],
+			"succeeded": jobCounts["succeeded"], "failed": jobCounts["failed"],
+			"recent_failed": recentFailed,
+		},
+		"health": map[string]any{
+			"database": dbOk,
+		},
+		"last_backup": lastBackup,
+		"security":    s.computeDashboardSecurity(ctx, tenants),
+	})
+}
+
+func (s *Server) computeDashboardSecurity(ctx context.Context, tenants []repository.Tenant) map[string]any {
+	var total, sum, gradeA, gradeDorF int
+	for _, t := range tenants {
+		users, err := s.store.Users().ListByTenantID(ctx, t.ID)
+		if err != nil || len(users) == 0 {
+			continue
+		}
+		user := users[0]
+		score, _ := s.computeSecurityScore(ctx, user)
+		sum += score
+		total++
+		g := securityGrade(score)
+		if g == "A" {
+			gradeA++
+		}
+		if g == "D" || g == "F" {
+			gradeDorF++
+		}
+	}
+	avg := 0
+	if total > 0 {
+		avg = sum / total
+	}
+	return map[string]any{
+		"avg_score": avg, "avg_grade": securityGrade(avg),
+		"tenants_grade_a": gradeA, "tenants_at_risk": gradeDorF,
+	}
+}
+
+// --- Container Limits ---
+
+func (s *Server) handleMeContainerLimits(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	p := principalFromContext(r.Context())
+	if p.User.TenantID == nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant required"})
+		return
+	}
+	var req struct {
+		CPUCores float64 `json:"cpu_cores"`
+		MemoryMB int     `json:"memory_mb"`
+	}
+	if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	// Enforce limits from feature toggles
+	maxCPU := float64(s.getTenantLimit(r.Context(), *p.User.TenantID, "max_cpu_cores", 2))
+	maxMem := s.getTenantLimit(r.Context(), *p.User.TenantID, "max_memory_mb", 1024)
+	if req.CPUCores <= 0 || req.CPUCores > maxCPU {
+		req.CPUCores = maxCPU
+	}
+	if req.MemoryMB <= 0 || req.MemoryMB > maxMem {
+		req.MemoryMB = maxMem
+	}
+
+	tenant, err := s.store.Tenants().ByID(r.Context(), *p.User.TenantID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load tenant failed"})
+		return
+	}
+	job, err := s.enqueueAgentActionJob(r.Context(), p.User, "set_container_limits", p.User.TenantID, map[string]any{
+		"tenant_linux_user": tenant.LinuxUser,
+		"cpu_cores":         req.CPUCores,
+		"memory_mb":         req.MemoryMB,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue job failed"})
+		return
+	}
+	_ = s.audit(r.Context(), &p.User, "me.container_limits.set", fmt.Sprintf("tenant:%d", tenant.ID), "success", fmt.Sprintf(`{"cpu":%.2f,"mem":%d,"job_id":%d}`, req.CPUCores, req.MemoryMB, job.ID))
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"cpu_cores": req.CPUCores, "memory_mb": req.MemoryMB,
+		"max_cpu": maxCPU, "max_memory_mb": maxMem, "job_id": job.ID,
+	})
+}
+
+// --- Access Stats ---
+
+func (s *Server) handleMeAccessStats(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	p := principalFromContext(r.Context())
+	if p.User.TenantID == nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant required"})
+		return
+	}
+	tenant, err := s.store.Tenants().ByID(r.Context(), *p.User.TenantID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load tenant failed"})
+		return
+	}
+	job, err := s.enqueueAgentActionJob(r.Context(), p.User, "collect_access_stats", p.User.TenantID, map[string]any{
+		"tenant_linux_user": tenant.LinuxUser,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue job failed"})
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": job.ID, "note": "check job result for stats"})
+}
+
+// --- MySQL Database Management ---
+
+func (s *Server) handleMeDatabases(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	if p.User.TenantID == nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant required"})
+		return
+	}
+	if !s.tenantHasFeature(r.Context(), *p.User.TenantID, "mysql") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "mysql not enabled for this tenant"})
+		return
+	}
+	tenant, err := s.store.Tenants().ByID(r.Context(), *p.User.TenantID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load tenant failed"})
+		return
+	}
+	prefix := strings.ReplaceAll(tenant.ClientName, "-", "_") + "_"
+
+	switch r.Method {
+	case http.MethodGet:
+		items, err := s.store.ManagedDatabases().ListByTenantID(r.Context(), *p.User.TenantID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list databases failed"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"databases": items, "prefix": prefix})
+	case http.MethodPost:
+		var req struct {
+			Name        string `json:"name"`
+			SizeLimitMB int    `json:"size_limit_mb"`
+		}
+		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		name := strings.ToLower(strings.TrimSpace(req.Name))
+		if name == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required"})
+			return
+		}
+		dbName := prefix + name
+		if req.SizeLimitMB <= 0 {
+			req.SizeLimitMB = 256
+		}
+		// Check limit
+		existing, _ := s.store.ManagedDatabases().ListByTenantID(r.Context(), *p.User.TenantID)
+		maxDBs := s.getTenantLimit(r.Context(), *p.User.TenantID, "max_databases", 5)
+		if len(existing) >= maxDBs {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": fmt.Sprintf("database limit reached (%d)", maxDBs)})
+			return
+		}
+		item, err := s.store.ManagedDatabases().Create(r.Context(), repository.ManagedDatabase{
+			TenantID: *p.User.TenantID, DBName: dbName, SizeLimitMB: req.SizeLimitMB, Status: "active",
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create database record failed"})
+			return
+		}
+		job, err := s.enqueueAgentActionJob(r.Context(), p.User, "mysql_create_database", p.User.TenantID, map[string]any{
+			"db_name": dbName, "size_limit_mb": req.SizeLimitMB,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue job failed"})
+			return
+		}
+		_ = s.audit(r.Context(), &p.User, "me.database.create", fmt.Sprintf("db:%d", item.ID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
+		writeJSON(w, http.StatusAccepted, map[string]any{"database": item, "job_id": job.ID})
+	case http.MethodDelete:
+		rawID := strings.TrimSpace(r.URL.Query().Get("database_id"))
+		dbID, err := strconv.ParseInt(rawID, 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "database_id is required"})
+			return
+		}
+		item, err := s.store.ManagedDatabases().ByID(r.Context(), dbID)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "database not found"})
+			return
+		}
+		if item.TenantID != *p.User.TenantID {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+			return
+		}
+		_ = s.store.ManagedDatabases().DeleteByID(r.Context(), dbID)
+		job, _ := s.enqueueAgentActionJob(r.Context(), p.User, "mysql_drop_database", p.User.TenantID, map[string]any{"db_name": item.DBName})
+		_ = s.audit(r.Context(), &p.User, "me.database.delete", fmt.Sprintf("db:%d", dbID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
+		writeJSON(w, http.StatusAccepted, map[string]any{"deleted": dbID, "job_id": job.ID})
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+	}
+}
+
+func (s *Server) handleMeDatabaseUsers(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	if p.User.TenantID == nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant required"})
+		return
+	}
+	if !s.tenantHasFeature(r.Context(), *p.User.TenantID, "mysql") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "mysql not enabled for this tenant"})
+		return
+	}
+	tenant, err := s.store.Tenants().ByID(r.Context(), *p.User.TenantID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load tenant failed"})
+		return
+	}
+	prefix := strings.ReplaceAll(tenant.ClientName, "-", "_") + "_"
+
+	switch r.Method {
+	case http.MethodGet:
+		items, err := s.store.ManagedDatabaseUsers().ListByTenantID(r.Context(), *p.User.TenantID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list users failed"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"users": items, "prefix": prefix})
+	case http.MethodPost:
+		var req struct {
+			Name     string `json:"name"`
+			Password string `json:"password"`
+		}
+		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		name := strings.ToLower(strings.TrimSpace(req.Name))
+		if name == "" || req.Password == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name and password are required"})
+			return
+		}
+		if len(req.Password) < 8 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password must be at least 8 characters"})
+			return
+		}
+		username := prefix + name
+		item, err := s.store.ManagedDatabaseUsers().Create(r.Context(), repository.ManagedDatabaseUser{
+			TenantID: *p.User.TenantID, Username: username, Status: "active",
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create user record failed"})
+			return
+		}
+		job, err := s.enqueueAgentActionJob(r.Context(), p.User, "mysql_create_user", p.User.TenantID, map[string]any{
+			"username": username, "password": req.Password,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue job failed"})
+			return
+		}
+		_ = s.audit(r.Context(), &p.User, "me.database_user.create", fmt.Sprintf("dbuser:%d", item.ID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
+		writeJSON(w, http.StatusAccepted, map[string]any{"user": item, "job_id": job.ID})
+	case http.MethodDelete:
+		rawID := strings.TrimSpace(r.URL.Query().Get("user_id"))
+		userID, err := strconv.ParseInt(rawID, 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "user_id is required"})
+			return
+		}
+		item, err := s.store.ManagedDatabaseUsers().ByID(r.Context(), userID)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
+			return
+		}
+		if item.TenantID != *p.User.TenantID {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+			return
+		}
+		_ = s.store.ManagedDatabaseUsers().DeleteByID(r.Context(), userID)
+		job, _ := s.enqueueAgentActionJob(r.Context(), p.User, "mysql_drop_user", p.User.TenantID, map[string]any{"username": item.Username})
+		_ = s.audit(r.Context(), &p.User, "me.database_user.delete", fmt.Sprintf("dbuser:%d", userID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
+		writeJSON(w, http.StatusAccepted, map[string]any{"deleted": userID, "job_id": job.ID})
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+	}
+}
+
+func (s *Server) handleMeDatabaseGrants(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	if p.User.TenantID == nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant required"})
+		return
+	}
+	if !s.tenantHasFeature(r.Context(), *p.User.TenantID, "mysql") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "mysql not enabled for this tenant"})
+		return
+	}
+	switch r.Method {
+	case http.MethodPost:
+		var req struct {
+			DatabaseID int64  `json:"database_id"`
+			UserID     int64  `json:"user_id"`
+			Privilege  string `json:"privilege"`
+		}
+		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		// Verify ownership
+		dbItem, err := s.store.ManagedDatabases().ByID(r.Context(), req.DatabaseID)
+		if err != nil || dbItem.TenantID != *p.User.TenantID {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "database not found or forbidden"})
+			return
+		}
+		userItem, err := s.store.ManagedDatabaseUsers().ByID(r.Context(), req.UserID)
+		if err != nil || userItem.TenantID != *p.User.TenantID {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "user not found or forbidden"})
+			return
+		}
+		priv := strings.ToUpper(strings.TrimSpace(req.Privilege))
+		if priv == "" {
+			priv = "ALL"
+		}
+		grant, err := s.store.ManagedDatabaseGrants().Create(r.Context(), repository.ManagedDatabaseGrant{
+			DatabaseID: req.DatabaseID, UserID: req.UserID, Privilege: priv,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create grant failed"})
+			return
+		}
+		job, _ := s.enqueueAgentActionJob(r.Context(), p.User, "mysql_grant", p.User.TenantID, map[string]any{
+			"db_name": dbItem.DBName, "username": userItem.Username, "privilege": priv,
+		})
+		_ = s.audit(r.Context(), &p.User, "me.database_grant.create", fmt.Sprintf("grant:%d", grant.ID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
+		writeJSON(w, http.StatusAccepted, map[string]any{"grant": grant, "job_id": job.ID})
+	case http.MethodDelete:
+		rawID := strings.TrimSpace(r.URL.Query().Get("grant_id"))
+		grantID, err := strconv.ParseInt(rawID, 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "grant_id is required"})
+			return
+		}
+		// Look up grant and verify ownership via database
+		var found *repository.ManagedDatabaseGrant
+		var grants []repository.ManagedDatabaseGrant
+		allDBs, _ := s.store.ManagedDatabases().ListByTenantID(r.Context(), *p.User.TenantID)
+		for _, db := range allDBs {
+			grants, _ = s.store.ManagedDatabaseGrants().ListByDatabaseID(r.Context(), db.ID)
+			for _, g := range grants {
+				if g.ID == grantID {
+					found = &g
+					break
+				}
+			}
+			if found != nil {
+				break
+			}
+		}
+		if found == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "grant not found"})
+			return
+		}
+		dbItem, dbErr := s.store.ManagedDatabases().ByID(r.Context(), found.DatabaseID)
+		if dbErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load database failed"})
+			return
+		}
+		userItem, userErr := s.store.ManagedDatabaseUsers().ByID(r.Context(), found.UserID)
+		if userErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load user failed"})
+			return
+		}
+		_ = s.store.ManagedDatabaseGrants().DeleteByID(r.Context(), grantID)
+		job, _ := s.enqueueAgentActionJob(r.Context(), p.User, "mysql_revoke", p.User.TenantID, map[string]any{
+			"db_name": dbItem.DBName, "username": userItem.Username, "privilege": found.Privilege,
+		})
+		_ = s.audit(r.Context(), &p.User, "me.database_grant.delete", fmt.Sprintf("grant:%d", grantID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
+		writeJSON(w, http.StatusAccepted, map[string]any{"deleted": grantID, "job_id": job.ID})
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+	}
+}
+
+// --- P2: Webhooks ---
+
+func (s *Server) handleMeWebhooks(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	if p.User.TenantID == nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant required"})
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		items, err := s.store.Webhooks().ListByTenantID(r.Context(), *p.User.TenantID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list webhooks failed"})
+			return
+		}
+		// Mask secrets in response
+		var safe []map[string]any
+		for _, wh := range items {
+			safe = append(safe, map[string]any{
+				"id":         wh.ID,
+				"url":        wh.URL,
+				"events":     wh.Events,
+				"active":     wh.Active,
+				"created_at": wh.CreatedAt,
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"webhooks": safe})
+	case http.MethodPost:
+		var req struct {
+			URL    string `json:"url"`
+			Events string `json:"events"`
+		}
+		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if strings.TrimSpace(req.URL) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "url is required"})
+			return
+		}
+		if strings.TrimSpace(req.Events) == "" {
+			req.Events = "job.succeeded,job.failed"
+		}
+		secret, _ := auth.NewToken(24)
+		item, err := s.store.Webhooks().Create(r.Context(), repository.Webhook{
+			TenantID: *p.User.TenantID,
+			URL:      strings.TrimSpace(req.URL),
+			Events:   req.Events,
+			Secret:   secret,
+			Active:   true,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create webhook failed"})
+			return
+		}
+		_ = s.audit(r.Context(), &p.User, "me.webhooks.create", fmt.Sprintf("webhook:%d", item.ID), "success", "{}")
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"webhook": item,
+			"note":    "Save the secret — it won't be shown again.",
+		})
+	case http.MethodDelete:
+		rawID := strings.TrimSpace(r.URL.Query().Get("webhook_id"))
+		whID, err := strconv.ParseInt(rawID, 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "webhook_id is required"})
+			return
+		}
+		wh, err := s.store.Webhooks().ByID(r.Context(), whID)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "webhook not found"})
+			return
+		}
+		if wh.TenantID != *p.User.TenantID {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+			return
+		}
+		_ = s.store.Webhooks().DeleteByID(r.Context(), whID)
+		_ = s.audit(r.Context(), &p.User, "me.webhooks.delete", fmt.Sprintf("webhook:%d", whID), "success", "{}")
+		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+	}
+}
+
+// --- P2: Resource usage ---
+
+func (s *Server) handleMeResourceUsage(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	p := principalFromContext(r.Context())
+	if p.User.TenantID == nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant required"})
+		return
+	}
+	usage, err := s.store.ResourceUsages().LatestByTenantID(r.Context(), *p.User.TenantID)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"usage": nil, "message": "no usage data collected yet"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"usage": map[string]any{
+			"disk_bytes":      usage.DiskBytes,
+			"disk_mb":         usage.DiskBytes / (1024 * 1024),
+			"container_count": usage.ContainerCount,
+			"measured_at":     usage.MeasuredAt,
+		},
+	})
+}
+
+// --- P2: Admin backups ---
+
+func (s *Server) handleAdminBackups(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	logs, err := s.store.BackupLogs().ListRecent(r.Context(), 20)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list backups failed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"backups": logs})
+}
+
 func (s *Server) handleAdminMailcowStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
@@ -1757,6 +3080,23 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "session user not found"})
 			return
 		}
+		// Block suspended tenants
+		if user.TenantID != nil && user.Role == repository.RoleClient {
+			tenant, tErr := s.store.Tenants().ByID(r.Context(), *user.TenantID)
+			if tErr == nil && tenant.Status == "suspended" {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "account suspended"})
+				return
+			}
+		}
+		// Per-tenant API rate limiting
+		rateLimitKey := fmt.Sprintf("user:%d", user.ID)
+		if user.TenantID != nil {
+			rateLimitKey = fmt.Sprintf("tenant:%d", *user.TenantID)
+		}
+		if !s.apiLimiter.Allow(rateLimitKey, time.Now()) {
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded"})
+			return
+		}
 		_ = s.store.Sessions().TouchByTokenID(r.Context(), session.TokenID)
 		ctx := context.WithValue(r.Context(), principalContextKey{}, Principal{
 			User:    user,
@@ -1835,6 +3175,9 @@ func (s *Server) audit(ctx context.Context, user *repository.User, action, targe
 		Result:    result,
 		Metadata:  metadata,
 	})
+	if err != nil {
+		slog.Error("audit log write failed", "action", action, "target", target, "error", err)
+	}
 	return err
 }
 
@@ -2007,31 +3350,7 @@ func dnsInstructions(hostname string) map[string]any {
 }
 
 func (s *Server) enqueueMailForwardingRefresh(ctx context.Context, user repository.User, tenantID int64) (repository.Job, error) {
-	// If tenant has mailcow enabled, sync aliases via mailcow API instead of Postfix maps
-	if s.tenantHasFeature(ctx, tenantID, "mailcow") {
-		return s.enqueueMailcowAliasSync(ctx, user, tenantID)
-	}
-
-	tenant, err := s.store.Tenants().ByID(ctx, tenantID)
-	if err != nil {
-		return repository.Job{}, err
-	}
-	rules, err := s.store.EmailForwardRules().ListByTenantID(ctx, tenantID)
-	if err != nil {
-		return repository.Job{}, err
-	}
-	var payloadRules []map[string]any
-	for _, rule := range rules {
-		payloadRules = append(payloadRules, map[string]any{
-			"source":      rule.Source,
-			"destination": rule.Destination,
-			"enabled":     rule.Enabled,
-		})
-	}
-	return s.enqueueAgentActionJob(ctx, user, "update_mail_forwarding", &tenantID, map[string]any{
-		"tenant_linux_user": tenant.LinuxUser,
-		"rules":             payloadRules,
-	})
+	return s.enqueueMailcowAliasSync(ctx, user, tenantID)
 }
 
 func (s *Server) enqueueMailcowAliasSync(ctx context.Context, user repository.User, tenantID int64) (repository.Job, error) {

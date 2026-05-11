@@ -197,7 +197,7 @@ Returns 202 + job_id.
 ### DELETE /api/me/mailcow/mailboxes?mailbox_id={id}
 Delete mailbox. Returns 202 + job_id.
 
-**Feature toggle behavior:** When `mailcow` feature is enabled for a tenant, email forwarding rule changes (via `/api/me/email-forwarding-rules`) automatically enqueue `mailcow_sync_aliases` jobs instead of `update_mail_forwarding` Postfix map writes.
+**Mail backend:** All email forwarding rule changes enqueue `mailcow_sync_aliases` jobs to sync aliases to mailcow.
 
 ---
 
@@ -231,4 +231,4 @@ Execute an action.
 {"action": "create_linux_user", "job_id": 1, "payload": {"tenant_linux_user": "acme"}}
 ```
 
-**Allowed actions:** `create_linux_user`, `scaffold_tenant_files`, `deploy_tenant_stack`, `rotate_sftp_password`, `set_sftp_password_auth`, `sync_authorized_keys`, `update_domain_routing`, `update_mail_forwarding`, `mailcow_add_domain`, `mailcow_delete_domain`, `mailcow_add_mailbox`, `mailcow_edit_mailbox`, `mailcow_delete_mailbox`, `mailcow_sync_aliases`.
+**Allowed actions:** `create_linux_user`, `scaffold_tenant_files`, `deploy_tenant_stack`, `rotate_sftp_password`, `set_sftp_password_auth`, `sync_authorized_keys`, `update_domain_routing`, `mailcow_add_domain`, `mailcow_delete_domain`, `mailcow_add_mailbox`, `mailcow_edit_mailbox`, `mailcow_delete_mailbox`, `mailcow_sync_aliases`.

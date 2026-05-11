@@ -26,6 +26,18 @@ type Tenant struct {
 	LinuxUser  string
 	BasePath   string
 	Status     string
+	AgentID    *int64
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+type Agent struct {
+	ID         int64
+	Name       string
+	URL        string
+	Token      string
+	Status     string
+	LastSeenAt *time.Time
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 }
@@ -150,6 +162,61 @@ type FeatureToggle struct {
 	UpdatedAt   time.Time
 }
 
+type ResourceUsage struct {
+	ID             int64
+	TenantID       int64
+	DiskBytes      int64
+	ContainerCount int
+	MeasuredAt     time.Time
+}
+
+type Webhook struct {
+	ID        int64
+	TenantID  int64
+	URL       string
+	Events    string
+	Secret    string
+	Active    bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type BackupLog struct {
+	ID        int64
+	Type      string
+	Path      string
+	SizeBytes int64
+	Status    string
+	CreatedAt time.Time
+}
+
+type ManagedDatabase struct {
+	ID          int64
+	TenantID    int64
+	DBName      string
+	SizeLimitMB int
+	Status      string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type ManagedDatabaseUser struct {
+	ID        int64
+	TenantID  int64
+	Username  string
+	Status    string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type ManagedDatabaseGrant struct {
+	ID         int64
+	DatabaseID int64
+	UserID     int64
+	Privilege  string
+	CreatedAt  time.Time
+}
+
 type MailcowDomain struct {
 	ID            int64
 	TenantID      int64
@@ -160,6 +227,23 @@ type MailcowDomain struct {
 	QuotaMB       int
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+}
+
+type PasswordResetToken struct {
+	ID        int64
+	UserID    int64
+	Token     string
+	ExpiresAt time.Time
+	Used      bool
+	CreatedAt time.Time
+}
+
+type RecoveryCode struct {
+	ID        int64
+	UserID    int64
+	CodeHash  string
+	Used      bool
+	CreatedAt time.Time
 }
 
 type MailcowMailbox struct {

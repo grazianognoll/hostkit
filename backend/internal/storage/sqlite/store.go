@@ -62,6 +62,42 @@ func (s *Store) FeatureToggles() repository.FeatureToggleRepository {
 	return &featureToggleRepository{db: s.db}
 }
 
+func (s *Store) Agents() repository.AgentRepository {
+	return &agentRepository{db: s.db}
+}
+
+func (s *Store) ManagedDatabases() repository.ManagedDatabaseRepository {
+	return &managedDatabaseRepository{db: s.db}
+}
+
+func (s *Store) ManagedDatabaseUsers() repository.ManagedDatabaseUserRepository {
+	return &managedDatabaseUserRepository{db: s.db}
+}
+
+func (s *Store) ManagedDatabaseGrants() repository.ManagedDatabaseGrantRepository {
+	return &managedDatabaseGrantRepository{db: s.db}
+}
+
+func (s *Store) ResourceUsages() repository.ResourceUsageRepository {
+	return &resourceUsageRepository{db: s.db}
+}
+
+func (s *Store) Webhooks() repository.WebhookRepository {
+	return &webhookRepository{db: s.db}
+}
+
+func (s *Store) BackupLogs() repository.BackupLogRepository {
+	return &backupLogRepository{db: s.db}
+}
+
+func (s *Store) PasswordResetTokens() repository.PasswordResetTokenRepository {
+	return &passwordResetTokenRepository{db: s.db}
+}
+
+func (s *Store) RecoveryCodes() repository.RecoveryCodeRepository {
+	return &recoveryCodeRepository{db: s.db}
+}
+
 func (s *Store) MailcowDomains() repository.MailcowDomainRepository {
 	return &mailcowDomainRepository{db: s.db}
 }
@@ -82,5 +118,14 @@ type emailForwardRuleRepository struct{ db *sql.DB }
 type jobRepository struct{ db *sql.DB }
 type auditLogRepository struct{ db *sql.DB }
 type featureToggleRepository struct{ db *sql.DB }
+type agentRepository struct{ db *sql.DB }
+type managedDatabaseRepository struct{ db *sql.DB }
+type managedDatabaseUserRepository struct{ db *sql.DB }
+type managedDatabaseGrantRepository struct{ db *sql.DB }
+type resourceUsageRepository struct{ db *sql.DB }
+type webhookRepository struct{ db *sql.DB }
+type backupLogRepository struct{ db *sql.DB }
+type passwordResetTokenRepository struct{ db *sql.DB }
+type recoveryCodeRepository struct{ db *sql.DB }
 type mailcowDomainRepository struct{ db *sql.DB }
 type mailcowMailboxRepository struct{ db *sql.DB }
