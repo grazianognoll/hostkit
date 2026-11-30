@@ -1140,15 +1140,22 @@ func (r *agentRepository) TouchLastSeen(ctx context.Context, id int64) error {
 // --- ManagedDatabase Repository ---
 
 func (r *managedDatabaseRepository) Create(ctx context.Context, item repository.ManagedDatabase) (repository.ManagedDatabase, error) {
-	res, err := r.db.ExecContext(ctx, `
-	INSERT INTO managed_databases (tenant_id, db_name, size_limit_mb, status, created_at, updated_at)
-	VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-	`, item.TenantID, item.DBName, item.SizeLimitMB, item.Status)
-	if err != nil {
-		return repository.ManagedDatabase{}, err
+	return r.CreateWithinLimit(ctx, item, 0)
+}
+
+func (r *managedDatabaseRepository) CreateWithinLimit(ctx context.Context, item repository.ManagedDatabase, limit int) (repository.ManagedDatabase, error) {
+	// An INSERT starts a write transaction before evaluating the count.
+	row := r.db.QueryRowContext(ctx, `
+ INSERT INTO managed_databases (tenant_id, db_name, size_limit_mb, status, created_at, updated_at)
+ SELECT ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+ WHERE ? <= 0 OR (SELECT COUNT(*) FROM managed_databases WHERE tenant_id = ?) < ?
+ RETURNING id, created_at, updated_at
+ `, item.TenantID, item.DBName, item.SizeLimitMB, item.Status, limit, item.TenantID, limit)
+	err := row.Scan(&item.ID, &item.CreatedAt, &item.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return repository.ManagedDatabase{}, repository.ErrDatabaseLimit
 	}
-	id, _ := res.LastInsertId()
-	return r.ByID(ctx, id)
+	return item, err
 }
 
 func (r *managedDatabaseRepository) TenantIDByName(ctx context.Context, name string) (int64, error) {

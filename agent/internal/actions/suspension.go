@@ -303,10 +303,10 @@ func (e *Executor) applyMySQLSuspension(ctx context.Context, tenant string, susp
 	if !suspend && len(state.MySQLUsers) == 0 {
 		return nil
 	}
-	// Prefix and fixed host are the same namespace used by MySQL provisioning.
+	// Inventory every host for each tenant account, including legacy wildcard grants.
 	prefix := tenant + "_"
-	predicate := fmt.Sprintf("LEFT(BINARY User, %d) = '%s' AND Host = '%%'", len(prefix), prefix)
-	users, err := e.mysqlExecContext(ctx, "SELECT User, account_locked FROM mysql.user WHERE "+predicate+";")
+	predicate := fmt.Sprintf("LEFT(BINARY User, %d) = '%s'", len(prefix), prefix)
+	users, err := e.mysqlExecContext(ctx, "SELECT User, Host, account_locked FROM mysql.user WHERE "+predicate+";")
 	if err != nil {
 		return err
 	}
@@ -314,15 +314,24 @@ func (e *Executor) applyMySQLSuspension(ctx context.Context, tenant string, susp
 		if line == "" {
 			continue
 		}
-		username, locked, ok := strings.Cut(line, "\t")
-		account, err := mysqlAccount(username)
-		if err != nil || !ok || !strings.HasPrefix(username, prefix) || len(username) == len(prefix) || (locked != "Y" && locked != "N") {
+		columns := strings.Split(line, "\t")
+		if len(columns) != 3 {
 			return fmt.Errorf("unexpected MySQL account in tenant inventory")
 		}
-		wasUnlocked, known := state.MySQLUsers[username]
+		username, host, locked := columns[0], columns[1], columns[2]
+		account, err := mysqlAccountAtHost(username, host)
+		if err != nil || !strings.HasPrefix(username, prefix) || len(username) == len(prefix) || (locked != "Y" && locked != "N") {
+			return fmt.Errorf("unexpected MySQL account in tenant inventory")
+		}
+		key := username + "@" + host
+		wasUnlocked, known := state.MySQLUsers[key]
+		if !known && host == "%" {
+			// Older suspension snapshots used the bare username for wildcard accounts.
+			wasUnlocked, known = state.MySQLUsers[username]
+		}
 		if suspend {
 			if !known {
-				state.MySQLUsers[username] = locked == "N"
+				state.MySQLUsers[key] = locked == "N"
 				if err := e.writeSuspension(*state); err != nil {
 					return err
 				}

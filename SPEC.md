@@ -121,6 +121,7 @@ All mutating infrastructure actions must execute as async jobs through the agent
 - Client compose updates must preserve valid YAML and only modify managed sections
 - Traefik routing labels must be generated deterministically from hostnames validated by the API and revalidated by the agent
 - The agent allowlists MySQL database and account names and sends statements to the MySQL client on stdin
+- Customer MySQL uses a private Docker network, a dedicated agent account, and host-specific tenant accounts. The tenant database count cap is enforced atomically.
 - Operations must be idempotent (safe to retry)
 - Failed operations must return structured errors and avoid partial silent failure
 - Every mutating action creates:

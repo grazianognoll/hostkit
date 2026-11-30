@@ -145,6 +145,8 @@ Status legend:
 ## Security Hardening
 
 - [x] Validate MySQL identifiers, escape passwords, and pass credentials outside CLI arguments
+- [x] Use an internal MySQL network, restricted account hosts, and a dedicated agent credential
+- [x] Enforce the per-tenant database count cap atomically
 - [x] Validate customer hostnames at API and agent boundaries and marshal managed Compose settings as YAML
 - [x] Encrypt queued job credentials, redact job responses, and scrub terminal job payloads.
 

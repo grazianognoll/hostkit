@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -144,9 +145,12 @@ type AgentRepository interface {
 	TouchLastSeen(context.Context, int64) error
 }
 
+var ErrDatabaseLimit = errors.New("database limit reached")
+
 type ManagedDatabaseRepository interface {
 	TenantIDByName(context.Context, string) (int64, error)
 	Create(context.Context, ManagedDatabase) (ManagedDatabase, error)
+	CreateWithinLimit(context.Context, ManagedDatabase, int) (ManagedDatabase, error)
 	ByID(context.Context, int64) (ManagedDatabase, error)
 	ListByTenantID(context.Context, int64) ([]ManagedDatabase, error)
 	Update(context.Context, ManagedDatabase) (ManagedDatabase, error)

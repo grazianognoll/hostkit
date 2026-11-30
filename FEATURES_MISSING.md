@@ -39,7 +39,7 @@ Current state: ~85% to v1.0.0. Architecture, security model, and core flows are 
 
 - [ ] **Client API keys** — Currently only session-based auth. Clients who want CI/CD automation need API key auth.
 - [ ] **Multi-user per tenant** — One user per tenant currently. Real hosting panels let clients add team members with sub-roles.
-- [ ] **Database management** — Feature toggles mention MySQL but no DB provisioning, phpMyAdmin link, or credential rotation exists.
+- [ ] **Database management** — MySQL provisioning uses private networking and an atomic database count limit. Managed customer PostgreSQL, size enforcement, confirmed provisioning state, remote allowlists, and credential rotation are pending. See [Managed MySQL databases](docs/DATABASES.md).
 - [ ] **Web file manager** — Clients manage files via SFTP only. Web-based file manager would reduce support load.
 - [ ] **Log viewer** — No way for clients to see container/nginx access logs through the panel.
 - [ ] **Billing/metering** — Usage tracking + payment gateway hooks for commercial hosting.

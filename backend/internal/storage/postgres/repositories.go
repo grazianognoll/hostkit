@@ -824,11 +824,36 @@ func (r *recoveryCodeRepo) DeleteByUserID(ctx context.Context, userID int64) err
 
 // --- ManagedDatabase ---
 func (r *managedDatabaseRepo) Create(ctx context.Context, d repository.ManagedDatabase) (repository.ManagedDatabase, error) {
-	var out repository.ManagedDatabase
-	row := r.db.QueryRowContext(ctx, `INSERT INTO managed_databases (tenant_id,db_name,size_limit_mb,status) VALUES ($1,$2,$3,$4) RETURNING id,tenant_id,db_name,size_limit_mb,status,created_at,updated_at`, d.TenantID, d.DBName, d.SizeLimitMB, d.Status)
-	err := row.Scan(&out.ID, &out.TenantID, &out.DBName, &out.SizeLimitMB, &out.Status, &out.CreatedAt, &out.UpdatedAt)
-	return out, err
+	return r.CreateWithinLimit(ctx, d, 0)
 }
+
+func (r *managedDatabaseRepo) CreateWithinLimit(ctx context.Context, d repository.ManagedDatabase, limit int) (repository.ManagedDatabase, error) {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return repository.ManagedDatabase{}, err
+	}
+	defer tx.Rollback()
+	// Serialize database creates per tenant. The following statement sees
+	// the committed insert from the previous holder of this lock.
+	var tenantID int64
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM tenants WHERE id=$1 FOR NO KEY UPDATE`, d.TenantID).Scan(&tenantID); err != nil {
+		return repository.ManagedDatabase{}, err
+	}
+	row := tx.QueryRowContext(ctx, `
+ INSERT INTO managed_databases (tenant_id, db_name, size_limit_mb, status)
+ SELECT $1, $2, $3, $4
+ WHERE $5::bigint <= 0 OR (SELECT COUNT(*) FROM managed_databases WHERE tenant_id = $1) < $5
+ RETURNING id, created_at, updated_at
+ `, tenantID, d.DBName, d.SizeLimitMB, d.Status, limit)
+	if err := row.Scan(&d.ID, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		if err == sql.ErrNoRows {
+			return repository.ManagedDatabase{}, repository.ErrDatabaseLimit
+		}
+		return repository.ManagedDatabase{}, err
+	}
+	return d, tx.Commit()
+}
+
 func (r *managedDatabaseRepo) TenantIDByName(ctx context.Context, name string) (int64, error) {
 	var tenantID int64
 	err := r.db.QueryRowContext(ctx, `SELECT tenant_id FROM managed_databases WHERE db_name=$1`, name).Scan(&tenantID)

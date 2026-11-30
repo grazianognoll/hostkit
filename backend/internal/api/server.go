@@ -2361,16 +2361,18 @@ func (s *Server) handleMeDatabases(w http.ResponseWriter, r *http.Request) {
 		if req.SizeLimitMB <= 0 {
 			req.SizeLimitMB = 256
 		}
-		// Check limit
-		existing, _ := s.store.ManagedDatabases().ListByTenantID(r.Context(), *p.User.TenantID)
 		maxDBs := s.getTenantLimit(r.Context(), *p.User.TenantID, "max_databases", 5)
-		if len(existing) >= maxDBs {
+		if maxDBs <= 0 {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": fmt.Sprintf("database limit reached (%d)", maxDBs)})
 			return
 		}
-		item, err := s.store.ManagedDatabases().Create(r.Context(), repository.ManagedDatabase{
+		item, err := s.store.ManagedDatabases().CreateWithinLimit(r.Context(), repository.ManagedDatabase{
 			TenantID: *p.User.TenantID, DBName: dbName, SizeLimitMB: req.SizeLimitMB, Status: "active",
-		})
+		}, maxDBs)
+		if errors.Is(err, repository.ErrDatabaseLimit) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": fmt.Sprintf("database limit reached (%d)", maxDBs)})
+			return
+		}
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create database record failed"})
 			return

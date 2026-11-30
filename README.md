@@ -39,3 +39,5 @@ Administrators must use MFA by default. On first sign-in, an administrator witho
 - Set `AUTH_REQUIRE_ADMIN_MFA=0` or `false` on the API to allow password-only sign-in for admins without an enrolled factor. Enrolled accounts still complete MFA.
 - New panel passwords use Argon2id. The API upgrades salted legacy SHA-256 hashes when it verifies the password during sign-in.
 - For a temporary migration of unsalted `dev-sha256:` hashes, set `AUTH_ALLOW_LEGACY_DEV_SHA256=1` on the API. Successful verification emits a warning and triggers an upgrade. Remove the flag after migration.
+
+See [Managed MySQL databases](docs/DATABASES.md) for private networking, agent credentials, and upgrade instructions.

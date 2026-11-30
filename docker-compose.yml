@@ -8,8 +8,6 @@ services:
       POSTGRES_DB: hostkit
       POSTGRES_USER: hostkit
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
-    ports:
-      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "hostkit", "-d", "hostkit"]
       interval: 2s
@@ -19,22 +17,28 @@ services:
       - pgdata:/var/lib/postgresql/data
 
   mysql:
-    image: mysql:8
+    build: ./deploy/mysql
     environment:
       MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}"
-      MYSQL_DATABASE: hostkit_default
-    ports:
-      - "127.0.0.1:3306:3306"
+      MYSQL_ROOT_HOST: localhost
+      HOSTKIT_MYSQL_ADMIN_PASSWORD: "${HOSTKIT_MYSQL_ADMIN_PASSWORD:?Set HOSTKIT_MYSQL_ADMIN_PASSWORD in .env}"
+    command: ["--skip-name-resolve", "--partial-revokes=OFF"]
+    networks:
+      - db
+      - db-admin
     volumes:
       - mysqldata:/var/lib/mysql
 
   agent:
-    image: golang:1.25
-    working_dir: /workspace
-    command: >
-      sh -c "mkdir -p /srv/clients &&
-             cd /workspace/agent &&
-             go run ./cmd/agent"
+    build:
+      context: ./deploy
+      dockerfile: agent.Dockerfile
+    working_dir: /workspace/agent
+    command: ["go", "run", "./cmd/agent"]
+    networks:
+      default:
+      db-admin:
+        ipv4_address: 172.31.250.2
     environment:
       AGENT_ADDR: ":8081"
       AGENT_SHARED_TOKEN: "${AGENT_SHARED_TOKEN:?Set AGENT_SHARED_TOKEN in .env}"
@@ -43,7 +47,8 @@ services:
       HOSTKIT_DELETE_SITE_FILES: "${HOSTKIT_DELETE_SITE_FILES:-0}"
       MYSQL_HOST: "mysql"
       MYSQL_PORT: "3306"
-      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}"
+      HOSTKIT_MYSQL_ADMIN_USER: "hostkit_agent"
+      HOSTKIT_MYSQL_ADMIN_PASSWORD: "${HOSTKIT_MYSQL_ADMIN_PASSWORD:?Set HOSTKIT_MYSQL_ADMIN_PASSWORD in .env}"
     depends_on:
       - mysql
     volumes:
@@ -111,3 +116,16 @@ volumes:
   node_modules:
   pgdata:
   mysqldata:
+
+networks:
+  db:
+    name: hostkit-db
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/16
+  db-admin:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24

@@ -1,0 +1,23 @@
+# Managed MySQL databases
+
+HostKit provisions MySQL databases, accounts, and database-level grants with tenant-prefixed names. Tenant accounts use the internal network host pattern and a separate `localhost` account. Both entries receive the same password and grants. The agent reads the dedicated administration password from its environment and sends customer password statements to the MySQL client over standard input. The job queue encrypts customer passwords.
+
+## Deployment
+
+- Compose creates the internal Docker network `hostkit-db` with subnet `172.30.0.0/16`. Generated PHP-FPM and Node services join it and connect to `mysql:3306`. Apply the updated site manifests by redeploying existing PHP and Node sites.
+- The MySQL container and the panel's PostgreSQL container have no host port mappings. The agent uses a separate private bridge to connect to MySQL. The panel PostgreSQL service holds HostKit's own data.
+- Set `MYSQL_ROOT_PASSWORD` and `HOSTKIT_MYSQL_ADMIN_PASSWORD` in the deployment environment or in a protected Compose `.env` file. Generate the dedicated password with `openssl rand -hex 32`. On a fresh MySQL volume, the image initializes `hostkit_agent@172.31.250.2` with TLS required. It can manage accounts, inspect account lock state, terminate sessions, and manage grants within the customer database namespace. Keep customer databases on a dedicated MySQL server.
+- For a host-installed Debian or Ubuntu agent, install the Oracle MySQL 8.4 command-line client. Set `HOSTKIT_MYSQL_ADMIN_CA` to a trusted CA file to verify the server certificate and hostname. Without a CA file, the client requires encryption and uses the private management network for isolation. Configure `MYSQL_HOST`, `MYSQL_PORT`, `HOSTKIT_MYSQL_ADMIN_USER` (default `hostkit_agent`), and `HOSTKIT_MYSQL_ADMIN_PASSWORD` via the agent service environment. Adapt [the initialization SQL](../deploy/mysql/init-agent.sh) to the agent's source IP. Match `HOSTKIT_MYSQL_INTERNAL_HOST` to the actual Docker IPv4 subnet. The default is `172.30.%`. The validator accepts private IPv4 patterns with two or three canonical decimal octets and a final `.%`. Use a dedicated internal bridge and keep `partial_revokes` disabled so the agent's escaped database grants match literal underscores.
+
+## Upgrade an existing MySQL volume
+
+1. Pause database jobs and schedule maintenance for affected applications. Back up the data and take a protected inventory of MySQL account definitions and grants. Verify that affected tenants are active before changing account hosts. If a tenant is suspended, finish that state transition and resume it before migrating its accounts so the agent can restore the recorded lock states against their original host keys.
+2. Create the dedicated admin account using the statements in [the initialization script](../deploy/mysql/init-agent.sh). MySQL runs entrypoint initialization on an empty data directory only. Use a privileged local connection for this step. Check for legacy root entries with network hosts and remove them after confirming local administrator access and the new agent login.
+3. For each panel-managed, tenant-prefixed `username@'%'`, save `SHOW CREATE USER` and `SHOW GRANTS` over a privileged local connection. Confirm the two target host entries are available. Use `RENAME USER 'username'@'%' TO 'username'@'172.30.%'` to preserve the plugin, password hash, and grants for the network entry. Create the `localhost` entry using the authentication plugin and hash from the saved account definition with `CREATE USER ... IDENTIFIED WITH ... AS ...` when the plugin supports hash import. Carry over the account restrictions and reapply the same database grants with the new account host. Verify login from the internal network and verify both entries' grants. If an account plugin cannot import its hash, coordinate a password replacement and update the customer application secret. Treat the saved hashes as credentials.
+4. Check for remaining legacy wildcard entries, then restart the updated agent and resume jobs. Rebuild site manifests so customer applications use the private service address. Keep the MySQL volume when replacing the Compose service.
+
+## Limits and current behavior
+
+The database count cap applies atomically per tenant across parallel requests and includes every stored database row. The default cap is five, configurable through the `max_databases` tenant limit. The size limit remains panel metadata. Job results show whether the SQL ran successfully, while database and grant records still use the existing optimistic lifecycle.
+
+Managed customer PostgreSQL, per-database remote access, automatic size enforcement, managed password rotation, and managed backup and restore are pending.
