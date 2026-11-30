@@ -15,7 +15,8 @@ const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
 export default function AdminJobsPage() {
   const csrfToken = useCsrf();
   const [action, setAction] = useState("rotate_sftp_password");
-  const [input, setInput] = useState('{"tenant":"client1"}');
+  const [tenantId, setTenantId] = useState("");
+  const [input, setInput] = useState('{"tenant_linux_user":"client1"}');
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState("");
@@ -35,13 +36,15 @@ export default function AdminJobsPage() {
   }
 
   async function enqueueJob() {
+    const tenant = Number(tenantId);
+    if (!Number.isSafeInteger(tenant) || tenant <= 0) { setStatus("Enter a valid tenant ID"); return; }
     let parsedInput;
     try { parsedInput = JSON.parse(input); } catch { setStatus("Input must be valid JSON"); return; }
     setStatus("");
     const response = await fetch(`${API_BASE}/api/admin/jobs`, {
       method: "POST", credentials: "include",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-      body: JSON.stringify({ action, input: parsedInput })
+      body: JSON.stringify({ action, tenant_id: tenant, input: parsedInput })
     });
     const payload = await response.json();
     if (!response.ok) { setStatus(`Create failed: ${payload.error}`); return; }
@@ -58,6 +61,7 @@ export default function AdminJobsPage() {
         </CardHeader>
         <CardContent>
           <label>Action<Input value={action} onChange={(e) => setAction(e.target.value)} /></label>
+          <label>Tenant ID<Input type="number" min="1" step="1" value={tenantId} onChange={(e) => setTenantId(e.target.value)} /></label>
           <label>Input JSON<Textarea value={input} onChange={(e) => setInput(e.target.value)} /></label>
           <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
             <Button onClick={enqueueJob}>Queue Job</Button>

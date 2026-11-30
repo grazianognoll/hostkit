@@ -3,10 +3,16 @@ package agentclient
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -14,11 +20,13 @@ import (
 type Client struct {
 	baseURL     string
 	sharedToken string
+	signingKey  []byte
 	httpClient  *http.Client
 }
 
 type ExecuteRequest struct {
 	Action  string          `json:"action"`
+	Tenant  string          `json:"tenant"`
 	JobID   int64           `json:"job_id"`
 	Payload json.RawMessage `json:"payload"`
 }
@@ -29,16 +37,27 @@ type ExecuteResponse struct {
 }
 
 func New(baseURL, sharedToken string) *Client {
+	secret := os.Getenv("AGENT_SIGNING_KEY")
+	if secret == "" {
+		secret = sharedToken
+	}
+	key := hmac.New(sha256.New, []byte(secret))
+	key.Write([]byte("hostkit-agent-execute-v1"))
 	return &Client{
+		signingKey:  key.Sum(nil),
 		baseURL:     strings.TrimRight(baseURL, "/"),
 		sharedToken: sharedToken,
 		httpClient: &http.Client{
-			Timeout: 10 * time.Second,
+			Timeout:       10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
 }
 
 func (c *Client) Execute(ctx context.Context, req ExecuteRequest) (ExecuteResponse, error) {
+	if req.Tenant == "" {
+		return ExecuteResponse{}, fmt.Errorf("agent tenant is required")
+	}
 	body, err := json.Marshal(req)
 	if err != nil {
 		return ExecuteResponse{}, err
@@ -49,6 +68,20 @@ func (c *Client) Execute(ctx context.Context, req ExecuteRequest) (ExecuteRespon
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("X-Agent-Token", c.sharedToken)
+
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return ExecuteResponse{}, err
+	}
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	requestID := hex.EncodeToString(nonce[:])
+	// Sign the exact JSON bytes transmitted, including action, tenant and payload.
+	mac := hmac.New(sha256.New, c.signingKey)
+	fmt.Fprintf(mac, "%s\n%s\n", timestamp, requestID)
+	mac.Write(body)
+	httpReq.Header.Set("X-Agent-Timestamp", timestamp)
+	httpReq.Header.Set("X-Agent-Request-ID", requestID)
+	httpReq.Header.Set("X-Agent-Signature", hex.EncodeToString(mac.Sum(nil)))
 
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {

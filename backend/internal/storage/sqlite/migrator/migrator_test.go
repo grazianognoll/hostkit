@@ -10,10 +10,10 @@ func TestListMigrationFiles(t *testing.T) {
 	t.Parallel()
 
 	testFS := fstest.MapFS{
-		"migrations/0001_init.sql":       {Data: []byte("SELECT 1;")},
-		"migrations/0002_add_jobs.sql":   {Data: []byte("SELECT 1;")},
-		"migrations/README.txt":          {Data: []byte("ignore")},
-		"migrations/nested/0003_bad.sql": {Data: []byte("ignore")},
+		"0001_init.sql":       {Data: []byte("SELECT 1;")},
+		"0002_add_jobs.sql":   {Data: []byte("SELECT 1;")},
+		"README.txt":          {Data: []byte("ignore")},
+		"nested/0003_bad.sql": {Data: []byte("ignore")},
 	}
 
 	files, err := listMigrationFiles(fs.FS(testFS))

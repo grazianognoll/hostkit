@@ -18,7 +18,8 @@ Status legend:
 - [x] Set up SQLite migrations framework
 - [x] Create initial DB schema migration (users, tenants, sessions, jobs, audit_logs, etc.)
 - [x] Implement repository interfaces to keep DB swappable
-- [x] Add seed script for local dev admin account
+- [x] Seed the local admin from operator-supplied credentials and require Compose secrets
+- [x] Authenticate, sign and scope agent execute requests to job tenants
 
 ## Milestone 1 - Auth + Roles
 

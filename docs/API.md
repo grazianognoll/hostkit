@@ -142,7 +142,7 @@ List recent jobs. Query: `?limit=50`.
 Get job by ID.
 
 ### POST /api/admin/jobs
-Enqueue job manually.
+Enqueue a job manually with the target `tenant_id`.
 ```json
 {"action": "rotate_sftp_password", "input": {"tenant_linux_user": "acme"}, "tenant_id": 1}
 ```
@@ -226,9 +226,11 @@ Agent health check (includes clients_root writability).
 List allowed actions.
 
 ### POST /v1/execute
-Execute an action.
+Execute a tenant-scoped action. The backend supplies the stored Linux username in `tenant`, or the stored client name for MySQL actions. Mailbox requests include the owned domain.
 ```json
-{"action": "create_linux_user", "job_id": 1, "payload": {"tenant_linux_user": "acme"}}
+{"action": "create_linux_user", "tenant": "acme", "job_id": 1, "payload": {"tenant_linux_user": "acme"}}
 ```
+
+Send `X-Agent-Token`, `X-Agent-Timestamp` (Unix seconds), `X-Agent-Request-ID` (16 random bytes encoded as hex), and `X-Agent-Signature` (hex HMAC-SHA256). Derive the request-signing key with HMAC-SHA256 over `hostkit-agent-execute-v1` using `AGENT_SIGNING_KEY` or the token as the key. Sign the timestamp and request ID, each followed by a newline, then the exact JSON request body. The agent accepts timestamps within 60 seconds and rejects reused request IDs during their validity window. Health and action listing are separate global endpoints.
 
 **Allowed actions:** `create_linux_user`, `scaffold_tenant_files`, `deploy_tenant_stack`, `rotate_sftp_password`, `set_sftp_password_auth`, `sync_authorized_keys`, `update_domain_routing`, `mailcow_add_domain`, `mailcow_delete_domain`, `mailcow_add_mailbox`, `mailcow_edit_mailbox`, `mailcow_delete_mailbox`, `mailcow_sync_aliases`.

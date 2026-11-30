@@ -190,7 +190,22 @@ func TestAdminJobsCreateAndList(t *testing.T) {
 	decodeBody(t, loginResp, &loginBody)
 	csrfToken, _ := loginBody["csrf_token"].(string)
 
-	createReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/admin/jobs", bytes.NewReader([]byte(`{"action":"rotate_sftp_password","input":{"tenant":"client1"}}`)))
+	missingTenant, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/admin/jobs", bytes.NewReader([]byte(`{"action":"rotate_sftp_password","input":{"tenant_linux_user":"client1"}}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	missingTenant.Header.Set("Content-Type", "application/json")
+	missingTenant.Header.Set("X-CSRF-Token", csrfToken)
+	rejected, err := client.Do(missingTenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejected.Body.Close()
+	if rejected.StatusCode != http.StatusBadRequest {
+		t.Fatalf("missing tenant status = %d", rejected.StatusCode)
+	}
+
+	createReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/admin/jobs", bytes.NewReader([]byte(`{"action":"rotate_sftp_password","tenant_id":1,"input":{"tenant_linux_user":"client1"}}`)))
 	if err != nil {
 		t.Fatalf("create request: %v", err)
 	}

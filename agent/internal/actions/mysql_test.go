@@ -78,11 +78,11 @@ done
 		{ActionMysqlDropDatabase, `{"db_name":"tenant_db"}`, "DROP DATABASE IF EXISTS `tenant_db`;"},
 		{ActionMysqlCreateUser, `{"username":"tenant_user","password":"user-password"}`, "SET SESSION sql_mode = '';\nCREATE USER IF NOT EXISTS `tenant_user`@`%` IDENTIFIED BY 'user-password';\n"},
 		{ActionMysqlDropUser, `{"username":"tenant_user"}`, "DROP USER IF EXISTS `tenant_user`@`%`;"},
-		{ActionMysqlGrant, `{"db_name":"tenant_db","username":"tenant_user","privilege":"select"}`, "GRANT SELECT ON `tenant_db`.* TO `tenant_user`@`%`; FLUSH PRIVILEGES;"},
-		{ActionMysqlRevoke, `{"db_name":"tenant_db","username":"tenant_user"}`, "REVOKE ALL ON `tenant_db`.* FROM `tenant_user`@`%`; FLUSH PRIVILEGES;"},
+		{ActionMysqlGrant, `{"db_name":"tenant_db","username":"tenant_user","privilege":"select"}`, "GRANT SELECT ON `tenant\\_db`.* TO `tenant_user`@`%`; FLUSH PRIVILEGES;"},
+		{ActionMysqlRevoke, `{"db_name":"tenant_db","username":"tenant_user"}`, "REVOKE ALL ON `tenant\\_db`.* FROM `tenant_user`@`%`; FLUSH PRIVILEGES;"},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
-			if _, err := executor.Execute(tc.action, json.RawMessage(tc.payload)); err != nil {
+			if _, err := executor.Execute(tc.action, "tenant", json.RawMessage(tc.payload)); err != nil {
 				t.Fatal(err)
 			}
 			got, err := os.ReadFile(capture)
@@ -97,15 +97,15 @@ func TestMySQLActionsRejectInvalidInputs(t *testing.T) {
 	executor := NewExecutor(NewRegistry(), t.TempDir(), nil)
 	t.Setenv("MYSQL_ROOT_PASSWORD", "")
 	for _, tc := range []struct{ action, payload, errorText string }{
-		{ActionMysqlCreateDatabase, `{"db_name":"bad` + "`" + `name"}`, "database name"},
-		{ActionMysqlDropDatabase, `{"db_name":"bad;name"}`, "database name"},
-		{ActionMysqlCreateUser, `{"username":"bad@host","password":"valid-password"}`, "username"},
-		{ActionMysqlDropUser, `{"username":"bad\nuser"}`, "username"},
+		{ActionMysqlCreateDatabase, `{"db_name":"tenant_bad` + "`" + `name"}`, "database name"},
+		{ActionMysqlDropDatabase, `{"db_name":"tenant_bad;name"}`, "database name"},
+		{ActionMysqlCreateUser, `{"username":"tenant_bad@host","password":"valid-password"}`, "username"},
+		{ActionMysqlDropUser, `{"username":"tenant_bad\nuser"}`, "username"},
 		{ActionMysqlGrant, `{"db_name":"tenant_db","username":"tenant_user","privilege":"SELECT;--"}`, "privilege"},
 		{ActionMysqlRevoke, `{"db_name":"tenant_db","username":"tenant_user","privilege":"SELECT/*"}`, "privilege"},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
-			if _, err := executor.Execute(tc.action, json.RawMessage(tc.payload)); err == nil || !strings.Contains(err.Error(), tc.errorText) {
+			if _, err := executor.Execute(tc.action, "tenant", json.RawMessage(tc.payload)); err == nil || !strings.Contains(err.Error(), tc.errorText) {
 				t.Fatalf("expected %s validation error, got %v", tc.errorText, err)
 			}
 		})

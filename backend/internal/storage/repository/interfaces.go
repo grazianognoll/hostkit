@@ -128,6 +128,7 @@ type AgentRepository interface {
 }
 
 type ManagedDatabaseRepository interface {
+	TenantIDByName(context.Context, string) (int64, error)
 	Create(context.Context, ManagedDatabase) (ManagedDatabase, error)
 	ByID(context.Context, int64) (ManagedDatabase, error)
 	ListByTenantID(context.Context, int64) ([]ManagedDatabase, error)
@@ -136,6 +137,7 @@ type ManagedDatabaseRepository interface {
 }
 
 type ManagedDatabaseUserRepository interface {
+	TenantIDByName(context.Context, string) (int64, error)
 	Create(context.Context, ManagedDatabaseUser) (ManagedDatabaseUser, error)
 	ByID(context.Context, int64) (ManagedDatabaseUser, error)
 	ListByTenantID(context.Context, int64) ([]ManagedDatabaseUser, error)

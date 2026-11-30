@@ -1,0 +1,164 @@
+package actions
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"unicode"
+)
+
+func (e *Executor) Execute(action, tenant string, payload json.RawMessage) (string, error) {
+	scope := e.registry.allowed[action]
+	if scope == 0 {
+		return "", fmt.Errorf("action not allowed: %s", action)
+	}
+	if err := validateLinuxUser(tenant); err != nil {
+		return "", fmt.Errorf("invalid tenant")
+	}
+
+	switch scope {
+	case scopeFilesystem:
+		var input struct {
+			LinuxUser string `json:"tenant_linux_user"`
+		}
+		if err := json.Unmarshal(payload, &input); err != nil {
+			return "", err
+		}
+		if input.LinuxUser != tenant {
+			return "", fmt.Errorf("filesystem user does not match tenant")
+		}
+		files, err := e.openTenant(tenant, createsTenantDirectory(action))
+		if err != nil {
+			if os.IsNotExist(err) && action == ActionCollectAccessStats {
+				return `{"total_requests":0,"unique_ips":0,"top_paths":[],"bytes_total":0,"note":"no access log found"}`, nil
+			}
+			return "", err
+		}
+		defer files.Close()
+		scoped := *e
+		scoped.files = files
+		return scoped.execute(action, payload)
+	case scopeDatabase:
+		if err := validateDatabaseScope(action, tenant, payload); err != nil {
+			return "", err
+		}
+	case scopeMail:
+		if err := validateMailScope(action, payload); err != nil {
+			return "", err
+		}
+	}
+	return e.execute(action, payload)
+}
+
+func createsTenantDirectory(action string) bool {
+	switch action {
+	case ActionCreateLinuxUser, ActionScaffoldTenantFiles, ActionDeployTenantStack,
+		ActionRotateSFTPPassword, ActionSetSFTPPasswordAuth, ActionSyncAuthorizedKeys, ActionUpdateDomainRouting:
+		return true
+	default:
+		return false
+	}
+}
+
+func (e *Executor) openTenant(tenant string, create bool) (*os.Root, error) {
+	if create {
+		if err := os.MkdirAll(e.clientsRoot, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	clients, err := os.OpenRoot(e.clientsRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer clients.Close()
+
+	if create {
+		if err := clients.Mkdir(tenant, 0o700); err != nil && !os.IsExist(err) {
+			return nil, err
+		}
+	}
+	info, err := clients.Lstat(tenant)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("tenant path must be a directory")
+	}
+	files, err := clients.OpenRoot(tenant)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := files.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		files.Close()
+		return nil, fmt.Errorf("tenant directory changed while opening")
+	}
+	return files, nil
+}
+
+func validateDatabaseScope(action, tenant string, payload json.RawMessage) error {
+	var input struct {
+		Database string `json:"db_name"`
+		Username string `json:"username"`
+	}
+	if err := json.Unmarshal(payload, &input); err != nil {
+		return err
+	}
+	prefix := strings.ReplaceAll(tenant, "-", "_") + "_"
+	matches := func(name string) bool {
+		return strings.HasPrefix(name, prefix) && len(name) > len(prefix)
+	}
+	switch action {
+	case ActionMysqlCreateDatabase, ActionMysqlDropDatabase:
+		if matches(input.Database) {
+			return nil
+		}
+	case ActionMysqlCreateUser, ActionMysqlDropUser:
+		if matches(input.Username) {
+			return nil
+		}
+	case ActionMysqlGrant, ActionMysqlRevoke:
+		if matches(input.Database) && matches(input.Username) {
+			return nil
+		}
+	}
+	return fmt.Errorf("MySQL resource does not match tenant prefix")
+}
+
+func addressInDomain(address, domain string, allowCatchAll bool) bool {
+	local, host, ok := strings.Cut(address, "@")
+	return ok && (allowCatchAll || local != "") && strings.EqualFold(host, domain) && !strings.ContainsFunc(local, unicode.IsControl)
+}
+
+func validateMailScope(action string, payload json.RawMessage) error {
+	var input struct {
+		Domain  string `json:"domain"`
+		Mailbox string `json:"mailbox"`
+		Aliases []struct {
+			Source string `json:"source"`
+		} `json:"aliases"`
+	}
+	if err := json.Unmarshal(payload, &input); err != nil {
+		return err
+	}
+	if action == ActionMailcowSyncAliases && input.Domain == "none" && len(input.Aliases) == 0 {
+		return nil
+	}
+	if err := validateHostname(input.Domain); err != nil {
+		return err
+	}
+	switch action {
+	case ActionMailcowEditMailbox, ActionMailcowDeleteMailbox:
+		if !addressInDomain(input.Mailbox, input.Domain, false) {
+			return fmt.Errorf("mailbox does not match tenant domain")
+		}
+	case ActionMailcowSyncAliases:
+		for _, alias := range input.Aliases {
+			if !addressInDomain(alias.Source, input.Domain, true) {
+				return fmt.Errorf("alias source does not match tenant domain")
+			}
+		}
+	}
+	return nil
+}

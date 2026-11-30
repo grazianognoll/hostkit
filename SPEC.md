@@ -142,7 +142,9 @@ All mutating infrastructure actions must execute as async jobs through the agent
 - CSRF protection for state-changing requests
 - Login rate limiting + lockout/backoff
 - Strict RBAC and tenant scoping on every endpoint
-- Privileged actions only via agent allowlist
+- Privileged actions only via agent allowlist, with tenant identity from the queued job, HMAC request signing, and replay protection
+- Agent filesystem operations are confined to the tenant root. MySQL names must match the client prefix and Mailcow addresses must match an asserted tenant domain.
+- Local Compose requires operator-supplied database, agent and seed-admin credentials.
 - SFTP password toggle must use explicit account/auth policy (not "empty password" behavior)
 
 ## 10. Data Model (Minimum)

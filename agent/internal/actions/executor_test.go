@@ -20,7 +20,7 @@ func TestUpdateDomainRoutingWritesManagedBlock(t *testing.T) {
 		"tenant_linux_user": "client1",
 		"domains":           []string{"www.example.com", "example.com", "example.com"},
 	})
-	_, err := exec.Execute(ActionUpdateDomainRouting, payload)
+	_, err := exec.Execute(ActionUpdateDomainRouting, "client1", payload)
 	if err != nil {
 		t.Fatalf("execute update_domain_routing: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestUpdateDomainRoutingRollsBackOnInvalidDomain(t *testing.T) {
 		"tenant_linux_user": "client1",
 		"domains":           []string{"bad\"domain.com"},
 	})
-	if _, err := exec.Execute(ActionUpdateDomainRouting, payload); err == nil {
+	if _, err := exec.Execute(ActionUpdateDomainRouting, "client1", payload); err == nil {
 		t.Fatal("expected error for invalid domain")
 	}
 	after, err := os.ReadFile(composePath)

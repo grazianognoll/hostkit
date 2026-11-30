@@ -742,6 +742,12 @@ func (r *managedDatabaseRepo) Create(ctx context.Context, d repository.ManagedDa
 	err := row.Scan(&out.ID, &out.TenantID, &out.DBName, &out.SizeLimitMB, &out.Status, &out.CreatedAt, &out.UpdatedAt)
 	return out, err
 }
+func (r *managedDatabaseRepo) TenantIDByName(ctx context.Context, name string) (int64, error) {
+	var tenantID int64
+	err := r.db.QueryRowContext(ctx, `SELECT tenant_id FROM managed_databases WHERE db_name=$1`, name).Scan(&tenantID)
+	return tenantID, err
+}
+
 func (r *managedDatabaseRepo) ByID(ctx context.Context, id int64) (repository.ManagedDatabase, error) {
 	var d repository.ManagedDatabase
 	row := r.db.QueryRowContext(ctx, `SELECT id,tenant_id,db_name,size_limit_mb,status,created_at,updated_at FROM managed_databases WHERE id=$1`, id)
@@ -783,6 +789,12 @@ func (r *managedDatabaseUserRepo) Create(ctx context.Context, u repository.Manag
 	err := row.Scan(&out.ID, &out.TenantID, &out.Username, &out.Status, &out.CreatedAt, &out.UpdatedAt)
 	return out, err
 }
+func (r *managedDatabaseUserRepo) TenantIDByName(ctx context.Context, name string) (int64, error) {
+	var tenantID int64
+	err := r.db.QueryRowContext(ctx, `SELECT tenant_id FROM managed_database_users WHERE username=$1`, name).Scan(&tenantID)
+	return tenantID, err
+}
+
 func (r *managedDatabaseUserRepo) ByID(ctx context.Context, id int64) (repository.ManagedDatabaseUser, error) {
 	var u repository.ManagedDatabaseUser
 	row := r.db.QueryRowContext(ctx, `SELECT id,tenant_id,username,status,created_at,updated_at FROM managed_database_users WHERE id=$1`, id)

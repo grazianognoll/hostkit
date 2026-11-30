@@ -4,19 +4,24 @@ services:
     environment:
       POSTGRES_DB: hostkit
       POSTGRES_USER: hostkit
-      POSTGRES_PASSWORD: hostkit-dev
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "hostkit", "-d", "hostkit"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
     volumes:
       - pgdata:/var/lib/postgresql/data
 
   mysql:
     image: mysql:8
     environment:
-      MYSQL_ROOT_PASSWORD: hostkit-mysql-root
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}"
       MYSQL_DATABASE: hostkit_default
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     volumes:
       - mysqldata:/var/lib/mysql
 
@@ -29,13 +34,12 @@ services:
              go run ./cmd/agent"
     environment:
       AGENT_ADDR: ":8081"
-      AGENT_SHARED_TOKEN: "dev-agent-token"
+      AGENT_SHARED_TOKEN: "${AGENT_SHARED_TOKEN:?Set AGENT_SHARED_TOKEN in .env}"
+      AGENT_SIGNING_KEY: "${AGENT_SIGNING_KEY:?Set AGENT_SIGNING_KEY in .env}"
       CLIENTS_ROOT: "/srv/clients"
       MYSQL_HOST: "mysql"
       MYSQL_PORT: "3306"
-      MYSQL_ROOT_PASSWORD: "hostkit-mysql-root"
-    ports:
-      - "8081:8081"
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}"
     depends_on:
       - mysql
     volumes:
@@ -50,15 +54,18 @@ services:
     working_dir: /workspace
     command: >
       sh -c "cd /workspace/backend &&
-             go run ./cmd/migrate --dsn 'postgresql://hostkit:hostkit-dev@postgres:5432/hostkit?sslmode=disable' --migrations /workspace/backend/migrations-pg &&
-             go run ./cmd/seed --dsn 'postgresql://hostkit:hostkit-dev@postgres:5432/hostkit?sslmode=disable' --username admin --password-hash 'dev-sha256:240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9' &&
+             go run ./cmd/migrate --migrations migrations-pg &&
+             go run ./cmd/seed --username admin --password-env HOSTKIT_ADMIN_PASSWORD &&
              go run ./cmd/api"
     environment:
       API_ADDR: ":8080"
-      DB_DSN: "postgresql://hostkit:hostkit-dev@postgres:5432/hostkit?sslmode=disable"
+      DB_DSN: "postgresql://hostkit@postgres:5432/hostkit?sslmode=disable"
+      PGPASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
+      HOSTKIT_ADMIN_PASSWORD: "${HOSTKIT_ADMIN_PASSWORD:?Set HOSTKIT_ADMIN_PASSWORD in .env}"
       COOKIE_INSECURE: "1"
       AGENT_URL: "http://agent:8081"
-      AGENT_SHARED_TOKEN: "dev-agent-token"
+      AGENT_SHARED_TOKEN: "${AGENT_SHARED_TOKEN:?Set AGENT_SHARED_TOKEN in .env}"
+      AGENT_SIGNING_KEY: "${AGENT_SIGNING_KEY:?Set AGENT_SIGNING_KEY in .env}"
       WEBAUTHN_RPID: "localhost"
       WEBAUTHN_ORIGIN: "http://localhost:3000"
       WEBAUTHN_DISPLAY_NAME: "HostKit Local"
@@ -66,8 +73,10 @@ services:
     ports:
       - "8080:8080"
     depends_on:
-      - agent
-      - postgres
+      agent:
+        condition: service_started
+      postgres:
+        condition: service_healthy
     volumes:
       - ./:/workspace
       - gomodcache:/go/pkg/mod

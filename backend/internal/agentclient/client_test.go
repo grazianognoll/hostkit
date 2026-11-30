@@ -1,0 +1,90 @@
+package agentclient
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestExecuteSignsWireRequest(t *testing.T) {
+	for _, secret := range []string{"", "separate-key"} {
+		t.Run("signing key "+secret, func(t *testing.T) {
+			t.Setenv("AGENT_SIGNING_KEY", secret)
+			token := "agent-token"
+			signingSecret := secret
+			if signingSecret == "" {
+				signingSecret = token
+			}
+			received := make(chan string, 2)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error(err)
+				}
+				timestamp := r.Header.Get("X-Agent-Timestamp")
+				seconds, err := strconv.ParseInt(timestamp, 10, 64)
+				if err != nil || time.Since(time.Unix(seconds, 0)).Abs() > time.Minute {
+					t.Errorf("invalid timestamp %q", timestamp)
+				}
+				id := r.Header.Get("X-Agent-Request-ID")
+				if nonce, err := hex.DecodeString(id); err != nil || len(nonce) != 16 {
+					t.Errorf("invalid nonce %q", id)
+				}
+				received <- id
+				derive := hmac.New(sha256.New, []byte(signingSecret))
+				derive.Write([]byte("hostkit-agent-execute-v1"))
+				mac := hmac.New(sha256.New, derive.Sum(nil))
+				mac.Write([]byte(timestamp + "\n" + id + "\n" + string(body)))
+				if r.Header.Get("X-Agent-Signature") != hex.EncodeToString(mac.Sum(nil)) {
+					t.Error("invalid wire signature")
+				}
+				if r.URL.Path != "/v1/execute" || r.Header.Get("X-Agent-Token") != token {
+					t.Error("unexpected route or token")
+				}
+				if string(body) != `{"action":"create_linux_user","tenant":"alice","job_id":7,"payload":{"tenant_linux_user":"alice","text":"\u003cb\u003e"}}` {
+					t.Errorf("unexpected wire body %s", body)
+				}
+				_, _ = io.WriteString(w, `{"status":"ok","output":"done"}`)
+			}))
+			defer server.Close()
+
+			client := New(server.URL, token)
+			request := ExecuteRequest{Action: "create_linux_user", Tenant: "alice", JobID: 7, Payload: json.RawMessage(`{ "tenant_linux_user":"alice", "text":"<b>" }`)}
+			for i := 0; i < 2; i++ {
+				if response, err := client.Execute(context.Background(), request); err != nil || response.Output != "done" {
+					t.Fatalf("execute returned %+v, %v", response, err)
+				}
+			}
+			if <-received == <-received {
+				t.Fatal("request ID was reused")
+			}
+			request.Tenant = ""
+			if _, err := client.Execute(context.Background(), request); err == nil || !strings.Contains(err.Error(), "tenant") {
+				t.Fatalf("missing tenant returned %v", err)
+			}
+		})
+	}
+}
+
+func TestExecuteDoesNotForwardCredentialsOnRedirect(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("agent redirect followed")
+	}))
+	defer target.Close()
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer agent.Close()
+	if _, err := New(agent.URL, "secret").Execute(context.Background(), ExecuteRequest{Tenant: "alice"}); err == nil {
+		t.Fatal("redirect was accepted")
+	}
+}

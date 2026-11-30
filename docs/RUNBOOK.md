@@ -13,6 +13,8 @@ HostKit consists of three services:
 ## Starting Services
 
 ### Docker Compose (recommended)
+
+Copy `.env.example` to `.env` and replace all placeholders with independently generated secrets using `openssl rand -hex 32`. Existing database volumes keep their initialized database passwords. Update the database accounts to match the new configuration when reusing those volumes.
 ```bash
 docker compose up --build
 ```
@@ -22,11 +24,15 @@ docker compose up --build
 # 1. Run migrations
 go run ./backend/cmd/migrate --dsn ./hostkit.db --migrations ./backend/migrations
 
-# 2. Start agent
-AGENT_SHARED_TOKEN=your-secret go run ./agent/cmd/agent
+# 2. Export credentials once in each service shell using the same values
+export AGENT_SHARED_TOKEN='replace-with-a-generated-token'
+export AGENT_SIGNING_KEY='replace-with-a-separate-generated-key'
+
+# Start agent
+go run ./agent/cmd/agent
 
 # 3. Start backend API
-DB_DSN=./hostkit.db AGENT_SHARED_TOKEN=your-secret go run ./backend/cmd/api
+DB_DSN=./hostkit.db go run ./backend/cmd/api
 
 # 4. Start frontend
 NEXT_PUBLIC_API_BASE=http://localhost:8080 npm --prefix frontend run dev
@@ -35,7 +41,8 @@ NEXT_PUBLIC_API_BASE=http://localhost:8080 npm --prefix frontend run dev
 ## Environment Variables
 
 See `CLAUDE.md` for the full list. Critical variables:
-- `AGENT_SHARED_TOKEN` — must match between backend and agent
+- `AGENT_SHARED_TOKEN` must match between backend and agent and contain at least 32 characters.
+- `AGENT_SIGNING_KEY` must match between backend and agent when configured.
 - `DB_DSN` — SQLite database file path
 - `COOKIE_INSECURE=1` — required for local dev without HTTPS
 
@@ -45,7 +52,7 @@ See `CLAUDE.md` for the full list. Critical variables:
 # Backend (includes DB connectivity check)
 curl http://localhost:8080/healthz
 
-# Agent (includes clients_root writability check)
+# Manually started agent (includes clients_root writability check)
 curl http://localhost:8081/healthz
 ```
 
@@ -80,7 +87,11 @@ UPDATE jobs SET status = 'pending', attempts = 0, next_run_at = CURRENT_TIMESTAM
 ```
 
 ### Agent returns 401
-Verify `AGENT_SHARED_TOKEN` matches between backend and agent.
+Verify the bearer token and signing key match between services. Check that both clocks are synchronized within the 60-second signature window. Deploy compatible backend and agent versions together.
+
+### Queued Mailcow deletions or existing MySQL grants
+
+A queued Mailcow domain deletion needs a current ownership record or an ownership assertion from enqueue time. Review pending deletions made before this change if the domain records have already been removed. Existing MySQL grants with unescaped underscores remain unchanged in MySQL. Review and replace them with grants for literal database names.
 
 ### Login rate limited
 After 5 failed attempts, accounts lock for 15 minutes. Wait or clear from DB:

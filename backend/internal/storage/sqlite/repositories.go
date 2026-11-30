@@ -1099,6 +1099,12 @@ func (r *managedDatabaseRepository) Create(ctx context.Context, item repository.
 	return r.ByID(ctx, id)
 }
 
+func (r *managedDatabaseRepository) TenantIDByName(ctx context.Context, name string) (int64, error) {
+	var tenantID int64
+	err := r.db.QueryRowContext(ctx, `SELECT tenant_id FROM managed_databases WHERE db_name=?`, name).Scan(&tenantID)
+	return tenantID, err
+}
+
 func (r *managedDatabaseRepository) ByID(ctx context.Context, id int64) (repository.ManagedDatabase, error) {
 	var item repository.ManagedDatabase
 	row := r.db.QueryRowContext(ctx, `SELECT id, tenant_id, db_name, size_limit_mb, status, created_at, updated_at FROM managed_databases WHERE id = ?`, id)
@@ -1150,6 +1156,12 @@ func (r *managedDatabaseUserRepository) Create(ctx context.Context, item reposit
 	}
 	id, _ := res.LastInsertId()
 	return r.ByID(ctx, id)
+}
+
+func (r *managedDatabaseUserRepository) TenantIDByName(ctx context.Context, name string) (int64, error) {
+	var tenantID int64
+	err := r.db.QueryRowContext(ctx, `SELECT tenant_id FROM managed_database_users WHERE username=?`, name).Scan(&tenantID)
+	return tenantID, err
 }
 
 func (r *managedDatabaseUserRepository) ByID(ctx context.Context, id int64) (repository.ManagedDatabaseUser, error) {

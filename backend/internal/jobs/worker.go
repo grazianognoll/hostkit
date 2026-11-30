@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -26,8 +27,9 @@ type Worker struct {
 }
 
 type JobPayload struct {
-	Action string          `json:"action"`
-	Input  json.RawMessage `json:"input"`
+	Action             string          `json:"action"`
+	Input              json.RawMessage `json:"input"`
+	MailDomainToDelete string          `json:"mail_domain_to_delete,omitempty"`
 }
 
 func NewWorker(store repository.Store, defaultAgent *agentclient.Client, logger *slog.Logger) *Worker {
@@ -53,21 +55,15 @@ func (w *Worker) Start(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// agentForJob resolves the correct agent client for a job based on the tenant's agent assignment.
-func (w *Worker) agentForJob(ctx context.Context, job repository.Job) *agentclient.Client {
-	if job.TenantID == nil {
-		return w.defaultAgent
-	}
-	tenant, err := w.store.Tenants().ByID(ctx, *job.TenantID)
-	if err != nil || tenant.AgentID == nil {
-		return w.defaultAgent
+func (w *Worker) agentForTenant(ctx context.Context, tenant repository.Tenant) (*agentclient.Client, error) {
+	if tenant.AgentID == nil {
+		return w.defaultAgent, nil
 	}
 	agent, err := w.store.Agents().ByID(ctx, *tenant.AgentID)
 	if err != nil || agent.Status != "active" {
-		w.logger.Warn("tenant agent unavailable, using default", "tenant_id", *job.TenantID, "agent_id", *tenant.AgentID)
-		return w.defaultAgent
+		return nil, fmt.Errorf("assigned tenant agent unavailable")
 	}
-	return agentclient.New(agent.URL, agent.Token)
+	return agentclient.New(agent.URL, agent.Token), nil
 }
 
 func (w *Worker) ProcessOnce(ctx context.Context) error {
@@ -87,9 +83,17 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	callCtx, cancel := context.WithTimeout(ctx, agentCallTimeout)
 	defer cancel()
 
-	client := w.agentForJob(ctx, job)
+	tenant, identity, err := w.scopeJob(callCtx, job, &payload)
+	if err != nil {
+		return w.handleFailure(ctx, job, err.Error())
+	}
+	client, err := w.agentForTenant(callCtx, tenant)
+	if err != nil {
+		return w.handleFailure(ctx, job, err.Error())
+	}
 	result, err := client.Execute(callCtx, agentclient.ExecuteRequest{
 		Action:  payload.Action,
+		Tenant:  identity,
 		JobID:   job.ID,
 		Payload: payload.Input,
 	})
