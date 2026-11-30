@@ -1,0 +1,83 @@
+CREATE TABLE plans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    slug TEXT NOT NULL UNIQUE,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    price_cents BIGINT NOT NULL DEFAULT 0 CHECK (price_cents >= 0),
+    currency TEXT NOT NULL DEFAULT 'USD',
+    billing_interval TEXT NOT NULL DEFAULT 'monthly',
+    max_sites BIGINT NOT NULL DEFAULT 10,
+    max_domains BIGINT NOT NULL DEFAULT 20,
+    max_databases BIGINT NOT NULL DEFAULT 5,
+    max_database_users BIGINT NOT NULL DEFAULT 10,
+    max_database_size_mb BIGINT NOT NULL DEFAULT 1000000,
+    max_mailboxes BIGINT NOT NULL DEFAULT 2147483647,
+    mailcow_mailboxes BIGINT NOT NULL DEFAULT 10,
+    mailcow_mailbox_quota_mb BIGINT NOT NULL DEFAULT 256,
+    mailcow_quota_mb BIGINT NOT NULL DEFAULT 1024,
+    mailcow_aliases BIGINT NOT NULL DEFAULT 50,
+    max_disk_mb BIGINT NOT NULL DEFAULT 10240,
+    max_cpu_cores BIGINT NOT NULL DEFAULT 2,
+    max_memory_mb BIGINT NOT NULL DEFAULT 1024,
+    max_pids BIGINT NOT NULL DEFAULT 256,
+    backup_interval_days BIGINT NOT NULL DEFAULT 1,
+    backup_start_minute_utc BIGINT NOT NULL DEFAULT 120,
+    backup_window_minutes BIGINT NOT NULL DEFAULT 180,
+    backup_keep_daily BIGINT NOT NULL DEFAULT 7,
+    backup_keep_weekly BIGINT NOT NULL DEFAULT 4,
+    backup_keep_monthly BIGINT NOT NULL DEFAULT 6
+);
+
+INSERT INTO plans (name, slug) VALUES ('Default', 'default');
+
+CREATE TABLE tenant_plans (
+    tenant_id BIGINT PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+    plan_id BIGINT NOT NULL REFERENCES plans(id),
+    reapply_on_resume BOOLEAN NOT NULL DEFAULT FALSE,
+    max_sites BIGINT,
+    max_domains BIGINT,
+    max_databases BIGINT,
+    max_database_users BIGINT,
+    max_database_size_mb BIGINT,
+    max_mailboxes BIGINT,
+    mailcow_mailboxes BIGINT,
+    mailcow_mailbox_quota_mb BIGINT,
+    mailcow_quota_mb BIGINT,
+    mailcow_aliases BIGINT,
+    max_disk_mb BIGINT,
+    max_cpu_cores BIGINT,
+    max_memory_mb BIGINT,
+    max_pids BIGINT,
+    backup_interval_days BIGINT,
+    backup_start_minute_utc BIGINT,
+    backup_window_minutes BIGINT,
+    backup_keep_daily BIGINT,
+    backup_keep_weekly BIGINT,
+    backup_keep_monthly BIGINT
+);
+CREATE INDEX tenant_plans_plan ON tenant_plans(plan_id, tenant_id);
+
+INSERT INTO tenant_plans (tenant_id, plan_id, max_sites, max_domains, max_databases, max_database_users, max_database_size_mb, max_mailboxes, mailcow_mailboxes, mailcow_mailbox_quota_mb, mailcow_quota_mb, mailcow_aliases, max_disk_mb, max_cpu_cores, max_memory_mb, max_pids, backup_interval_days, backup_start_minute_utc, backup_window_minutes, backup_keep_daily, backup_keep_weekly, backup_keep_monthly)
+SELECT tenant_id, 1,
+    MAX(CASE WHEN feature_name = 'max_sites' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'max_domains' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'max_databases' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'max_database_users' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'max_database_size_mb' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'max_mailboxes' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'mailcow_mailboxes' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'mailcow_mailbox_quota_mb' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'mailcow_quota_mb' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'mailcow_aliases' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'max_disk_mb' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'max_cpu_cores' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'max_memory_mb' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'max_pids' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'backup_interval_days' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'backup_start_minute_utc' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'backup_window_minutes' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'backup_keep_daily' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'backup_keep_weekly' THEN limit_value END),
+    MAX(CASE WHEN feature_name = 'backup_keep_monthly' THEN limit_value END)
+FROM feature_toggles WHERE enabled = 1 AND limit_value IS NOT NULL AND tenant_id IN (SELECT id FROM tenants)
+GROUP BY tenant_id;

@@ -102,7 +102,7 @@ func (s *Server) handleDatabaseResource(w http.ResponseWriter, r *http.Request, 
 			if loadErr != nil {
 				return loadErr
 			}
-			limit = limits.get("max_databases", 5)
+			limit = limits.Get("max_databases")
 			target.ID, action, item, err = s.createDatabaseResource(ctx, tenant, kind, req, limits)
 		case http.MethodPut:
 			if kind != "user" {
@@ -220,7 +220,7 @@ func (s *Server) createDatabaseResource(ctx context.Context, tenant repository.T
 		if err != nil {
 			return 0, "", nil, err
 		}
-		if limit := limits.get("max_database_users", 10); len(existing) >= limit {
+		if limit := limits.Get("max_database_users"); len(existing) >= limit {
 			return 0, "", nil, databaseRequestError{fmt.Sprintf("database user limit reached (%d)", limit), http.StatusForbidden}
 		}
 		item, err := s.store.ManagedDatabaseUsers().Create(ctx, repository.ManagedDatabaseUser{
@@ -228,15 +228,16 @@ func (s *Server) createDatabaseResource(ctx context.Context, tenant repository.T
 		})
 		return item.ID, engine + "_create_user", item, err
 	}
-	limit := limits.get("max_databases", 5)
+	limit := limits.Get("max_databases")
 	if limit <= 0 {
 		return 0, "", nil, repository.ErrDatabaseLimit
 	}
-	if req.SizeLimitMB > 1_000_000 {
-		return 0, "", nil, databaseRequestError{"database limit exceeds 1000000 MiB", http.StatusBadRequest}
+	sizeCap := limits.Get("max_database_size_mb")
+	if req.SizeLimitMB > sizeCap {
+		return 0, "", nil, databaseRequestError{fmt.Sprintf("database size exceeds plan limit (%d MiB)", sizeCap), http.StatusBadRequest}
 	}
 	if req.SizeLimitMB <= 0 {
-		req.SizeLimitMB = 256
+		req.SizeLimitMB = min(256, sizeCap)
 	}
 	item, err := s.store.ManagedDatabases().CreateWithinLimit(ctx, repository.ManagedDatabase{
 		TenantID: tenant.ID, DBName: name, Engine: engine, SizeLimitMB: req.SizeLimitMB, Status: "provisioning",

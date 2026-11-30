@@ -32,15 +32,16 @@ const (
 	ActionMysqlGrant           = "mysql_grant"
 	ActionMysqlRevoke          = "mysql_revoke"
 
-	ActionMailcowHealth        = "mailcow_health"
-	ActionMailcowDKIM          = "mailcow_dkim"
-	ActionMailcowUsage         = "mailcow_usage"
-	ActionMailcowAddDomain     = "mailcow_add_domain"
-	ActionMailcowDeleteDomain  = "mailcow_delete_domain"
-	ActionMailcowAddMailbox    = "mailcow_add_mailbox"
-	ActionMailcowEditMailbox   = "mailcow_edit_mailbox"
-	ActionMailcowDeleteMailbox = "mailcow_delete_mailbox"
-	ActionMailcowSyncAliases   = "mailcow_sync_aliases"
+	ActionMailcowHealth         = "mailcow_health"
+	ActionMailcowDKIM           = "mailcow_dkim"
+	ActionMailcowApplyPlanQuota = "mailcow_apply_plan_quota"
+	ActionMailcowUsage          = "mailcow_usage"
+	ActionMailcowAddDomain      = "mailcow_add_domain"
+	ActionMailcowDeleteDomain   = "mailcow_delete_domain"
+	ActionMailcowAddMailbox     = "mailcow_add_mailbox"
+	ActionMailcowEditMailbox    = "mailcow_edit_mailbox"
+	ActionMailcowDeleteMailbox  = "mailcow_delete_mailbox"
+	ActionMailcowSyncAliases    = "mailcow_sync_aliases"
 )
 
 type actionScope uint8
@@ -60,6 +61,7 @@ func NewRegistry() Registry {
 	return Registry{allowed: map[string]actionScope{
 		ActionBackupRun:            scopeBackup,
 		ActionBackupList:           scopeBackup,
+		ActionBackupUsage:          scopeBackup,
 		ActionBackupRestore:        scopeBackup,
 		ActionSetTenantSuspension:  scopeFilesystem,
 		ActionTenantInventory:      scopeFilesystem,
@@ -94,20 +96,21 @@ func NewRegistry() Registry {
 		"postgres_grant":           scopeDatabase,
 		"postgres_revoke":          scopeDatabase,
 
-		ActionMysqlDropDatabase:    scopeDatabase,
-		ActionMysqlCreateUser:      scopeDatabase,
-		ActionMysqlDropUser:        scopeDatabase,
-		ActionMysqlGrant:           scopeDatabase,
-		ActionMysqlRevoke:          scopeDatabase,
-		ActionMailcowHealth:        scopeMail,
-		ActionMailcowDKIM:          scopeMail,
-		ActionMailcowUsage:         scopeMail,
-		ActionMailcowAddDomain:     scopeMail,
-		ActionMailcowDeleteDomain:  scopeMail,
-		ActionMailcowAddMailbox:    scopeMail,
-		ActionMailcowEditMailbox:   scopeMail,
-		ActionMailcowDeleteMailbox: scopeMail,
-		ActionMailcowSyncAliases:   scopeMail,
+		ActionMysqlDropDatabase:     scopeDatabase,
+		ActionMysqlCreateUser:       scopeDatabase,
+		ActionMysqlDropUser:         scopeDatabase,
+		ActionMysqlGrant:            scopeDatabase,
+		ActionMysqlRevoke:           scopeDatabase,
+		ActionMailcowHealth:         scopeMail,
+		ActionMailcowDKIM:           scopeMail,
+		ActionMailcowUsage:          scopeMail,
+		ActionMailcowApplyPlanQuota: scopeMail,
+		ActionMailcowAddDomain:      scopeMail,
+		ActionMailcowDeleteDomain:   scopeMail,
+		ActionMailcowAddMailbox:     scopeMail,
+		ActionMailcowEditMailbox:    scopeMail,
+		ActionMailcowDeleteMailbox:  scopeMail,
+		ActionMailcowSyncAliases:    scopeMail,
 	}}
 }
 

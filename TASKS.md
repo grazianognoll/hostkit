@@ -185,3 +185,5 @@ Status legend:
 - [x] Add metrics, readiness, alert rules and webhook notifications, and an admin health and audit page.
 - [ ] Verify monitoring against the production agent, Mailcow, DNS provider, and webhook destination.
 - [ ] Verify privileged inventory probes and corrective jobs on a configured Linux host.
+- [x] Add plan limits, tenant overrides, usage summaries, and a durable billing outbox.
+- [x] Add trusted-proxy client IP resolution and database-backed alert cooldowns.

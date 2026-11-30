@@ -11,9 +11,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/mail"
+	"net/netip"
 	"os"
 	"regexp"
 	"slices"
@@ -42,17 +42,18 @@ const (
 )
 
 type Config struct {
-	BackupsEnabled  bool
-	AgentClient     *agentclient.Client
-	JobSecrets      *secretbox.Box
-	SessionTTL      time.Duration
-	CookieSecure    bool
-	CookieDomain    string
-	TOTPIssuer      string
-	MaxBodyBytes    int64
-	LockWindow      time.Duration
-	MaxBadLogins    int
-	DisableAdminMFA bool
+	TrustedProxyCIDRs string
+	BackupsEnabled    bool
+	AgentClient       *agentclient.Client
+	JobSecrets        *secretbox.Box
+	SessionTTL        time.Duration
+	CookieSecure      bool
+	CookieDomain      string
+	TOTPIssuer        string
+	MaxBodyBytes      int64
+	LockWindow        time.Duration
+	MaxBadLogins      int
+	DisableAdminMFA   bool
 
 	WebAuthnRPID        string
 	WebAuthnOrigin      string
@@ -60,6 +61,7 @@ type Config struct {
 }
 
 type Server struct {
+	trustedProxies  []netip.Prefix
 	store           repository.Store
 	cfg             Config
 	dbPinger        DBPinger
@@ -163,6 +165,7 @@ func NewServer(store repository.Store, cfg Config) *Server {
 
 	return &Server{
 		store:                  store,
+		trustedProxies:         parseTrustedProxies(cfg.TrustedProxyCIDRs),
 		cfg:                    cfg,
 		apiLimiter:             auth.NewAPIRateLimiter(100, 5.0), // 100 burst, 5 req/s refill
 		limiter:                auth.NewLoginLimiter(cfg.MaxBadLogins, cfg.LockWindow),
@@ -200,6 +203,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/admin/ping", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminPing), repository.RoleAdmin)))
 	mux.Handle("/api/admin/jobs", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminJobs), repository.RoleAdmin))))
 	mux.Handle("/api/admin/jobs/", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminJobByID), repository.RoleAdmin))), http.MethodGet, http.MethodPost))
+	admin := func(handler http.HandlerFunc) http.Handler {
+		return s.withAuth(s.withCSRF(s.requireRoles(handler, repository.RoleAdmin)))
+	}
+	mux.Handle("/api/admin/plans", admin(s.handlePlans))
+	mux.Handle("/api/admin/plans/{plan}", admin(s.handlePlans))
+	mux.Handle("/api/admin/tenants/{tenant}/plan", admin(s.handleTenantPlan))
+	mux.Handle("/api/admin/tenants/{tenant}/billing/usage", admin(s.handleBillingUsage))
 	mux.Handle("/api/admin/tenants", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenants), repository.RoleAdmin))))
 	mux.Handle("/api/admin/tenants/{tenant}/reconcile", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminReconcile), repository.RoleAdmin))), http.MethodGet, http.MethodPost))
 	mux.Handle("/api/admin/tenants/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantFeatures), repository.RoleAdmin))))
@@ -274,7 +284,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	key := strings.ToLower(strings.TrimSpace(req.Username)) + "|" + clientIP(r)
+	key := strings.ToLower(strings.TrimSpace(req.Username)) + "|" + s.clientIP(r)
 	if locked, until := s.limiter.IsLocked(key, time.Now()); locked {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{
 			"error":       "too many failed attempts",
@@ -733,7 +743,7 @@ func (s *Server) handleMeSites(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
-			if limit := min(256, limits.get("max_sites", 10)); len(existing) >= limit {
+			if limit := min(256, limits.Get("max_sites")); len(existing) >= limit {
 				return mailRequestError{http.StatusForbidden, fmt.Sprintf("site limit reached (%d)", limit)}
 			}
 			tenant, err := s.store.Tenants().ByID(ctx, tenantID)
@@ -838,7 +848,7 @@ func (s *Server) handleMeSiteDomains(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
-			if limit := limits.get("max_domains", 20); len(domains) >= limit {
+			if limit := limits.Get("max_domains"); len(domains) >= limit {
 				return mailRequestError{http.StatusForbidden, fmt.Sprintf("domain limit reached (%d)", limit)}
 			}
 			item, err = s.store.Domains().Create(ctx, repository.Domain{
@@ -1329,28 +1339,46 @@ func (s *Server) handleAdminTenantFeatures(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		var results []repository.FeatureToggle
-		diskChanged, containerChanged := false, false
+		response := map[string]any{}
 		err := s.store.WithDatabaseTransaction(r.Context(), tenantID, func(ctx context.Context) error {
+			before, err := s.store.Plans().ForTenant(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			overrides := make(repository.LimitOverrides)
 			for _, f := range req.Features {
 				name := strings.TrimSpace(f.FeatureName)
 				if name == "" {
 					return mailRequestError{http.StatusBadRequest, "feature_name is required"}
 				}
+				if repository.IsPlanLimit(name) {
+					if f.Enabled {
+						overrides[name] = f.LimitValue
+					} else {
+						overrides[name] = nil
+					}
+				}
 				item, err := s.store.FeatureToggles().Upsert(ctx, repository.FeatureToggle{
-					TenantID:    tenantID,
-					FeatureName: name,
-					Enabled:     f.Enabled,
-					LimitValue:  f.LimitValue,
+					TenantID: tenantID, FeatureName: name, Enabled: f.Enabled, LimitValue: f.LimitValue,
 				})
 				if err != nil {
 					return err
 				}
 				results = append(results, item)
-				switch name {
-				case "max_disk_mb":
-					diskChanged = true
-				case "max_cpu_cores", "max_memory_mb", "max_pids":
-					containerChanged = true
+			}
+			if err := repository.ValidateOverrides(overrides); err != nil {
+				return mailRequestError{http.StatusBadRequest, err.Error()}
+			}
+			if err := s.store.Plans().SetOverrides(ctx, tenantID, overrides); err != nil {
+				return err
+			}
+			queued, err := s.publishPlanChangeJobs(ctx, p.User, tenantID, before)
+			if err != nil {
+				return err
+			}
+			for action, key := range map[string]string{"set_disk_quota": "quota_job_id", "set_container_limits": "container_limits_job_id"} {
+				if id, ok := queued[action]; ok {
+					response[key] = id
 				}
 			}
 			return nil
@@ -1360,24 +1388,7 @@ func (s *Server) handleAdminTenantFeatures(w http.ResponseWriter, r *http.Reques
 		}
 		setAuditTenant(r.Context(), &tenantID)
 		_ = s.audit(r.Context(), &p.User, "admin.features.update", fmt.Sprintf("tenant:%d", tenantID), "success", fmt.Sprintf(`{"count":%d}`, len(req.Features)))
-		response := map[string]any{"features": results}
-		for _, change := range []struct {
-			changed     bool
-			key, action string
-		}{
-			{diskChanged, "quota_job_id", "set_disk_quota"},
-			{containerChanged, "container_limits_job_id", "set_container_limits"},
-		} {
-			if !change.changed {
-				continue
-			}
-			job, err := s.enqueueAgentActionJob(r.Context(), p.User, change.action, &tenantID, map[string]any{})
-			if err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "limits saved but reconciliation job could not be queued"})
-				return
-			}
-			response[change.key] = job.ID
-		}
+		response["features"] = results
 		writeJSON(w, http.StatusOK, response)
 	default:
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
@@ -1422,7 +1433,7 @@ func (s *Server) handleAdminImpersonationStart(w http.ResponseWriter, r *http.Re
 		CSRFToken:   csrfToken,
 		ExpiresAt:   time.Now().UTC().Add(s.cfg.SessionTTL),
 		LastSeenAt:  time.Now().UTC(),
-		RemoteAddr:  clientIP(r),
+		RemoteAddr:  s.clientIP(r),
 		UserAgent:   r.UserAgent(),
 		Impersonate: true,
 	}
@@ -1700,7 +1711,7 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Rate limit password reset attempts by IP
-	resetKey := "reset|" + clientIP(r)
+	resetKey := "reset|" + s.clientIP(r)
 	if !s.apiLimiter.Allow(resetKey, time.Now()) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many attempts, try again later"})
 		return
@@ -2907,7 +2918,7 @@ func (s *Server) createSessionAndRespond(w http.ResponseWriter, r *http.Request,
 		CSRFToken:   csrfToken,
 		ExpiresAt:   time.Now().UTC().Add(ttl),
 		LastSeenAt:  time.Now().UTC(),
-		RemoteAddr:  clientIP(r),
+		RemoteAddr:  s.clientIP(r),
 		UserAgent:   r.UserAgent(),
 		Impersonate: false,
 	}
@@ -3292,17 +3303,6 @@ func canAccessTenant(user repository.User, tenantID int64) bool {
 		return true
 	}
 	return user.TenantID != nil && *user.TenantID == tenantID
-}
-
-func clientIP(r *http.Request) string {
-	if xff := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0]); xff != "" {
-		return xff
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 func ptr[T any](v T) *T {

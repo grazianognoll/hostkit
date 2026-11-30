@@ -330,3 +330,46 @@ Send `X-Agent-Token`, `X-Agent-Timestamp` (Unix seconds), `X-Agent-Request-ID` (
 - `GET /healthz` reports process liveness. Backend `GET /readyz` reports dependency readiness with HTTP 200 or 503 and sanitized check states.
 - `GET /api/admin/health` returns readiness, a sampled queue summary, dead letters, open drift and recent alerts. Optional `dead_before` and `drift_before` use the returned `next_dead` and `next_drift` as pagination cursors. The endpoint requires an admin session.
 - Metrics are served at `GET /metrics` on a separate listener. See [Operations core](OPERATIONS.md) for configuration and alerting.
+
+
+## Plans and billing usage
+
+These endpoints require an admin session and the usual CSRF header for mutations.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/admin/plans` | Lists the catalog. |
+| `POST /api/admin/plans` | Creates a plan and returns it with HTTP 201. |
+| `GET /api/admin/plans/{plan}` | Reads one plan by its numeric ID. |
+| `PUT /api/admin/plans/{plan}` | Replaces a plan and queues changed controls for assigned tenants. |
+| `DELETE /api/admin/plans/{plan}` | Deletes an unassigned plan and returns HTTP 204. The default and assigned plans return HTTP 409. |
+| `GET /api/admin/tenants/{tenant}/plan` | Returns the assigned plan, explicit overrides, effective limits, current panel counts and the last daily storage measurements if available. |
+| `PATCH /api/admin/tenants/{tenant}/plan` | Accepts `plan_id`, an `overrides` object, or both. Assigning a plan keeps existing overrides. An override value of `null` restores inheritance for that field. Omitted keys retain their values. |
+| `GET /api/admin/tenants/{tenant}/billing/usage?from=2026-11-01&to=2026-12-01` | Returns the requested UTC days, daily records, and `summary` by metric with `samples`, `peak` and `average`. The start is inclusive, the end exclusive, and the maximum range is two years. Unknown measurements are null and excluded from aggregates. |
+
+Plan creation and replacement require a `name` and a lowercase hyphenated `slug`. Optional fields include `active` (default true), `price_cents` (default zero), `currency` (default USD), `interval` (`monthly`, `yearly`, or `none`), and `limits`. These price fields are metadata. Omitted plan limits take the defaults below. The legacy admin feature update route still translates known numeric quota fields into overrides.
+
+| Limit key | Default |
+| --- | ---: |
+| `max_sites` | 10 |
+| `max_domains` | 20 |
+| `max_databases` | 5 |
+| `max_database_users` | 10 |
+| `max_database_size_mb` | 1,000,000 MiB per database |
+| `max_mailboxes` | 2,147,483,647 per tenant |
+| `mailcow_mailboxes` | 10 per mail domain |
+| `mailcow_mailbox_quota_mb` | 256 MiB |
+| `mailcow_quota_mb` | 1,024 MiB per mail domain |
+| `mailcow_aliases` | 50 per mail domain |
+| `max_disk_mb` | 10,240 MiB |
+| `max_cpu_cores` | 2 |
+| `max_memory_mb` | 1,024 MiB |
+| `max_pids` | 256 |
+| `backup_interval_days` | 1 |
+| `backup_start_minute_utc` | 120 |
+| `backup_window_minutes` | 180 |
+| `backup_keep_daily` | 7 |
+| `backup_keep_weekly` | 4 |
+| `backup_keep_monthly` | 6 |
+
+Billing deliveries contain `id`, `type`, `tenant_id`, `occurred_at` (Unix seconds), and `data`. Supported types are `tenant.created`, `tenant.suspended`, `tenant.unsuspended`, `tenant.deleted`, `plan.changed` and `usage.daily`. Plan events include the new plan and overrides. Usage events include the daily record. Lifecycle events carry an empty data object. See [Operations](OPERATIONS.md) for signing, retries, and configuration.

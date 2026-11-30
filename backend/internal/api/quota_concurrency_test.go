@@ -78,8 +78,13 @@ func checkAtomicQuotaAPIs(t *testing.T, db *sql.DB, store repository.Store) {
 		t.Fatal(err)
 	}
 	limit := int64(2)
-	for _, feature := range []string{"max_sites", "max_domains", "max_databases", "max_database_users", "mailcow_aliases", "mailcow_mailboxes", "mysql", "mailcow"} {
-		if _, err := store.FeatureToggles().Upsert(ctx, repository.FeatureToggle{TenantID: tenant.ID, FeatureName: feature, Enabled: true, LimitValue: &limit}); err != nil {
+	for _, feature := range []string{"max_sites", "max_domains", "max_databases", "max_database_users", "mailcow_aliases", "mailcow_mailboxes"} {
+		if err := store.Plans().SetOverrides(ctx, tenant.ID, repository.LimitOverrides{feature: &limit}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, feature := range []string{"mysql", "mailcow"} {
+		if _, err := store.FeatureToggles().Upsert(ctx, repository.FeatureToggle{TenantID: tenant.ID, FeatureName: feature, Enabled: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -144,7 +149,7 @@ func checkAtomicQuotaAPIs(t *testing.T, db *sql.DB, store repository.Store) {
 		return fmt.Sprintf(`{"mailcow_domain_id":%d,"local_part":"mail%d","password":"strong-test-password","quota_mb":4}`, mail.ID, i)
 	})
 	mailboxCount := int64(8)
-	if _, err := store.FeatureToggles().Upsert(ctx, repository.FeatureToggle{TenantID: tenant.ID, FeatureName: "mailcow_mailboxes", Enabled: true, LimitValue: &mailboxCount}); err != nil {
+	if err := store.Plans().SetOverrides(ctx, tenant.ID, repository.LimitOverrides{"mailcow_mailboxes": &mailboxCount}); err != nil {
 		t.Fatal(err)
 	}
 	allocated, err := store.MailcowDomains().Create(ctx, repository.MailcowDomain{TenantID: tenant.ID, DomainName: "allocated.example.test", MailcowActive: true, MaxMailboxes: 8, MaxAliases: 2, QuotaMB: 8})
@@ -160,7 +165,7 @@ func checkAtomicQuotaAPIs(t *testing.T, db *sql.DB, store repository.Store) {
 	})
 
 	limit = 3
-	if _, err := store.FeatureToggles().Upsert(ctx, repository.FeatureToggle{TenantID: tenant.ID, FeatureName: "max_sites", Enabled: true, LimitValue: &limit}); err != nil {
+	if err := store.Plans().SetOverrides(ctx, tenant.ID, repository.LimitOverrides{"max_sites": &limit}); err != nil {
 		t.Fatal(err)
 	}
 	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

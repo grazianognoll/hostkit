@@ -93,7 +93,7 @@ func NewWebhook(raw, key string, allowPrivate bool) (*Webhook, error) {
 	endpoint, err := url.Parse(raw)
 	if err != nil || endpoint.Hostname() == "" || endpoint.Scheme != "https" ||
 		endpoint.User != nil || endpoint.Fragment != "" || len(key) < 32 {
-		return nil, errors.New("alert webhook requires an HTTPS URL and a signing key of at least 32 bytes")
+		return nil, errors.New("webhook requires an HTTPS URL and a signing key of at least 32 bytes")
 	}
 	transport := &http.Transport{DialContext: PublicDial, TLSHandshakeTimeout: 5 * time.Second, IdleConnTimeout: 30 * time.Second}
 	if allowPrivate {
@@ -113,6 +113,11 @@ func (w *Webhook) Send(ctx context.Context, event Event) error {
 	if err != nil {
 		return err
 	}
+	return w.SendJSON(ctx, body, "")
+}
+
+// SendJSON signs the exact body. eventID stays constant across retries.
+func (w *Webhook) SendJSON(ctx context.Context, body []byte, eventID string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.url, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -122,15 +127,18 @@ func (w *Webhook) Send(ctx context.Context, event Event) error {
 	fmt.Fprintln(mac, timestamp)
 	mac.Write(body)
 	req.Header.Set("Content-Type", "application/json")
+	if eventID != "" {
+		req.Header.Set("X-HostKit-Event-ID", eventID)
+	}
 	req.Header.Set("X-HostKit-Timestamp", timestamp)
 	req.Header.Set("X-HostKit-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	resp, err := w.client.Do(req)
 	if err != nil {
-		return errors.New("alert webhook request failed")
+		return errors.New("webhook request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("alert webhook returned HTTP %d", resp.StatusCode)
+		return fmt.Errorf("webhook returned HTTP %d", resp.StatusCode)
 	}
 	return nil
 }

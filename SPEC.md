@@ -17,14 +17,14 @@ The panel provides self-service tools for clients and management/provisioning to
 - Authentication with password + optional TOTP + optional WebAuthn passkeys
 - Client self-service for SFTP password/auth mode, SSH keys, domains, email forwarding
 - Admin provisioning of new client accounts and feature toggles
-- Per-client limits (CPU, RAM, storage, sites/domains) managed manually by admin
+- Admin-managed plans and tenant overrides, daily usage snapshots and signed billing events
 - Self-hosted email forwarding management
 - Audit logs with 30-day retention
 - Job-based execution for infrastructure mutations
 
 ### Out of Scope (v1)
 
-- Billing and subscription enforcement
+- Payments, invoice generation, and subscription enforcement
 - Domain ownership blocking/approval flow
 - Multi-user client accounts (exactly one panel user per client in v1)
 

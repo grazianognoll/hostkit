@@ -50,7 +50,8 @@ Current state: ~85% to v1.0.0. Architecture, security model, and core flows are 
 - [ ] **Database management** — MySQL and customer PostgreSQL 16 support agent-confirmed provisioning, tenant-scoped grants, usage reporting, and an atomic database count limit. MySQL supports opt-in TLS remote allowlists and quota enforcement. PostgreSQL enforces size limits by blocking tenant connections. Temporary customer cleanup access for blocked PostgreSQL databases, and general managed credential rotation remain pending. See [Managed customer databases](docs/DATABASES.md).
 - [ ] **Web file manager** — Clients manage files via SFTP only. Web-based file manager would reduce support load.
 - [ ] **Log viewer** — No way for clients to see container/nginx access logs through the panel.
-- [ ] **Billing/metering** — Usage tracking + payment gateway hooks for commercial hosting.
+- [x] **Plans and metering** — Admin plan catalog and overrides, daily usage records and period summaries, and signed billing events with durable retries. See [Operations](docs/OPERATIONS.md).
+- [ ] **Payments and invoicing** — Payment processor integration, invoice generation, and subscription lifecycle remain pending.
 
 ## Architecture Limitations (known, accepted for v1)
 

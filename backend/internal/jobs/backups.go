@@ -58,32 +58,18 @@ type BackupPolicy struct {
 }
 
 func BackupPolicyFor(ctx context.Context, store repository.Store, tenantID int64) (BackupPolicy, error) {
-	policy := BackupPolicy{1, 120, 180, 7, 4, 6}
-	features, err := store.FeatureToggles().ListByTenantID(ctx, tenantID)
+	limits, err := repository.EffectiveLimits(ctx, store, tenantID)
 	if err != nil {
-		return policy, err
+		return BackupPolicy{}, err
 	}
-	settings := map[string]struct {
-		value        *int
-		lower, upper int
-	}{
-		"backup_interval_days":    {&policy.IntervalDays, 1, 30},
-		"backup_start_minute_utc": {&policy.StartMinute, 0, 1439},
-		"backup_window_minutes":   {&policy.WindowMinutes, 1, 1440},
-		"backup_keep_daily":       {&policy.KeepDaily, 1, 365},
-		"backup_keep_weekly":      {&policy.KeepWeekly, 0, 365},
-		"backup_keep_monthly":     {&policy.KeepMonthly, 0, 365},
+	policy := BackupPolicy{
+		IntervalDays:  int(limits["backup_interval_days"]),
+		StartMinute:   int(limits["backup_start_minute_utc"]),
+		WindowMinutes: int(limits["backup_window_minutes"]),
+		KeepDaily:     int(limits["backup_keep_daily"]),
+		KeepWeekly:    int(limits["backup_keep_weekly"]),
+		KeepMonthly:   int(limits["backup_keep_monthly"]),
 	}
-	for _, f := range features {
-		setting, ok := settings[f.FeatureName]
-		if !ok || !f.Enabled || f.LimitValue == nil {
-			continue
-		}
-		if value := *f.LimitValue; value >= int64(setting.lower) && value <= int64(setting.upper) {
-			*setting.value = int(value)
-		}
-	}
-	policy.WindowMinutes = min(policy.WindowMinutes, 1440-policy.StartMinute)
 	return policy, nil
 }
 
@@ -101,15 +87,15 @@ func (p BackupPolicy) due(systemID string, now time.Time, latest *time.Time) boo
 
 func EnqueueBackup(ctx context.Context, store repository.Store, tenant repository.Tenant, actor int64, selection *BackupSelection, scheduled bool, now time.Time) (repository.Job, error) {
 	var queued repository.Job
-	var policy BackupPolicy
-	if scheduled {
-		var err error
-		policy, err = BackupPolicyFor(ctx, store, tenant.ID)
-		if err != nil || !policy.due(tenant.SystemID, now, nil) {
-			return queued, err
-		}
-	}
 	err := store.WithDatabaseTransaction(ctx, tenant.ID, func(ctx context.Context) error {
+		var policy BackupPolicy
+		if scheduled {
+			var err error
+			policy, err = BackupPolicyFor(ctx, store, tenant.ID)
+			if err != nil || !policy.due(tenant.SystemID, now, nil) {
+				return err
+			}
+		}
 		busy, err := store.Backups().Active(ctx, tenant.ID)
 		if err != nil {
 			return err
@@ -137,9 +123,11 @@ func EnqueueBackup(ctx context.Context, store repository.Store, tenant repositor
 			if !policy.due(tenant.SystemID, now, latest) {
 				return nil
 			}
-			actor, err = store.Backups().ScheduleActor(ctx, tenant.ID)
-			if err != nil {
-				return err
+			if actor == 0 {
+				actor, err = store.Backups().ScheduleActor(ctx, tenant.ID)
+				if err != nil {
+					return err
+				}
 			}
 		} else if latest != nil && now.Sub(*latest) < time.Hour {
 			return ErrBackupRate
@@ -255,12 +243,12 @@ type BackupAsset struct {
 }
 
 type backupInventory struct {
-	Tenant    string                     `json:"tenant"`
-	Client    string                     `json:"client"`
-	Assets    []BackupAsset              `json:"assets"`
-	Sites     []siteBackupState          `json:"sites"`
-	Mailboxes []BackupMailbox            `json:"mailboxes"`
-	Plan      []repository.FeatureToggle `json:"plan"`
+	Tenant    string            `json:"tenant"`
+	Client    string            `json:"client"`
+	Assets    []BackupAsset     `json:"assets"`
+	Sites     []siteBackupState `json:"sites"`
+	Mailboxes []BackupMailbox   `json:"mailboxes"`
+	Plan      repository.Limits `json:"plan"`
 }
 type siteBackupState struct {
 	ID      int64    `json:"id"`
@@ -320,7 +308,7 @@ func loadBackupInventory(ctx context.Context, store repository.Store, tenant rep
 		}
 	}
 
-	inventory.Plan, err = store.FeatureToggles().ListByTenantID(ctx, tenant.ID)
+	inventory.Plan, err = repository.EffectiveLimits(ctx, store, tenant.ID)
 	if err != nil {
 		return inventory, err
 	}
@@ -528,6 +516,27 @@ func ListBackupSnapshots(ctx context.Context, store repository.Store, box *secre
 		return nil, fmt.Errorf("invalid agent snapshot listing")
 	}
 	return json.RawMessage(out), nil
+}
+
+func MeasureBackupStorage(ctx context.Context, store repository.Store, box *secretbox.Box, agent *agentclient.Client, tenant repository.Tenant) (*int64, error) {
+	password, err := backupPassword(ctx, store, box, tenant, false)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out, err := runBackupAgent(ctx, store, agent, tenant, "backup_usage", 0, map[string]any{"repository_password": password})
+	if err != nil {
+		return nil, err
+	}
+	var usage struct {
+		Bytes *int64 `json:"backup_bytes"`
+	}
+	if json.Unmarshal([]byte(out), &usage) != nil || usage.Bytes == nil || *usage.Bytes < 0 {
+		return nil, fmt.Errorf("invalid backup storage usage")
+	}
+	return usage.Bytes, nil
 }
 
 func runBackupAgent(ctx context.Context, store repository.Store, agent *agentclient.Client, tenant repository.Tenant, action string, id int64, input map[string]any) (string, error) {

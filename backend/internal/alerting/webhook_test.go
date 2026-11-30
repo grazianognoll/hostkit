@@ -128,3 +128,31 @@ func TestNotifierCooldownRecoveryAndFailure(t *testing.T) {
 		t.Fatalf("unexpected alerts %+v", recent)
 	}
 }
+
+func TestBillingWebhookSignsExactEventAndSendsID(t *testing.T) {
+	key := strings.Repeat("b", 32)
+	const body = `{"id":"plan.changed:test","type":"plan.changed","tenant_id":7,"data":{"plan_id":2}}`
+	const eventID = "plan.changed:test"
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil || string(raw) != body || r.Header.Get("X-HostKit-Event-ID") != eventID {
+			t.Errorf("webhook body/ID %s %v", raw, err)
+		}
+		ts := r.Header.Get("X-HostKit-Timestamp")
+		mac := hmac.New(sha256.New, []byte(key))
+		mac.Write([]byte(ts + "\n" + body))
+		if ts == "" || r.Header.Get("X-HostKit-Signature") != "sha256="+hex.EncodeToString(mac.Sum(nil)) {
+			t.Error("invalid billing signature")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	hook, err := NewWebhook(srv.URL, key, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook.client.Transport = srv.Client().Transport
+	if err := hook.SendJSON(t.Context(), []byte(body), eventID); err != nil {
+		t.Fatal(err)
+	}
+}

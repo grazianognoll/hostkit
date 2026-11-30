@@ -105,3 +105,9 @@ func (s *Store) Drift() repository.DriftRepository { return repository.SQLDrift{
 func (s *Store) Operations() repository.OperationsRepository {
 	return repository.SQLOperations{DB: s.db, Postgres: true}
 }
+
+func (s *Store) Plans() repository.PlanRepository {
+	return repository.SQLPlans{DB: s.db, Postgres: true}
+}
+
+func (s *Store) Billing() repository.BillingRepository { return repository.SQLBilling{DB: s.db} }

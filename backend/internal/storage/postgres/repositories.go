@@ -546,6 +546,12 @@ func (r *mailcowMailboxRepo) ListByDomainID(ctx context.Context, did int64) ([]r
 	}
 	return out, rows.Err()
 }
+func (r *mailcowMailboxRepo) CountByTenantID(ctx context.Context, tenantID int64) (int64, error) {
+	var count int64
+	err := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, "SELECT COUNT(*) FROM mailcow_mailboxes WHERE tenant_id=$1", tenantID).Scan(&count)
+	return count, err
+}
+
 func (r *mailcowMailboxRepo) ListByTenantID(ctx context.Context, tid int64) ([]repository.MailcowMailbox, error) {
 	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,tenant_id,mailcow_domain_id,local_part,display_name,quota_mb,active,created_at,updated_at FROM mailcow_mailboxes WHERE tenant_id=$1 ORDER BY local_part`, tid)
 	if err != nil {

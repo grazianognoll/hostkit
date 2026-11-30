@@ -210,22 +210,20 @@ func (w *Worker) scopeMailJob(ctx context.Context, tenantID int64, payload *JobP
 				return fmt.Errorf("mail domain ownership was not verified")
 			}
 		}
-		toggles, err := w.store.FeatureToggles().ListByTenantID(ctx, tenantID)
+		limits, err := repository.EffectiveLimits(ctx, w.store, tenantID)
 		if err != nil {
 			return err
 		}
-		quota := 256
-		for _, toggle := range toggles {
-			if toggle.FeatureName == "mailcow_mailbox_quota_mb" && toggle.Enabled && toggle.LimitValue != nil {
-				quota = int(*toggle.LimitValue)
-			}
+		if limits["mailcow_mailbox_quota_mb"] <= 0 || limits["mailcow_quota_mb"] <= 0 || limits["mailcow_mailboxes"] <= 0 {
+			return fmt.Errorf("mail quota is disabled")
 		}
+		domainQuota, quota, mailboxes, aliases := repository.MailDomainLimits(domain, limits)
 		if quota <= 0 || domain.QuotaMB <= 0 {
 			return fmt.Errorf("mail quota is disabled")
 		}
 		payload.Input, err = json.Marshal(map[string]any{
-			"domain": domain.DomainName, "domain_id": domain.ID, "quota_mb": domain.QuotaMB,
-			"mailbox_quota_mb": min(quota, domain.QuotaMB), "max_mailboxes": domain.MaxMailboxes, "max_aliases": domain.MaxAliases,
+			"domain": domain.DomainName, "domain_id": domain.ID, "quota_mb": domainQuota,
+			"mailbox_quota_mb": min(quota, domain.QuotaMB), "max_mailboxes": mailboxes, "max_aliases": aliases,
 		})
 		return err
 	case "mailcow_delete_domain":
@@ -270,7 +268,22 @@ func (w *Worker) scopeMailJob(ctx context.Context, tenantID int64, payload *JobP
 			set("local_part", box.LocalPart)
 			set("name", box.DisplayName)
 			set("active", box.Active)
-			set("quota_mb", box.QuotaMB)
+			if payload.Action != "mailcow_delete_mailbox" {
+				limits, err := repository.EffectiveLimits(ctx, w.store, tenantID)
+				if err != nil {
+					return err
+				}
+				domainQuota, cap, _, _ := repository.MailDomainLimits(domain, limits)
+				boxes, err := w.store.MailcowMailboxes().ListByDomainID(ctx, domain.ID)
+				if err != nil {
+					return err
+				}
+				quotas := repository.PlanMailboxQuotas(boxes, domainQuota, cap)
+				if payload.Action == "mailcow_add_mailbox" && (limits["mailcow_mailbox_quota_mb"] <= 0 || limits["mailcow_quota_mb"] <= 0 || limits["mailcow_mailboxes"] <= 0) {
+					return fmt.Errorf("mail quota is disabled")
+				}
+				set("quota_mb", quotas[box.ID])
+			}
 			payload.Input, err = json.Marshal(fields)
 			return err
 		}
