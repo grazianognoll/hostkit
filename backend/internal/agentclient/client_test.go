@@ -88,3 +88,18 @@ func TestExecuteDoesNotForwardCredentialsOnRedirect(t *testing.T) {
 		t.Fatal("redirect was accepted")
 	}
 }
+
+func TestExecuteWebRestoreRecoveryError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"code":"web_restore_recovery","error":"restore was rolled back and the original site restarted"}`)
+	}))
+	defer server.Close()
+	client := New(server.URL, "token")
+	for _, action := range []string{"backup_restore", "site_start"} {
+		_, err := client.Execute(t.Context(), ExecuteRequest{Action: action, Tenant: "alice"})
+		if err == nil || strings.Contains(err.Error(), "restore was rolled back") != (action == "backup_restore") {
+			t.Errorf("%s error = %v", action, err)
+		}
+	}
+}

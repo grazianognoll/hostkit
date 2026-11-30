@@ -94,6 +94,16 @@ func (c *Client) Execute(ctx context.Context, req ExecuteRequest) (ExecuteRespon
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		if req.Action == "backup_restore" && resp.StatusCode == http.StatusBadRequest {
+			var detail struct {
+				Code  string `json:"code"`
+				Error string `json:"error"`
+			}
+			if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&detail); err == nil &&
+				detail.Code == "web_restore_recovery" && detail.Error != "" {
+				return ExecuteResponse{}, fmt.Errorf("agent: %s", detail.Error)
+			}
+		}
 		return ExecuteResponse{}, fmt.Errorf("agent error (%d)", resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))

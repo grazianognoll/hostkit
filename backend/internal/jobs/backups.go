@@ -411,6 +411,7 @@ type BackupResult struct {
 	Targets     []BackupTargetResult `json:"targets,omitempty"`
 	Error       string               `json:"error,omitempty"`
 	Destination string               `json:"destination,omitempty"`
+	Message     string               `json:"message,omitempty"`
 }
 
 func (w *Worker) processBackup(ctx context.Context, job repository.Job) (*jobNotification, error) {
@@ -448,6 +449,7 @@ func (w *Worker) executeBackup(ctx context.Context, job repository.Job) (BackupR
 		return result, err
 	}
 	input := map[string]any{"unix_uid": tenant.UnixUID}
+	var webSite string
 	switch job.Type {
 	case repository.BackupRunJob:
 		policy, err := BackupPolicyFor(ctx, w.store, tenant.ID)
@@ -469,6 +471,9 @@ func (w *Worker) executeBackup(ctx context.Context, job repository.Job) (BackupR
 		}
 		input["asset"], input["destination"], input["mailboxes"] = resolved.Asset, resolved.Destination, resolved.Mailboxes
 		input["mode"], input["snapshot"], input["target"] = selection.Mode, selection.Snapshot, selection.Target
+		if selection.Mode == "replace" {
+			webSite = resolved.Asset.Name
+		}
 
 	default:
 		return result, ErrBackupSelection
@@ -483,7 +488,17 @@ func (w *Worker) executeBackup(ctx context.Context, job repository.Job) (BackupR
 		return result, err
 	}
 	if job.Type == repository.BackupRestoreJob {
-		result.Destination = out
+		if webSite != "" {
+			expected := "sites/" + webSite + "/public"
+			if out == expected {
+				result.Destination = out
+				result.Message = "On this agent version, restart a running site to load the restored files."
+			} else if json.Unmarshal([]byte(out), &result) != nil || result.Destination != expected || result.Message == "" {
+				return BackupResult{}, fmt.Errorf("invalid agent web restore result")
+			}
+		} else {
+			result.Destination = out
+		}
 	} else if json.Unmarshal([]byte(out), &result) != nil || (len(result.Targets) == 0 && result.Error == "") {
 		return BackupResult{}, fmt.Errorf("invalid agent backup result")
 	}

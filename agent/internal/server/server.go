@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -149,7 +150,12 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		case actions.ActionBackupRun, actions.ActionBackupRestore, actions.ActionSetDiskQuota, actions.ActionSetContainerLimits, actions.ActionDeployTenantStack, actions.ActionSetTenantSuspension, actions.ActionCreateLinuxUser, actions.ActionDeleteLinuxUser, actions.ActionRotateSFTPPassword, actions.ActionSetSFTPPasswordAuth, actions.ActionSyncAuthorizedKeys:
 			slog.Warn("tenant host action failed", "action", req.Action, "job_id", req.JobID, "error", err)
 		}
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		detail := map[string]string{"error": err.Error()}
+		var recovery actions.WebRestoreRecoveryError
+		if errors.As(err, &recovery) {
+			detail["code"] = "web_restore_recovery"
+		}
+		writeJSON(w, http.StatusBadRequest, detail)
 		return
 	}
 

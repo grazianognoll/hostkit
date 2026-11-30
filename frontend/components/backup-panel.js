@@ -160,7 +160,7 @@ export function BackupPanel({ tenantID }) {
                 <td>{run.type === "backup_run" ? "Backup" : "Restore"}</td>
                 <td>{run.status}</td>
                 <td>{run.duration_seconds == null ? "—" : `${run.duration_seconds} s`}</td>
-                <td>{run.error && <p>{run.error}</p>}{run.destination && <code>{run.destination}</code>}
+                <td>{run.error && <p>{run.error}</p>}{run.destination && <code>{run.destination}</code>}{run.message && <p>{run.message}</p>}
                   {run.targets?.map((item) => <div key={item.target}>{item.target} · {backupBytes(item.size_bytes)} · <code title={item.snapshot}>{item.snapshot.slice(0, 12)}</code></div>)}
                 </td>
               </tr>

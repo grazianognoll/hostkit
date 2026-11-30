@@ -231,4 +231,4 @@ and terminal transitions scrub them from the stored payload.
 
 ## Tenant backups
 
-A dedicated worker schedules tenant-scoped restic jobs with plan-defined timing and retention. The Linux agent resolves local and S3-compatible repositories by immutable tenant ID. Encrypted per-tenant credentials, confirmed restores, run history and admin health are documented in [Tenant backups](docs/BACKUP.md).
+A dedicated worker schedules tenant-scoped restic jobs with plan-defined timing and retention. The Linux agent resolves local and S3-compatible repositories by immutable tenant ID. Live web replacement recreates and verifies only the active site’s services. On failure, the agent rolls back the webroot and attempts to recreate the original site. Encrypted per-tenant credentials, confirmed restores, run history and admin health are documented in [Tenant backups](docs/BACKUP.md).

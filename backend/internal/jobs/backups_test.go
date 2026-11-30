@@ -149,6 +149,50 @@ func TestBackupJobsAndCredentials(t *testing.T) {
 	if queued, err := EnqueueBackup(ctx, store, tenant, 0, nil, true, scheduledAt); err != nil || queued.ID != 0 {
 		t.Fatalf("manual backup did not cover current daily schedule: %d %v", queued.ID, err)
 	}
+	site, err := store.Sites().Create(ctx, repository.Site{TenantID: tenant.ID, Name: "restored"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Sites().ConfirmDeployment(ctx, tenant.ID, site.ID, "stopped"); err != nil {
+		t.Fatal(err)
+	}
+	destination := fmt.Sprintf("sites/%d/public", site.ID)
+	const message = "The site will use the restored files when next started."
+	restoreAgent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request agentclient.ExecuteRequest
+		var input struct {
+			Mode  string
+			Asset BackupAsset
+		}
+		if json.NewDecoder(r.Body).Decode(&request) != nil || request.Tenant != tenant.SystemID ||
+			request.Action != repository.BackupRestoreJob || r.Header.Get("X-Agent-Signature") == "" ||
+			json.Unmarshal(request.Payload, &input) != nil || input.Mode != "replace" || input.Asset.ID != site.ID {
+			t.Error("worker did not send a signed restore for the selected site")
+		}
+		_ = json.NewEncoder(w).Encode(agentclient.ExecuteResponse{
+			Status: "ok", Output: fmt.Sprintf(`{"destination":%q,"message":%q}`, destination, message),
+		})
+	}))
+	defer restoreAgent.Close()
+	restoreWorker := NewWorker(store, agentclient.New(restoreAgent.URL, "token"), slog.Default(), box)
+	selection := BackupSelection{Kind: "web", ResourceID: site.ID, Mode: "replace", Target: "local", Snapshot: strings.Repeat("a", 64), Confirm: true}
+	if _, err := EnqueueBackup(ctx, store, tenant, user.ID, &selection, false, now); err != nil {
+		t.Fatal(err)
+	}
+	restoreJob, err := store.Jobs().ClaimBackup(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restoreWorker.processBackup(ctx, restoreJob); err != nil {
+		t.Fatal(err)
+	}
+	completed, err := store.Jobs().ByID(ctx, restoreJob.ID)
+	var detail BackupResult
+	if err != nil || completed.Status != repository.JobSucceeded || completed.Error == nil ||
+		json.Unmarshal([]byte(*completed.Error), &detail) != nil || detail.Message != message || detail.Destination != destination {
+		t.Fatalf("unexpected restore result: %+v, %v", detail, err)
+	}
+
 	if queued, err := EnqueueBackup(ctx, store, tenant, 0, nil, true, scheduledAt.AddDate(0, 0, 1)); err != nil || queued.ID == 0 {
 		t.Fatalf("did not enqueue next day's backup: %d %v", queued.ID, err)
 	}

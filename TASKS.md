@@ -114,6 +114,7 @@ Status legend:
 - [x] Add health checks and readiness endpoints
 - [x] Run security hardening checklist (auth, sessions, agent, file writes)
 - [x] Add managed tenant restic backups, restore, admin health, and [recovery instructions](docs/BACKUP.md)
+- [x] Recreate active site containers after live web restore and roll back on failure
 - [x] Add rollback drill procedure and test it in staging
 - [x] Finalize API documentation
 - [x] Finalize operator runbook (`docs/RUNBOOK.md`)

@@ -38,7 +38,7 @@ See [Email hosting](docs/EMAIL.md) for the separate Mailcow deployment, tenant d
 
 ## Tenant backups
 
-HostKit can back up managed websites, customer databases and Mailcow domains to separate encrypted restic repositories on local storage and S3-compatible storage. See the [backup and restore guide](docs/BACKUP.md) for installation, retention, restore permissions and key escrow.
+HostKit can back up managed websites, customer databases and Mailcow domains to separate encrypted restic repositories on local storage and S3-compatible storage. Live web restores recreate active site containers and roll back the webroot if recreation fails. See the [backup and restore guide](docs/BACKUP.md) for installation, retention, restore permissions and key escrow.
 
 ## Passwords and administrator MFA
 

@@ -629,22 +629,7 @@ func (e *Executor) restoreBackup(ctx context.Context, repo resticRepository, ten
 		return "", err
 	}
 	if in.Mode == "replace" {
-		current := filepath.Join(parent, "public")
-		info, err := os.Lstat(current)
-		if err != nil || !info.IsDir() {
-			return "", fmt.Errorf("live web root is unavailable")
-		}
-		host, ok := e.host.(interface{ exchange(string, string) error })
-		if !ok {
-			return "", fmt.Errorf("atomic web restore is unavailable")
-		}
-		if err := host.exchange(current, filepath.Join(target, "public")); err != nil {
-			return "", err
-		}
-		// Existing bind mounts can still reference the old inode. Keep the prior
-		// tree private until the operator restarts the site and verifies it.
-		preserve = true
-		return "sites/" + in.Asset.Name + "/public", nil
+		return scoped.replaceWebroot(ctx, tenant, home, stage, in.Asset.Name, &preserve)
 	}
 	if in.Mode == "import" {
 		return e.importBackupMail(ctx, stage, root, in)

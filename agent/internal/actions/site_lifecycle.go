@@ -68,6 +68,32 @@ func (e *Executor) siteContainers(ctx context.Context, tenant, home string, site
 	return parseSiteContainers(raw, siteID)
 }
 
+func (e *Executor) recreateSite(ctx context.Context, tenant, home string, siteID int64, services []string) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	args := append(siteComposeArgs(tenant, home, siteID),
+		"up", "-d", "--force-recreate", "--wait", "--wait-timeout", "100", "--")
+	if _, err := e.host.run(ctx, home, nil, nil, "docker", append(args, services...)...); err != nil {
+		return err
+	}
+	items, err := e.siteContainers(ctx, tenant, home, siteID)
+	if err != nil {
+		return err
+	}
+	for _, service := range services {
+		running := 0
+		for _, item := range items {
+			if item.Service == service && item.State == "running" && (item.Health == "" || item.Health == "healthy") {
+				running++
+			}
+		}
+		if running != 1 {
+			return fmt.Errorf("expected one running container for %s, found %d", service, running)
+		}
+	}
+	return nil
+}
+
 func parseSiteContainers(raw []byte, siteID int64) ([]siteContainer, error) {
 	raw = bytes.TrimSpace(raw)
 	var items []siteContainer
