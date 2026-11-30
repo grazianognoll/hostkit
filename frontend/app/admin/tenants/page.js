@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, useEffect } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { TableEmpty, TableLoading } from "../../../components/ui/table-status";
@@ -72,7 +73,7 @@ export default function AdminTenantsPage() {
                tenants.map((t) => (
                 <tr key={t.ID || t.id}>
                   <td>{t.ID || t.id}</td>
-                  <td>{t.ClientName || t.client_name}</td>
+                  <td><Link href={`/admin/tenants/${t.ID || t.id}`}>{t.ClientName || t.client_name}</Link></td>
                   <td>{t.LinuxUser || t.linux_user}</td>
                   <td><span className="ui-badge">{t.Status || t.status}</span></td>
                 </tr>

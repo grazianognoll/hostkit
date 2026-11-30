@@ -42,18 +42,19 @@ const (
 )
 
 type Config struct {
-	TrustedProxyCIDRs string
-	BackupsEnabled    bool
-	AgentClient       *agentclient.Client
-	JobSecrets        *secretbox.Box
-	SessionTTL        time.Duration
-	CookieSecure      bool
-	CookieDomain      string
-	TOTPIssuer        string
-	MaxBodyBytes      int64
-	LockWindow        time.Duration
-	MaxBadLogins      int
-	DisableAdminMFA   bool
+	TrustedProxyCIDRs      string
+	BackupsEnabled         bool
+	BillingDeliveryEnabled bool
+	AgentClient            *agentclient.Client
+	JobSecrets             *secretbox.Box
+	SessionTTL             time.Duration
+	CookieSecure           bool
+	CookieDomain           string
+	TOTPIssuer             string
+	MaxBodyBytes           int64
+	LockWindow             time.Duration
+	MaxBadLogins           int
+	DisableAdminMFA        bool
 
 	WebAuthnRPID        string
 	WebAuthnOrigin      string
@@ -208,6 +209,9 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux.Handle("/api/admin/plans", admin(s.handlePlans))
 	mux.Handle("/api/admin/plans/{plan}", admin(s.handlePlans))
+	mux.Handle("/api/admin/tenants/{tenant}", s.withBrowserOrigin(admin(s.handleTenantDetail), http.MethodGet))
+	mux.Handle("/api/admin/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet))
+	mux.Handle("/api/admin/tenants/{tenant}/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet, http.MethodPost))
 	mux.Handle("/api/admin/tenants/{tenant}/plan", admin(s.handleTenantPlan))
 	mux.Handle("/api/admin/tenants/{tenant}/billing/usage", admin(s.handleBillingUsage))
 	mux.Handle("/api/admin/tenants", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenants), repository.RoleAdmin))))

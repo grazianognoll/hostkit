@@ -93,31 +93,10 @@ func (e *Executor) createLinuxUser(payload json.RawMessage) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := e.host.checkChroot(home); err != nil {
-		return "", err
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	exists, err := e.account(ctx, a, home)
-	if err != nil {
-		return "", err
-	}
-	group, err := e.group(ctx, a)
-	if err != nil {
-		return "", err
-	}
-	if !group {
-		if _, err := e.host.run(ctx, "", nil, nil, "groupadd", "--system", "--gid", uid, "--", a.Tenant); err != nil {
-			return "", err
-		}
-	}
-	if !exists {
-		if _, err := e.host.run(ctx, "", nil, nil, "useradd", "--system", "--uid", uid, "--gid", uid, "--home-dir", home, "--no-create-home", "--no-user-group", "--shell", tenantShell, "--groups", "hostkit-sftp", "--", a.Tenant); err != nil {
-			return "", err
-		}
-	}
-	if exists {
-		if _, err := e.host.run(ctx, "", nil, nil, "usermod", "--append", "--groups", "hostkit-sftp", "--", a.Tenant); err != nil {
+	if !developmentAccounts {
+		if err := e.ensureUnixAccount(ctx, a, home, uid); err != nil {
 			return "", err
 		}
 	}
@@ -157,6 +136,12 @@ func (e *Executor) createLinuxUser(payload json.RawMessage) (string, error) {
 	if a.DiskLimitMB == 0 {
 		a.DiskLimitMB = 10240
 	}
+	if developmentAccounts {
+		if err := atomicWrite(e.files, ".hostkit/development-uid", []byte(uid), 0600); err != nil {
+			return "", err
+		}
+		return "development tenant directories provisioned (Unix account, quota and SSH skipped)", nil
+	}
 	if err := e.applyDiskQuota(ctx, a, a.DiskLimitMB); err != nil {
 		return "", err
 	}
@@ -164,6 +149,36 @@ func (e *Executor) createLinuxUser(payload json.RawMessage) (string, error) {
 		return "", err
 	}
 	return "Unix account provisioned", nil
+}
+
+func (e *Executor) ensureUnixAccount(ctx context.Context, a AccountInput, home, uid string) error {
+	if err := e.host.checkChroot(home); err != nil {
+		return err
+	}
+	exists, err := e.account(ctx, a, home)
+	if err != nil {
+		return err
+	}
+	group, err := e.group(ctx, a)
+	if err != nil {
+		return err
+	}
+	if !group {
+		if _, err := e.host.run(ctx, "", nil, nil, "groupadd", "--system", "--gid", uid, "--", a.Tenant); err != nil {
+			return err
+		}
+	}
+	if !exists {
+		if _, err := e.host.run(ctx, "", nil, nil, "useradd", "--system", "--uid", uid, "--gid", uid, "--home-dir", home, "--no-create-home", "--no-user-group", "--shell", tenantShell, "--groups", "hostkit-sftp", "--", a.Tenant); err != nil {
+			return err
+		}
+	}
+	if exists {
+		if _, err := e.host.run(ctx, "", nil, nil, "usermod", "--append", "--groups", "hostkit-sftp", "--", a.Tenant); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (e *Executor) deleteLinuxUser(payload json.RawMessage) (string, error) {
@@ -279,6 +294,20 @@ func (e *Executor) rotateSFTPPassword(payload json.RawMessage) (string, error) {
 }
 
 func (e *Executor) requireAccount(ctx context.Context, a AccountInput) error {
+	if developmentAccounts {
+		uid, err := a.uid()
+		if err != nil {
+			return err
+		}
+		if _, err := e.trustedTenantPath(a.Tenant); err != nil {
+			return err
+		}
+		saved, err := e.files.ReadFile(".hostkit/development-uid")
+		if err != nil || string(saved) != uid {
+			return fmt.Errorf("development tenant identity is missing or mismatched")
+		}
+		return nil
+	}
 	home, err := e.trustedTenantPath(a.Tenant)
 	if err != nil {
 		return err

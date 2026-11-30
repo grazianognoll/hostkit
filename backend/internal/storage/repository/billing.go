@@ -34,6 +34,8 @@ type BillingEvent struct {
 }
 
 type BillingRepository interface {
+	Deliveries(context.Context, int64, int) ([]BillingDelivery, error)
+	RetryDelivery(context.Context, int64, string, time.Time) (bool, error)
 	Counts(context.Context, int64) (UsageRecord, error)
 	LatestUsage(context.Context, int64) (*UsageRecord, error)
 	Usage(context.Context, int64, string, string) ([]UsageRecord, error)
@@ -144,4 +146,50 @@ func (r SQLBilling) LatestUsage(ctx context.Context, id int64) (*UsageRecord, er
 		return nil, nil
 	}
 	return &u, err
+}
+
+type BillingDelivery struct {
+	ID          string `json:"id"`
+	TenantID    int64  `json:"tenant_id"`
+	Type        string `json:"type"`
+	Status      string `json:"status"`
+	Attempts    int64  `json:"attempts"`
+	NextAttempt int64  `json:"next_attempt_at"`
+	Delivered   *int64 `json:"delivered_at"`
+	LastError   string `json:"last_error"`
+}
+
+func (r SQLBilling) Deliveries(ctx context.Context, tenant int64, offset int) ([]BillingDelivery, error) {
+	const columns = "SELECT event_id,tenant_id,event_type,status,attempts,next_attempt_at,delivered_at,last_error FROM billing_outbox"
+	const order = " ORDER BY occurred_at DESC,event_id DESC LIMIT 50 OFFSET $1"
+	var rows *sql.Rows
+	var err error
+	if tenant == 0 {
+		rows, err = r.DB.QueryContext(ctx, columns+order, offset)
+	} else {
+		rows, err = r.DB.QueryContext(ctx, columns+" WHERE tenant_id=$1 ORDER BY occurred_at DESC,event_id DESC LIMIT 50 OFFSET $2", tenant, offset)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]BillingDelivery, 0)
+	for rows.Next() {
+		var d BillingDelivery
+		if err := rows.Scan(&d.ID, &d.TenantID, &d.Type, &d.Status, &d.Attempts, &d.NextAttempt, &d.Delivered, &d.LastError); err != nil {
+			return nil, err
+		}
+		result = append(result, d)
+	}
+	return result, rows.Err()
+}
+
+func (r SQLBilling) RetryDelivery(ctx context.Context, tenant int64, id string, at time.Time) (bool, error) {
+	result, err := r.DB.ExecContext(ctx, `UPDATE billing_outbox SET next_attempt_at=$1
+	WHERE tenant_id=$2 AND event_id=$3 AND status='pending' AND last_error<>'' AND lease_until<=$1`, at.Unix(), tenant, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
 }

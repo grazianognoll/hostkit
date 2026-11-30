@@ -22,6 +22,12 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 	if scope == 0 {
 		return "", fmt.Errorf("action not allowed: %s", action)
 	}
+	if scope == scopeDiagnostics {
+		if tenant != "hostkit-doctor" {
+			return "", fmt.Errorf("%w: diagnostics require the service identity", ErrScope)
+		}
+		return e.prerequisites(ctx, payload)
+	}
 	if action == ActionMailcowHealth {
 		if tenant != "hostkit-mail-health" {
 			return "", fmt.Errorf("%w: mail health requires the service identity", ErrScope)

@@ -1,0 +1,16 @@
+services:
+  agent:
+    environment:
+      BACKUP_ROOT: /var/lib/hostkit-backups
+      BACKUP_DB_IMPORT_CREDENTIALS: /var/lib/hostkit-backups/import
+      CLIENTS_ROOT: ${HOSTKIT_SMOKE_CLIENTS_ROOT:-/srv/clients}
+    volumes:
+      - smoke-backups:/var/lib/hostkit-backups
+      - ${HOSTKIT_SMOKE_CLIENTS_ROOT:-/srv/clients}:${HOSTKIT_SMOKE_CLIENTS_ROOT:-/srv/clients}
+  backend:
+    environment:
+      HOSTKIT_BACKUPS_ENABLED: "1"
+      HOSTKIT_RECONCILE_INTERVAL: "0"
+      CLIENTS_ROOT: ${HOSTKIT_SMOKE_CLIENTS_ROOT:-/srv/clients}
+volumes:
+  smoke-backups:

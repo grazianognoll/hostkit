@@ -51,6 +51,7 @@ const (
 	scopeDatabase
 	scopeMail
 	scopeBackup
+	scopeDiagnostics
 )
 
 type Registry struct {
@@ -59,6 +60,7 @@ type Registry struct {
 
 func NewRegistry() Registry {
 	return Registry{allowed: map[string]actionScope{
+		ActionDoctor:               scopeDiagnostics,
 		ActionBackupRun:            scopeBackup,
 		ActionBackupList:           scopeBackup,
 		ActionBackupUsage:          scopeBackup,

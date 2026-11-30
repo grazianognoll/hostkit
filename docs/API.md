@@ -1,8 +1,8 @@
 # HostKit API Documentation
 
-Base URL: `http://localhost:8080`
+The production API uses the same HTTPS origin as the panel. The development API also listens on `http://localhost:8080`.
 
-All mutating endpoints require the `X-CSRF-Token` header (value from login response).
+Authenticated browser mutations require the `X-CSRF-Token` header from the login response.
 Session is managed via `hostkit_session` HttpOnly cookie.
 
 ---
@@ -294,7 +294,7 @@ View tenant profile (admin or matching tenant only).
 ## Health
 
 ### GET /healthz
-Returns `{"status": "ok", "db": "ok"}`. Returns 503 if DB is unreachable.
+Reports process liveness. Use `GET /readyz` for database, migration and agent checks.
 
 ---
 
@@ -303,20 +303,20 @@ Returns `{"status": "ok", "db": "ok"}`. Returns 503 if DB is unreachable.
 Base URL: `http://localhost:8081`. Requires `X-Agent-Token` header.
 
 ### GET /healthz
-Agent health check (includes clients_root writability).
+Reports process liveness.
 
 ### GET /actions
 List allowed actions.
 
 ### POST /v1/execute
-Execute a tenant-scoped action. The backend supplies the stored Linux username in `tenant`, or the stored client name for MySQL actions. Mailbox requests include the owned domain.
+Execute a scoped action. Tenant jobs use the immutable system ID loaded from storage. Database and Unix resource names are bound to that ID. Mailbox requests carry the owned domain.
 ```json
-{"action": "create_linux_user", "tenant": "acme", "job_id": 1, "payload": {"tenant_linux_user": "acme"}}
+{"action":"create_linux_user","tenant":"t0000000000000001","job_id":1,"payload":{"tenant_linux_user":"t0000000000000001","unix_uid":20000}}
 ```
 
 Send `X-Agent-Token`, `X-Agent-Timestamp` (Unix seconds), `X-Agent-Request-ID` (16 random bytes encoded as hex), and `X-Agent-Signature` (hex HMAC-SHA256). Derive the request-signing key with HMAC-SHA256 over `hostkit-agent-execute-v1` using `AGENT_SIGNING_KEY` or the token as the key. Sign the timestamp and request ID, each followed by a newline, then the exact JSON request body. The agent accepts timestamps within 60 seconds and rejects reused request IDs during their validity window. Health and action listing are separate global endpoints.
 
-**Allowed actions:** `create_linux_user`, `scaffold_tenant_files`, `deploy_tenant_stack`, `rotate_sftp_password`, `set_sftp_password_auth`, `sync_authorized_keys`, `update_domain_routing`. Use the dedicated mail endpoints for Mailcow operations.
+The signed `POST /v1/ping` is used for readiness. Doctor sends the allowlisted, read-only `host_prerequisites` action with the reserved `hostkit-doctor` identity and empty object payload. Tenant identities cannot invoke that action. Authenticated `GET /actions` lists the current allowlist.
 
 ## Tenant backups
 
@@ -373,3 +373,11 @@ Plan creation and replacement require a `name` and a lowercase hyphenated `slug`
 | `backup_keep_monthly` | 6 |
 
 Billing deliveries contain `id`, `type`, `tenant_id`, `occurred_at` (Unix seconds), and `data`. Supported types are `tenant.created`, `tenant.suspended`, `tenant.unsuspended`, `tenant.deleted`, `plan.changed` and `usage.daily`. Plan events include the new plan and overrides. Usage events include the daily record. Lifecycle events carry an empty data object. See [Operations](OPERATIONS.md) for signing, retries, and configuration.
+
+### Admin tenant detail and billing outbox
+
+- `GET /api/admin/billing/outbox?offset=0` lists recent deliveries across all tenants, including deleted tenants.
+
+- `GET /api/admin/tenants/{tenant}` returns that tenant's identity and service state.
+- `GET /api/admin/tenants/{tenant}/billing/outbox?offset=0` returns up to 50 delivery summaries and `delivery_enabled`. It omits event payloads.
+- `POST /api/admin/tenants/{tenant}/billing/outbox` with `{"event_id":"..."}` makes a failed, pending delivery for that tenant eligible again and returns 204. It returns 409 when delivery is disabled or the event is ineligible. The original event ID and attempt count remain unchanged.

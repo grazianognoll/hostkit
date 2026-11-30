@@ -5,42 +5,101 @@ on:
     branches: ["main"]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
-  lint:
+  go:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        module: [backend, agent]
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.25.x"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-      - run: npm --prefix frontend install
-      - run: make lint
+          cache-dependency-path: |
+            backend/go.sum
+            agent/go.sum
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: go test -tags=integration ./...
 
-  unit-tests:
+  frontend:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.25.x"
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
-      - run: npm --prefix frontend install
-      - run: make test
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
 
-  integration-tests:
+  migration-parity:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: parity-ci
+          POSTGRES_DB: parity
+        options: --health-cmd "pg_isready -U postgres -d parity" --health-interval 2s --health-retries 20
+        ports: ["5432/tcp"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.25.x"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-      - run: npm --prefix frontend install
-      - run: make test-integration
+          cache-dependency-path: backend/go.sum
+      - name: Compare SQLite and PostgreSQL from empty to head
+        working-directory: backend
+        env:
+          HOSTKIT_TEST_PARITY_POSTGRES_DSN: postgres://postgres:parity-ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/parity?sslmode=disable
+          HOSTKIT_TEST_MONITOR_POSTGRES_DSN: postgres://postgres:parity-ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/parity?sslmode=disable
+        run: go test . -run 'Test(MigrationParity|OperationsStorage)$' -count=1
+      - name: Verify plan and outbox operations in both dialects
+        working-directory: backend
+        env:
+          HOSTKIT_TEST_PG_DSN: postgres://postgres:parity-ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/parity?sslmode=disable
+        run: go test ./internal/api -run '^TestCommercialOperationsStorage$' -count=1
+
+  fresh-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE_PROJECT_NAME: hostkitsmoke
+      COMPOSE_FILE: docker-compose.yml:deploy/compose.smoke.yml
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate disposable configuration
+        run: |
+          scripts/gen-env.sh
+          echo HOSTKIT_ACME_EMAIL=ci@example.invalid >> .env
+          docker network create hostkit-edge
+      - name: Boot core services from empty volumes
+        run: docker compose up -d --build --wait --wait-timeout 600 postgres backend frontend mysql customer-postgres agent
+      - name: Check prerequisites and exercise MFA, tenant provisioning, and restore
+        run: |
+          docker compose exec -T backend go run ./backend/cmd/doctor
+          python3 scripts/smoke.py
+      - name: Collect container diagnostics
+        if: failure()
+        run: docker compose logs --no-color --tail=100
+      - name: Remove disposable volumes
+        if: always()
+        run: |
+          if [ -f .env ]; then docker compose down -v; fi
+          if docker network inspect hostkit-edge >/dev/null 2>&1; then docker network rm hostkit-edge; fi

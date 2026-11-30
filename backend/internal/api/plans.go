@@ -200,10 +200,18 @@ func (s *Server) handleTenantPlan(w http.ResponseWriter, r *http.Request) {
 		if writeQuotaError(w, err, "load tenant usage failed") {
 			return
 		}
+		databaseUsers, err := s.store.ManagedDatabaseUsers().ListByTenantID(ctx, id)
+		if writeQuotaError(w, err, "load database user count failed") {
+			return
+		}
+		type detailUsage struct {
+			repository.UsageRecord
+			DatabaseUsers int `json:"database_users"`
+		}
 		writeJSON(w, http.StatusOK, struct {
 			repository.TenantPlan
-			Usage repository.UsageRecord `json:"usage"`
-		}{plan, usage})
+			Usage detailUsage `json:"usage"`
+		}{plan, detailUsage{usage, len(databaseUsers)}})
 		return
 	}
 	if r.Method != http.MethodPatch {

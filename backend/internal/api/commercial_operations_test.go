@@ -91,6 +91,7 @@ func TestCommercialOperationsStorage(t *testing.T) {
 			}
 			testPlanChanges(t, db, store, tenant, foreign)
 			testDailyUsageAndOutbox(t, db, store, tenant, foreign)
+			testAdminOutbox(t, store, tenant, foreign)
 			testConcurrentAlertClaim(t, db)
 		})
 	}
@@ -406,4 +407,69 @@ func (m migrationSubset) ReadDir(dir string) ([]fs.DirEntry, error) {
 		}
 	}
 	return result, nil
+}
+
+func testAdminOutbox(t *testing.T, store repository.Store, tenant, foreign repository.Tenant) {
+	t.Helper()
+
+	ctx := t.Context()
+	at := time.Now().UTC()
+	const eventID = "retry:test"
+	event := repository.BillingEvent{ID: eventID, Type: "usage.daily", TenantID: tenant.ID, OccurredAt: at.Unix(), Data: json.RawMessage("{}")}
+	// Other previously queued fixtures may be pending. Drain them before claiming this event.
+	for {
+		prior, err := store.Billing().Claim(ctx, at, time.Minute)
+		if errors.Is(err, sql.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Billing().Complete(ctx, prior, at, "", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Billing().Enqueue(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := store.Billing().Claim(ctx, at, time.Minute)
+	if err != nil || claimed.ID != eventID {
+		t.Fatalf("claim %+v: %v", claimed, err)
+	}
+	s := NewServer(store, Config{BillingDeliveryEnabled: true})
+	run := func(method string, id int64, query, body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, "/api/admin/tenants/billing/outbox"+query, strings.NewReader(body))
+		r.SetPathValue("tenant", strconv.FormatInt(id, 10))
+		w := httptest.NewRecorder()
+		s.handleBillingOutbox(w, r)
+		if w.Code != want {
+			t.Fatalf("%s: got %d want %d (%s)", method, w.Code, want, w.Body.String())
+		}
+		return w
+	}
+	run(http.MethodPost, tenant.ID, "", `{"event_id":"retry:test"}`, http.StatusConflict)
+	if err := store.Billing().Complete(ctx, claimed, at, "delivery failed", at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	run(http.MethodGet, tenant.ID, "?offset=-1", "", http.StatusBadRequest)
+	run(http.MethodPost, tenant.ID, "", `{"event_id":"bad\u0000value"}`, http.StatusBadRequest)
+	run(http.MethodPost, foreign.ID, "", `{"event_id":"retry:test"}`, http.StatusConflict)
+	if w := run(http.MethodGet, foreign.ID, "", "", http.StatusOK); strings.Contains(w.Body.String(), eventID) {
+		t.Fatal("foreign delivery listed")
+	}
+	if w := run(http.MethodGet, tenant.ID, "", "", http.StatusOK); !strings.Contains(w.Body.String(), "delivery failed") {
+		t.Fatal("missing failed delivery status")
+	}
+	run(http.MethodPost, tenant.ID, "", `{"event_id":"retry:test"}`, http.StatusNoContent)
+	retried, err := store.Billing().Claim(ctx, time.Now().Add(time.Second), time.Minute)
+	if err != nil || retried.ID != eventID || retried.Attempts != 2 {
+		t.Fatalf("retry %+v: %v", retried, err)
+	}
+	if err := store.Billing().Complete(ctx, retried, at, "", at); err != nil {
+		t.Fatal(err)
+	}
+	run(http.MethodPost, tenant.ID, "", `{"event_id":"retry:test"}`, http.StatusConflict)
+	s.cfg.BillingDeliveryEnabled = false
+	run(http.MethodPost, tenant.ID, "", `{"event_id":"retry:test"}`, http.StatusConflict)
 }

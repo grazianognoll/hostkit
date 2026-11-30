@@ -34,7 +34,7 @@ Cut over each tenant before reopening the API and worker to clients.
 3. Requeue SSH key sync through the panel and rotate SFTP passwords for active tenants. For suspended tenants, do this after restoring service. Any pending legacy jobs with old resource names or old SFTP hashes should be recreated against the new identity. Mailcow domain names and mailbox addresses stay the same.
 4. Reapply suspension for each tenant previously suspended by the panel. Keep old services stopped in the interim. Confirm the service-status job succeeds before opening access.
 
-Customer PostgreSQL provisioning is outside this change. The PostgreSQL and SQLite schemas here both store HostKit's control-plane state.
+Customer PostgreSQL uses a separate service from the panel control database. See [Managed customer databases](DATABASES.md).
 
 ## Suspending, restoring and deleting accounts
 

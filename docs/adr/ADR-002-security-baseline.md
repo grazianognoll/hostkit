@@ -10,13 +10,13 @@ v1 needs a clear baseline before feature implementation starts.
 
 ## Decision
 
-- Password auth is required; TOTP and WebAuthn are optional MFA factors.
+- Password authentication is required. Administrator MFA is enabled by default. TOTP and WebAuthn are available as optional factors for client accounts.
 - Session cookies must be `HttpOnly`, `Secure`, and `SameSite`.
 - CSRF protection is required on mutating endpoints.
 - Login must be rate-limited with lockout/backoff behavior.
 - Tenant isolation is mandatory in all reads/writes.
-- Mutating operations must generate both job events and audit logs.
-- Audit logs are retained for 30 days (minimum) with scheduled cleanup.
+- Privileged tenant mutations run through scoped jobs. Authenticated mutations are subject to audit.
+- Scheduled audit cleanup uses a configurable retention period. The current default is 365 days.
 
 ## Consequences
 
