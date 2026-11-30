@@ -133,6 +133,11 @@ Status legend:
 - [ ] Keep migrations backward-safe and reversible where possible
 - [ ] Keep `SPEC.md`, `ROADMAP.md`, and this `TASKS.md` aligned
 
+## Security Hardening
+
+- [x] Validate MySQL identifiers, escape passwords, and pass credentials outside CLI arguments
+- [x] Validate customer hostnames at API and agent boundaries and marshal managed Compose settings as YAML
+
 ## Suggested First Sprint (Starter Set)
 
 - [ ] Monorepo + CI setup

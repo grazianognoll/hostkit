@@ -92,6 +92,7 @@ All mutating infrastructure actions must execute as async jobs through the agent
   - Show DNS instructions and current verification checks
   - DNS check failures are warning-only and do not block activation
 - Manage email forwarding rules for owned domains
+- Customer hostnames use ASCII DNS labels, including Punycode, with at least two labels and a maximum length of 253 bytes. The API normalizes case and rejects wildcards and trailing dots.
 
 ### 6.3 Admin Features
 
@@ -112,7 +113,8 @@ All mutating infrastructure actions must execute as async jobs through the agent
 ## 7. Infrastructure Integration Requirements
 
 - Client compose updates must preserve valid YAML and only modify managed sections
-- Traefik routing labels must be generated deterministically
+- Traefik routing labels must be generated deterministically from hostnames validated by the API and revalidated by the agent
+- The agent allowlists MySQL database and account names and sends statements to the MySQL client on stdin
 - Operations must be idempotent (safe to retry)
 - Failed operations must return structured errors and avoid partial silent failure
 - Every mutating action creates:

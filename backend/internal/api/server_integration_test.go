@@ -349,7 +349,22 @@ func TestSitesAndDomainsLifecycle(t *testing.T) {
 	}
 	siteID := mustMapInt64(t, siteBody, "id", "ID")
 
-	createDomainReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/sites/"+strconv.FormatInt(siteID, 10)+"/domains", bytes.NewReader([]byte(`{"hostname":"example.test"}`)))
+	invalidDomainReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/sites/"+strconv.FormatInt(siteID, 10)+"/domains", bytes.NewReader([]byte(`{"hostname":"example.test\ninvalid"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalidDomainReq.Header.Set("Content-Type", "application/json")
+	invalidDomainReq.Header.Set("X-CSRF-Token", csrfToken)
+	invalidDomainResp, err := client.Do(invalidDomainReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalidDomainResp.Body.Close()
+	if invalidDomainResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid domain, got %d", invalidDomainResp.StatusCode)
+	}
+
+	createDomainReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/sites/"+strconv.FormatInt(siteID, 10)+"/domains", bytes.NewReader([]byte(`{"hostname":"Example.TEST"}`)))
 	createDomainReq.Header.Set("Content-Type", "application/json")
 	createDomainReq.Header.Set("X-CSRF-Token", csrfToken)
 	createDomainResp, err := client.Do(createDomainReq)
@@ -778,7 +793,22 @@ func TestMailcowDomainAndMailboxCRUD(t *testing.T) {
 	csrfToken, _ := loginBody["csrf_token"].(string)
 
 	// Create mailcow domain
-	createDomainReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/mailcow/domains", bytes.NewReader([]byte(`{"domain_name":"test.example.com"}`)))
+	invalidDomainReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/mailcow/domains", bytes.NewReader([]byte(`{"domain_name":"example.test\ninvalid"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalidDomainReq.Header.Set("Content-Type", "application/json")
+	invalidDomainReq.Header.Set("X-CSRF-Token", csrfToken)
+	invalidDomainResp, err := client.Do(invalidDomainReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalidDomainResp.Body.Close()
+	if invalidDomainResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid domain, got %d", invalidDomainResp.StatusCode)
+	}
+
+	createDomainReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/mailcow/domains", bytes.NewReader([]byte(`{"domain_name":"Test.Example.COM"}`)))
 	createDomainReq.Header.Set("Content-Type", "application/json")
 	createDomainReq.Header.Set("X-CSRF-Token", csrfToken)
 	createDomainResp, err := client.Do(createDomainReq)

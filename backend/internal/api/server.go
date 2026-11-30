@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/emanuele/hostkit/backend/internal/auth"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
@@ -736,9 +737,9 @@ func (s *Server) handleMeSiteDomains(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		hostname := strings.ToLower(strings.TrimSpace(req.Hostname))
-		if hostname == "" || strings.Contains(hostname, " ") {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid hostname"})
+		hostname, err := normalizeHostname(req.Hostname)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		item, err := s.store.Domains().Create(r.Context(), repository.Domain{
@@ -897,7 +898,7 @@ func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Req
 		item, err := s.store.EmailForwardRules().Create(r.Context(), repository.EmailForwardRule{
 			TenantID:    *p.User.TenantID,
 			DomainID:    req.DomainID,
-			Source:      strings.TrimSpace(req.Source),
+			Source:      normalizeForwardSource(req.Source),
 			Destination: normalizeDestinations(req.Destination),
 			Enabled:     enabled,
 		})
@@ -944,14 +945,14 @@ func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Req
 			}
 			item.DomainID = req.DomainID
 		}
-		if strings.TrimSpace(req.Source) != "" {
+		if req.Source != "" {
 			if err := validateForwardSource(req.Source); err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
-			item.Source = strings.TrimSpace(req.Source)
+			item.Source = normalizeForwardSource(req.Source)
 		}
-		if strings.TrimSpace(req.Destination) != "" {
+		if req.Destination != "" {
 			if err := validateForwardDestination(req.Destination); err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
@@ -2658,9 +2659,9 @@ func (s *Server) handleMeMailcowDomains(w http.ResponseWriter, r *http.Request) 
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		domainName := strings.ToLower(strings.TrimSpace(req.DomainName))
-		if domainName == "" || strings.Contains(domainName, " ") {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "valid domain_name is required"})
+		domainName, err := normalizeHostname(req.DomainName)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		if req.MaxMailboxes <= 0 {
@@ -2758,7 +2759,7 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 			return
 		}
 		localPart := strings.ToLower(strings.TrimSpace(req.LocalPart))
-		if localPart == "" || req.Password == "" || req.MailcowDomainID == 0 {
+		if localPart == "" || strings.ContainsAny(req.LocalPart, "@\r\n") || req.Password == "" || req.MailcowDomainID == 0 {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mailcow_domain_id, local_part, and password are required"})
 			return
 		}
@@ -3372,14 +3373,14 @@ func (s *Server) enqueueMailcowAliasSync(ctx context.Context, user repository.Us
 	domainAliases := map[string][]aliasEntry{}
 	for _, rule := range rules {
 		domain := ""
-		if idx := strings.Index(rule.Source, "@"); idx >= 0 {
-			domain = rule.Source[idx+1:]
+		if idx := strings.LastIndex(rule.Source, "@"); idx >= 0 {
+			domain = strings.ToLower(rule.Source[idx+1:])
 		}
 		if domain == "" {
 			continue
 		}
 		domainAliases[domain] = append(domainAliases[domain], aliasEntry{
-			Source:      rule.Source,
+			Source:      normalizeForwardSource(rule.Source),
 			Destination: rule.Destination,
 			Active:      rule.Enabled,
 		})
@@ -3429,36 +3430,40 @@ func (s *Server) validateForwardingOwnership(ctx context.Context, tenantID int64
 	return nil
 }
 
+func normalizeForwardSource(value string) string {
+	at := strings.LastIndexByte(value, '@')
+	return value[:at+1] + strings.ToLower(value[at+1:])
+}
+
 func validateForwardSource(value string) error {
-	source := strings.TrimSpace(strings.ToLower(value))
-	if source == "" {
-		return errors.New("source is required")
+	return validateForwardAddress(value, true)
+}
+
+func validateForwardAddress(value string, allowCatchAll bool) error {
+	at := strings.LastIndexByte(value, '@')
+	if at < 0 || strings.ContainsFunc(value, unicode.IsControl) {
+		return errors.New("invalid forwarding email address")
 	}
-	if strings.HasPrefix(source, "@") {
-		host := strings.TrimPrefix(source, "@")
-		if host == "" || strings.Contains(host, " ") || !strings.Contains(host, ".") {
-			return errors.New("invalid catch-all source")
-		}
+	if _, err := normalizeHostname(value[at+1:]); err != nil {
+		return err
+	}
+	if allowCatchAll && at == 0 {
 		return nil
 	}
-	_, err := mail.ParseAddress(source)
-	if err != nil {
-		return errors.New("invalid source email")
+	if _, err := mail.ParseAddress(value); err != nil {
+		return errors.New("invalid forwarding email address")
 	}
 	return nil
 }
 
 func validateForwardDestination(value string) error {
-	destinations := splitDestinations(value)
-	if len(destinations) == 0 {
-		return errors.New("at least one destination is required")
+	if strings.ContainsFunc(value, unicode.IsControl) {
+		return errors.New("destination contains invalid control characters")
 	}
-	for _, dst := range destinations {
-		if strings.Contains(dst, "\n") || strings.Contains(dst, "\r") {
-			return errors.New("destination contains invalid line breaks")
-		}
-		if _, err := mail.ParseAddress(dst); err != nil {
-			return fmt.Errorf("invalid destination %q", dst)
+	// Spaces after the comma are list separators, not part of a hostname.
+	for _, part := range strings.Split(value, ",") {
+		if err := validateForwardAddress(strings.TrimLeft(part, " "), false); err != nil {
+			return err
 		}
 	}
 	return nil

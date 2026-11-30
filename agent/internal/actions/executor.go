@@ -5,13 +5,20 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/emanuele/hostkit/agent/internal/mailcow"
 )
@@ -30,11 +37,13 @@ func NewExecutor(registry Registry, clientsRoot string, mc *mailcow.Client) *Exe
 	}
 }
 
+var tenantLinuxUserPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_-]*$`)
+
 func validateLinuxUser(user string) error {
 	if user == "" {
 		return fmt.Errorf("tenant_linux_user is required")
 	}
-	if strings.Contains(user, "/") || strings.Contains(user, "..") || strings.Contains(user, "\x00") {
+	if !tenantLinuxUserPattern.MatchString(user) {
 		return fmt.Errorf("tenant_linux_user contains invalid characters")
 	}
 	return nil
@@ -184,10 +193,6 @@ func (e *Executor) updateDomainRouting(payload json.RawMessage) (string, error) 
 	if err := validateLinuxUser(req.TenantLinuxUser); err != nil {
 		return "", err
 	}
-	if err := ensureClientDir(e.clientsRoot, req.TenantLinuxUser); err != nil {
-		return "", err
-	}
-
 	composePath := filepath.Join(e.clientsRoot, req.TenantLinuxUser, "compose.yml")
 	backupPath := composePath + ".bak"
 	original, err := os.ReadFile(composePath)
@@ -197,14 +202,15 @@ func (e *Executor) updateDomainRouting(payload json.RawMessage) (string, error) 
 	if len(original) == 0 {
 		original = []byte(defaultComposeTemplate())
 	}
-	if err := os.WriteFile(backupPath, original, 0o600); err != nil {
+	updated, err := renderComposeWithDomains(string(original), req.Domains)
+	if err != nil {
 		return "", err
 	}
-
-	updated, renderErr := renderComposeWithDomains(string(original), req.Domains)
-	if renderErr != nil {
-		_ = os.WriteFile(composePath, original, 0o600)
-		return "", renderErr
+	if err := ensureClientDir(e.clientsRoot, req.TenantLinuxUser); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(backupPath, original, 0o600); err != nil {
+		return "", err
 	}
 	if err := os.WriteFile(composePath, []byte(updated), 0o600); err != nil {
 		_ = os.WriteFile(composePath, original, 0o600)
@@ -291,65 +297,69 @@ func writeStatus(path, status, timestamp string) {
 }
 
 func renderComposeWithDomains(compose string, domains []string) (string, error) {
-	start := "# HOSTKIT_MANAGED_DOMAINS_START"
-	end := "# HOSTKIT_MANAGED_DOMAINS_END"
-	managed, err := managedDomainBlock(domains)
-	if err != nil {
+	unique := make(map[string]struct{}, len(domains))
+	for _, domain := range domains {
+		if err := validateHostname(domain); err != nil {
+			return "", err
+		}
+		unique[domain] = struct{}{}
+	}
+	rules := make([]string, 0, len(unique))
+	for host := range unique {
+		rules = append(rules, fmt.Sprintf("Host(`%s`)", host))
+	}
+	sort.Strings(rules)
+	return renderComposeExtension(compose, "x-hostkit-domains", map[string][]string{"rules": rules})
+}
+
+func renderComposeExtension(compose, key string, value any) (string, error) {
+	decoder := yaml.NewDecoder(strings.NewReader(compose))
+	var document yaml.Node
+	if err := decoder.Decode(&document); err != nil {
+		return "", fmt.Errorf("decode compose: %w", err)
+	}
+	if len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
+		return "", fmt.Errorf("compose must contain a top-level mapping")
+	}
+	if err := decoder.Decode(&yaml.Node{}); err != io.EOF {
+		return "", fmt.Errorf("compose must contain a single YAML document")
+	}
+
+	root := document.Content[0]
+	var replacement yaml.Node
+	if err := replacement.Encode(value); err != nil {
 		return "", err
 	}
-	managedSection := start + "\n" + managed + "\n" + end
-
-	if strings.Contains(compose, start) && strings.Contains(compose, end) {
-		before, after, ok := splitManagedBlock(compose, start, end)
-		if !ok {
-			return "", fmt.Errorf("invalid managed block")
-		}
-		return before + managedSection + after, nil
-	}
-	if !strings.HasSuffix(compose, "\n") {
-		compose += "\n"
-	}
-	return compose + "\n" + managedSection + "\n", nil
-}
-
-func managedDomainBlock(domains []string) (string, error) {
-	unique := map[string]struct{}{}
-	for _, domain := range domains {
-		host := strings.ToLower(strings.TrimSpace(domain))
-		if host == "" {
+	found := false
+	for i := 0; i < len(root.Content); i += 2 {
+		if root.Content[i].Value != key {
 			continue
 		}
-		if strings.Contains(host, "`") || strings.Contains(host, "'") || strings.Contains(host, "\"") {
-			return "", fmt.Errorf("invalid domain %q", domain)
+		if found {
+			return "", fmt.Errorf("duplicate compose key %q", key)
 		}
-		unique[host] = struct{}{}
+		existing := root.Content[i+1]
+		replacement.Anchor = existing.Anchor
+		replacement.HeadComment = existing.HeadComment
+		replacement.LineComment = existing.LineComment
+		replacement.FootComment = existing.FootComment
+		*existing = replacement
+		found = true
 	}
-	var sorted []string
-	for host := range unique {
-		sorted = append(sorted, host)
+	if !found {
+		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, &replacement)
 	}
-	sort.Strings(sorted)
-	var buf bytes.Buffer
-	buf.WriteString("x-hostkit-domains:\n")
-	if len(sorted) == 0 {
-		buf.WriteString("  rules: []\n")
-		return buf.String(), nil
-	}
-	buf.WriteString("  rules:\n")
-	for _, host := range sorted {
-		buf.WriteString(fmt.Sprintf("    - \"Host(`%s`)\"\n", host))
-	}
-	return buf.String(), nil
-}
 
-func splitManagedBlock(content, start, end string) (string, string, bool) {
-	startIdx := strings.Index(content, start)
-	endIdx := strings.Index(content, end)
-	if startIdx == -1 || endIdx == -1 || endIdx < startIdx {
-		return "", "", false
+	var result bytes.Buffer
+	encoder := yaml.NewEncoder(&result)
+	encoder.SetIndent(2)
+	if err := encoder.Encode(&document); err != nil {
+		return "", err
 	}
-	endIdx += len(end)
-	return content[:startIdx], content[endIdx:], true
+	if err := encoder.Close(); err != nil {
+		return "", err
+	}
+	return result.String(), nil
 }
 
 func defaultComposeTemplate() string {
@@ -462,8 +472,8 @@ func (e *Executor) mailcowAddDomain(payload json.RawMessage) (string, error) {
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	if req.Domain == "" {
-		return "", fmt.Errorf("domain is required")
+	if err := validateHostname(req.Domain); err != nil {
+		return "", err
 	}
 	if req.MaxMailboxes <= 0 {
 		req.MaxMailboxes = 10
@@ -498,8 +508,8 @@ func (e *Executor) mailcowDeleteDomain(payload json.RawMessage) (string, error) 
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	if req.Domain == "" {
-		return "", fmt.Errorf("domain is required")
+	if err := validateHostname(req.Domain); err != nil {
+		return "", err
 	}
 	if err := e.mailcow.DeleteDomain(context.Background(), req.Domain); err != nil {
 		return "", fmt.Errorf("mailcow delete domain: %w", err)
@@ -521,8 +531,11 @@ func (e *Executor) mailcowAddMailbox(payload json.RawMessage) (string, error) {
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	if req.LocalPart == "" || req.Domain == "" || req.Password == "" {
-		return "", fmt.Errorf("local_part, domain, and password are required")
+	if err := validateHostname(req.Domain); err != nil {
+		return "", err
+	}
+	if req.LocalPart == "" || strings.ContainsAny(req.LocalPart, "@\r\n") || req.Password == "" {
+		return "", fmt.Errorf("valid local_part and password are required")
 	}
 	if req.QuotaMB <= 0 {
 		req.QuotaMB = 256
@@ -554,8 +567,8 @@ func (e *Executor) mailcowEditMailbox(payload json.RawMessage) (string, error) {
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	if req.Mailbox == "" {
-		return "", fmt.Errorf("mailbox is required")
+	if err := validateMailHostname(req.Mailbox); err != nil {
+		return "", err
 	}
 	attr := map[string]interface{}{}
 	if req.Name != "" {
@@ -594,8 +607,8 @@ func (e *Executor) mailcowDeleteMailbox(payload json.RawMessage) (string, error)
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	if req.Mailbox == "" {
-		return "", fmt.Errorf("mailbox is required")
+	if err := validateMailHostname(req.Mailbox); err != nil {
+		return "", err
 	}
 	if err := e.mailcow.DeleteMailbox(context.Background(), req.Mailbox); err != nil {
 		return "", fmt.Errorf("mailcow delete mailbox: %w", err)
@@ -618,8 +631,12 @@ func (e *Executor) mailcowSyncAliases(payload json.RawMessage) (string, error) {
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	if req.Domain == "" {
-		return "", fmt.Errorf("domain is required")
+	// Older API jobs use this sentinel when there are no Mailcow domains.
+	if req.Domain == "none" && len(req.Aliases) == 0 {
+		return "no aliases to sync", nil
+	}
+	if err := validateHostname(req.Domain); err != nil {
+		return "", err
 	}
 
 	// Build desired state map: source -> {destination, active}
@@ -629,6 +646,14 @@ func (e *Executor) mailcowSyncAliases(payload json.RawMessage) (string, error) {
 	}
 	desired := map[string]desiredAlias{}
 	for _, a := range req.Aliases {
+		if err := validateMailHostname(a.Source); err != nil {
+			return "", err
+		}
+		for _, destination := range strings.Split(a.Destination, ",") {
+			if err := validateMailHostname(destination); err != nil {
+				return "", err
+			}
+		}
 		desired[strings.ToLower(a.Source)] = desiredAlias{
 			destination: a.Destination,
 			active:      a.Active,
@@ -782,30 +807,14 @@ func (e *Executor) setContainerLimits(payload json.RawMessage) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_ = os.WriteFile(composePath+".bak", original, 0o600)
-
-	// Write resource limits into a managed block
-	limitsBlock := fmt.Sprintf(`x-hostkit-resources:
-  cpu_cores: %.2f
-  memory_mb: %d
-`, req.CPUCores, req.MemoryMB)
-
-	startMarker := "# HOSTKIT_RESOURCE_LIMITS_START"
-	endMarker := "# HOSTKIT_RESOURCE_LIMITS_END"
-	managedSection := startMarker + "\n" + limitsBlock + endMarker
-
-	content := string(original)
-	if strings.Contains(content, startMarker) && strings.Contains(content, endMarker) {
-		before, after, ok := splitManagedBlock(content, startMarker, endMarker)
-		if ok {
-			content = before + managedSection + after
-		}
-	} else {
-		if !strings.HasSuffix(content, "\n") {
-			content += "\n"
-		}
-		content += "\n" + managedSection + "\n"
+	content, err := renderComposeExtension(string(original), "x-hostkit-resources", struct {
+		CPUCores float64 `yaml:"cpu_cores"`
+		MemoryMB int     `yaml:"memory_mb"`
+	}{math.Round(req.CPUCores*100) / 100, req.MemoryMB})
+	if err != nil {
+		return "", err
 	}
+	_ = os.WriteFile(composePath+".bak", original, 0o600)
 
 	if err := os.WriteFile(composePath, []byte(content), 0o600); err != nil {
 		_ = os.WriteFile(composePath, original, 0o600)
@@ -940,7 +949,7 @@ func (e *Executor) collectAccessStats(payload json.RawMessage) (string, error) {
 
 // --- MySQL management actions ---
 
-func (e *Executor) mysqlExec(sql string) (string, error) {
+func (e *Executor) mysqlExec(sql string, sensitive bool) (string, error) {
 	host := os.Getenv("MYSQL_HOST")
 	if host == "" {
 		host = "mysql"
@@ -955,30 +964,71 @@ func (e *Executor) mysqlExec(sql string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "mysql", "-h", host, "-P", port, "-u", "root", "-p"+rootPass)
+	cmd := exec.CommandContext(ctx, "mysql", "--batch", "--binary-mode", "--skip-force", "--default-character-set=utf8mb4", "-h", host, "-P", port, "-u", "root")
+	cmd.Env = append(cmd.Environ(), "MYSQL_PWD="+rootPass)
 	cmd.Stdin = strings.NewReader(sql)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	if !sensitive {
+		cmd.Stderr = &stderr
+	}
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("mysql exec: %s — %s", err, stderr.String())
+		if stderr.Len() > 0 {
+			return "", fmt.Errorf("mysql exec: %w — %s", err, stderr.String())
+		}
+		return "", fmt.Errorf("mysql exec: %w", err)
 	}
 	return stdout.String(), nil
 }
 
+var (
+	mysqlDatabasePattern = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+	mysqlUserPattern     = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+)
+
 func validateDBName(name string) error {
-	if name == "" {
-		return fmt.Errorf("name is required")
-	}
-	for _, c := range name {
-		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
-			return fmt.Errorf("name contains invalid characters (lowercase alphanumeric and underscore only)")
-		}
-	}
-	if len(name) > 64 {
-		return fmt.Errorf("name too long (max 64)")
+	if !mysqlDatabasePattern.MatchString(name) {
+		return fmt.Errorf("database name must contain 1–64 lowercase letters, digits, or underscores")
 	}
 	return nil
+}
+
+func mysqlAccount(username string) (string, error) {
+	if !mysqlUserPattern.MatchString(username) {
+		return "", fmt.Errorf("username must contain 1–32 lowercase letters, digits, or underscores")
+	}
+	// The account host is fixed to the existing wildcard. No host is accepted from the payload.
+	return "`" + username + "`@`%`", nil
+}
+
+var mysqlEscapes = strings.NewReplacer(
+	"\\", `\\`,
+	"'", "''",
+	"\x00", `\0`,
+	"\n", `\n`,
+	"\r", `\r`,
+	"\x1a", `\Z`,
+)
+
+func mysqlCreateUserSQL(username, password string) (string, error) {
+	account, err := mysqlAccount(username)
+	if err != nil {
+		return "", err
+	}
+	if len(password) < 8 {
+		return "", fmt.Errorf("password must be at least 8 characters")
+	}
+	if !utf8.ValidString(password) {
+		return "", fmt.Errorf("password must be valid UTF-8")
+	}
+	for _, r := range password {
+		if unicode.IsControl(r) && !strings.ContainsRune("\x00\n\r\x1a", r) {
+			return "", fmt.Errorf("password contains an unsupported control character")
+		}
+	}
+	// Set the escaping mode on this connection before interpreting the password.
+	return fmt.Sprintf("SET SESSION sql_mode = '';\nCREATE USER IF NOT EXISTS %s IDENTIFIED BY '%s';\n",
+		account, mysqlEscapes.Replace(password)), nil
 }
 
 func (e *Executor) mysqlCreateDatabase(payload json.RawMessage) (string, error) {
@@ -992,7 +1042,7 @@ func (e *Executor) mysqlCreateDatabase(payload json.RawMessage) (string, error) 
 	if err := validateDBName(req.DBName); err != nil {
 		return "", err
 	}
-	_, err := e.mysqlExec(fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;", req.DBName))
+	_, err := e.mysqlExec(fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;", req.DBName), false)
 	if err != nil {
 		return "", err
 	}
@@ -1009,7 +1059,7 @@ func (e *Executor) mysqlDropDatabase(payload json.RawMessage) (string, error) {
 	if err := validateDBName(req.DBName); err != nil {
 		return "", err
 	}
-	_, err := e.mysqlExec(fmt.Sprintf("DROP DATABASE IF EXISTS `%s`;", req.DBName))
+	_, err := e.mysqlExec(fmt.Sprintf("DROP DATABASE IF EXISTS `%s`;", req.DBName), false)
 	if err != nil {
 		return "", err
 	}
@@ -1024,14 +1074,11 @@ func (e *Executor) mysqlCreateUser(payload json.RawMessage) (string, error) {
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	if err := validateDBName(req.Username); err != nil {
+	sql, err := mysqlCreateUserSQL(req.Username, req.Password)
+	if err != nil {
 		return "", err
 	}
-	if len(req.Password) < 8 {
-		return "", fmt.Errorf("password must be at least 8 characters")
-	}
-	_, err := e.mysqlExec(fmt.Sprintf("CREATE USER IF NOT EXISTS '%s'@'%%' IDENTIFIED BY '%s';", req.Username, strings.ReplaceAll(req.Password, "'", "''")))
-	if err != nil {
+	if _, err := e.mysqlExec(sql, true); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("user %s created", req.Username), nil
@@ -1044,10 +1091,11 @@ func (e *Executor) mysqlDropUser(payload json.RawMessage) (string, error) {
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	if err := validateDBName(req.Username); err != nil {
+	account, err := mysqlAccount(req.Username)
+	if err != nil {
 		return "", err
 	}
-	_, err := e.mysqlExec(fmt.Sprintf("DROP USER IF EXISTS '%s'@'%%';", req.Username))
+	_, err = e.mysqlExec(fmt.Sprintf("DROP USER IF EXISTS %s;", account), false)
 	if err != nil {
 		return "", err
 	}
@@ -1066,7 +1114,8 @@ func (e *Executor) mysqlGrant(payload json.RawMessage) (string, error) {
 	if err := validateDBName(req.DBName); err != nil {
 		return "", err
 	}
-	if err := validateDBName(req.Username); err != nil {
+	account, err := mysqlAccount(req.Username)
+	if err != nil {
 		return "", err
 	}
 	priv := strings.ToUpper(strings.TrimSpace(req.Privilege))
@@ -1074,7 +1123,7 @@ func (e *Executor) mysqlGrant(payload json.RawMessage) (string, error) {
 	if !allowed[priv] {
 		return "", fmt.Errorf("privilege must be one of: ALL, SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER")
 	}
-	_, err := e.mysqlExec(fmt.Sprintf("GRANT %s ON `%s`.* TO '%s'@'%%'; FLUSH PRIVILEGES;", priv, req.DBName, req.Username))
+	_, err = e.mysqlExec(fmt.Sprintf("GRANT %s ON `%s`.* TO %s; FLUSH PRIVILEGES;", priv, req.DBName, account), false)
 	if err != nil {
 		return "", err
 	}
@@ -1093,7 +1142,8 @@ func (e *Executor) mysqlRevoke(payload json.RawMessage) (string, error) {
 	if err := validateDBName(req.DBName); err != nil {
 		return "", err
 	}
-	if err := validateDBName(req.Username); err != nil {
+	account, err := mysqlAccount(req.Username)
+	if err != nil {
 		return "", err
 	}
 	priv := strings.ToUpper(strings.TrimSpace(req.Privilege))
@@ -1104,7 +1154,7 @@ func (e *Executor) mysqlRevoke(payload json.RawMessage) (string, error) {
 	if !allowed[priv] {
 		return "", fmt.Errorf("privilege must be one of: ALL, SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER")
 	}
-	_, err := e.mysqlExec(fmt.Sprintf("REVOKE %s ON `%s`.* FROM '%s'@'%%'; FLUSH PRIVILEGES;", priv, req.DBName, req.Username))
+	_, err = e.mysqlExec(fmt.Sprintf("REVOKE %s ON `%s`.* FROM %s; FLUSH PRIVILEGES;", priv, req.DBName, account), false)
 	if err != nil {
 		return "", err
 	}

@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 	"testing"
 )
 
@@ -15,7 +18,7 @@ func TestUpdateDomainRoutingWritesManagedBlock(t *testing.T) {
 
 	payload, _ := json.Marshal(map[string]any{
 		"tenant_linux_user": "client1",
-		"domains":           []string{"example.com", "www.example.com"},
+		"domains":           []string{"www.example.com", "example.com", "example.com"},
 	})
 	_, err := exec.Execute(ActionUpdateDomainRouting, payload)
 	if err != nil {
@@ -27,13 +30,18 @@ func TestUpdateDomainRoutingWritesManagedBlock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read compose: %v", err)
 	}
-	text := string(content)
-	if !strings.Contains(text, "# HOSTKIT_MANAGED_DOMAINS_START") {
-		t.Fatalf("managed start marker missing: %s", text)
+	var got map[string]any
+	if err := yaml.Unmarshal(content, &got); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(text, "Host(`example.com`)") {
-		t.Fatalf("expected example.com rule, got: %s", text)
+	want := map[string]any{
+		"services":          map[string]any{"web": map[string]any{"image": "nginx:alpine"}},
+		"x-hostkit-domains": map[string]any{"rules": []any{"Host(`example.com`)", "Host(`www.example.com`)"}},
 	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("compose = %#v, want %#v", got, want)
+	}
+
 }
 
 func TestUpdateDomainRoutingRollsBackOnInvalidDomain(t *testing.T) {
@@ -63,5 +71,71 @@ func TestUpdateDomainRoutingRollsBackOnInvalidDomain(t *testing.T) {
 	}
 	if string(after) != original {
 		t.Fatalf("expected rollback to original content, got: %s", string(after))
+	}
+}
+
+func TestValidateHostname(t *testing.T) {
+	label := strings.Repeat("a", 63)
+	for _, host := range []string{"example.com", "1.xn--bcher-kva.example", label + "." + label + "." + label + "." + strings.Repeat("b", 61)} {
+		if err := validateHostname(host); err != nil {
+			t.Errorf("valid hostname %q: %v", host, err)
+		}
+	}
+	for _, host := range []string{
+		"", "localhost", "Example.com", "*.example.com", "a..com", "-a.com", "a-.com", "a.com.",
+		"a.com\nextra", "a.com\r", "a.com ", "a.com:80", "a'.com", "a\".com", "a{.com", "a\x00.com", "é.com",
+		strings.Repeat("a", 64) + ".com", label + "." + label + "." + label + "." + strings.Repeat("b", 62),
+	} {
+		if _, err := renderComposeWithDomains(defaultComposeTemplate(), []string{host}); err == nil {
+			t.Errorf("compose accepted hostname %q", host)
+		}
+	}
+}
+
+func TestRenderComposeReplacesExistingExtensions(t *testing.T) {
+	original := defaultComposeTemplate() + "# HOSTKIT_MANAGED_DOMAINS_START\nx-hostkit-domains:\n  rules: [old]\n# HOSTKIT_MANAGED_DOMAINS_END\nx-hostkit-resources:\n  cpu_cores: 1\n"
+	content, err := renderComposeWithDomains(original, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err = renderComposeExtension(content, "x-hostkit-resources", map[string]int{"cpu_cores": 2, "memory_mb": 512})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := yaml.Unmarshal([]byte(content), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"services":            map[string]any{"web": map[string]any{"image": "nginx:alpine"}},
+		"x-hostkit-domains":   map[string]any{"rules": []any{}},
+		"x-hostkit-resources": map[string]any{"cpu_cores": 2, "memory_mb": 512},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("compose = %#v, want %#v", got, want)
+	}
+}
+
+func TestValidateComposeTenantPath(t *testing.T) {
+	for _, user := range []string{"../client", "/client", "client\nroot", "client:name", "client name", ""} {
+		if err := validateLinuxUser(user); err == nil {
+			t.Errorf("accepted invalid tenant path segment %q", user)
+		}
+	}
+	if err := validateLinuxUser("client_1-web"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateMailHostname(t *testing.T) {
+	for _, address := range []string{"@example.com", "user@xn--bcher-kva.example"} {
+		if err := validateMailHostname(address); err != nil {
+			t.Errorf("%q: %v", address, err)
+		}
+	}
+	for _, address := range []string{"user", "user@EXAMPLE.com", "user@localhost", "user@example.com\n", "user@*.example.com"} {
+		if err := validateMailHostname(address); err == nil {
+			t.Errorf("accepted invalid mail address %q", address)
+		}
 	}
 }
