@@ -53,6 +53,9 @@ func (e *Executor) Execute(action, tenant string, payload json.RawMessage) (stri
 		}
 		files, err := e.openTenant(tenant, createsTenantDirectory(action))
 		if err != nil {
+			if os.IsNotExist(err) && action == ActionCollectResourceUsage {
+				return `{"disk_bytes":0,"container_count":0}`, nil
+			}
 			if os.IsNotExist(err) && action == ActionCollectAccessStats {
 				return `{"total_requests":0,"unique_ips":0,"top_paths":[],"bytes_total":0,"note":"no access log found"}`, nil
 			}
@@ -76,7 +79,7 @@ func (e *Executor) Execute(action, tenant string, payload json.RawMessage) (stri
 
 func allowedDuringSuspension(action string) bool {
 	switch action {
-	case ActionCollectResourceUsage, ActionCollectAccessStats, ActionMysqlDropDatabase, ActionMysqlDropUser, ActionMailcowDeleteMailbox, ActionMailcowDeleteDomain:
+	case ActionSetDiskQuota, ActionCollectResourceUsage, ActionCollectAccessStats, ActionMysqlDropDatabase, ActionMysqlDropUser, ActionMailcowDeleteMailbox, ActionMailcowDeleteDomain:
 		return true
 	default:
 		return false

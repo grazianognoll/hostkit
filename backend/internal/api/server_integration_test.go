@@ -691,6 +691,30 @@ func TestFeatureToggleCRUD(t *testing.T) {
 	if !ok || len(features) != 1 {
 		t.Fatalf("expected 1 feature, got %#v", listBody)
 	}
+	limits, _ := http.NewRequestWithContext(context.Background(), http.MethodPatch, ts.URL+"/api/admin/tenants/1/features", strings.NewReader(
+		`{"features":[{"feature_name":"max_disk_mb","enabled":true,"limit_value":20},{"feature_name":"max_pids","enabled":true,"limit_value":64}]}`))
+	limits.Header.Set("Content-Type", "application/json")
+	limits.Header.Set("X-CSRF-Token", csrfToken)
+	response, err := client.Do(limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("unexpected feature patch status %d", response.StatusCode)
+	}
+	var changed struct {
+		Quota      int64 `json:"quota_job_id"`
+		Containers int64 `json:"container_limits_job_id"`
+	}
+	decodeBody(t, response, &changed)
+	for id, action := range map[int64]string{changed.Quota: "set_disk_quota", changed.Containers: "set_container_limits"} {
+		job, err := store.Jobs().ByID(context.Background(), id)
+		if err != nil || job.TenantID == nil || *job.TenantID != 1 || !strings.Contains(job.Payload, action) {
+			t.Fatalf("missing tenant reconciliation job for %s: %+v %v", action, job, err)
+		}
+	}
+
 }
 
 func TestImpersonationStartStop(t *testing.T) {
@@ -1470,6 +1494,7 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		tenant_id INTEGER NOT NULL,
 		disk_bytes INTEGER NOT NULL DEFAULT 0,
+        disk_limit_bytes BIGINT NOT NULL DEFAULT 0,
 		container_count INTEGER NOT NULL DEFAULT 0,
 		measured_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);

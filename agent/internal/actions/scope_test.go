@@ -3,6 +3,7 @@ package actions
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -91,7 +92,7 @@ func TestTenantDeployChecksComposeAndProjectOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	executor := NewExecutor(NewRegistry(), root, nil)
-	payload := json.RawMessage(`{"tenant_linux_user":"t0000000000000001"}`)
+	payload := json.RawMessage(`{"tenant_linux_user":"t0000000000000001","unix_uid":20000,"cpu_cores":1,"memory_mb":256,"pids_limit":128,"disk_limit_mb":10}`)
 	if _, err := executor.Execute(ActionDeployTenantStack, "t0000000000000001", payload); err == nil || !strings.Contains(err.Error(), "regular file") {
 		t.Fatalf("deploy used a symlinked compose file: %v", err)
 	}
@@ -102,7 +103,11 @@ func TestTenantDeployChecksComposeAndProjectOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	workingDir := filepath.Join(root, "other")
+	running := false
 	executor.host = fakeHost(func(_ context.Context, dir string, _ io.Reader, _ []string, name string, args ...string) ([]byte, error) {
+		if name == "getent" {
+			return fmt.Appendf(nil, "%s:x:20000:20000::%s:%s\n", isolationTenant, tenant, tenantShell), nil
+		}
 		if name != "docker" {
 			t.Fatalf("unexpected command %s", name)
 		}
@@ -113,6 +118,9 @@ func TestTenantDeployChecksComposeAndProjectOwnership(t *testing.T) {
 			return nil, nil
 		}
 		if args[0] == "ps" && slices.Contains(args, "label=com.docker.compose.project.working_dir="+tenant) {
+			if running {
+				return []byte("container\n"), nil
+			}
 			return nil, nil
 		}
 		t.Fatalf("unexpected Docker arguments %v", args)
@@ -122,6 +130,10 @@ func TestTenantDeployChecksComposeAndProjectOwnership(t *testing.T) {
 		t.Fatalf("deploy accepted a foreign project: %v", err)
 	}
 	workingDir = tenant
+	if _, err := executor.Execute(ActionSetContainerLimits, isolationTenant, payload); err == nil || !strings.Contains(err.Error(), "no running tenant containers") {
+		t.Fatalf("no-op limit update succeeded: %v", err)
+	}
+	running = true
 	output, err := executor.Execute(ActionDeployTenantStack, "t0000000000000001", payload)
 	if err != nil || !strings.Contains(output, "stack deployed for t0000000000000001") {
 		t.Fatalf("scoped deployment failed: %s, %v", output, err)

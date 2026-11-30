@@ -150,3 +150,11 @@ Status legend:
 - [ ] Login/logout + secure session baseline
 - [ ] Basic RBAC + tenant isolation middleware
 - [ ] Job table + minimal job worker skeleton
+
+
+## Tenant resource isolation
+
+- [x] Install an SFTP-only group policy and verify per-user configuration before reloading OpenSSH.
+- [x] Persist hardened per-site Compose resource limits and recreate services through Compose.
+- [x] Apply XFS and ext4 disk quotas and show home usage versus the tenant's limit in the panel.
+- [ ] Verify SFTP, Compose recreation, and disk quota enforcement on a configured Linux host.

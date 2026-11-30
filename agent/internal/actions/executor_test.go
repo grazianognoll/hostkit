@@ -35,7 +35,7 @@ func TestUpdateDomainRoutingWritesManagedBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"services":          map[string]any{"web": map[string]any{"image": "nginx:alpine"}},
+		"services":          map[string]any{"web": map[string]any{"image": "nginxinc/nginx-unprivileged:alpine"}},
 		"x-hostkit-domains": map[string]any{"rules": []any{"Host(`example.com`)", "Host(`www.example.com`)"}},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -107,7 +107,7 @@ func TestRenderComposeReplacesExistingExtensions(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"services":            map[string]any{"web": map[string]any{"image": "nginx:alpine"}},
+		"services":            map[string]any{"web": map[string]any{"image": "nginxinc/nginx-unprivileged:alpine"}},
 		"x-hostkit-domains":   map[string]any{"rules": []any{}},
 		"x-hostkit-resources": map[string]any{"cpu_cores": 2, "memory_mb": 512},
 	}

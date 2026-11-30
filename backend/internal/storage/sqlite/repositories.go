@@ -1292,9 +1292,9 @@ func (r *managedDatabaseGrantRepository) DeleteByID(ctx context.Context, id int6
 
 func (r *resourceUsageRepository) Create(ctx context.Context, item repository.ResourceUsage) (repository.ResourceUsage, error) {
 	res, err := r.db.ExecContext(ctx, `
-	INSERT INTO resource_usage (tenant_id, disk_bytes, container_count, measured_at)
-	VALUES (?, ?, ?, ?)
-	`, item.TenantID, item.DiskBytes, item.ContainerCount, item.MeasuredAt.UTC())
+	INSERT INTO resource_usage (tenant_id, disk_bytes, disk_limit_bytes, container_count, measured_at)
+	VALUES (?, ?, ?, ?, ?)
+	`, item.TenantID, item.DiskBytes, item.DiskLimitBytes, item.ContainerCount, item.MeasuredAt.UTC())
 	if err != nil {
 		return repository.ResourceUsage{}, err
 	}
@@ -1306,9 +1306,9 @@ func (r *resourceUsageRepository) Create(ctx context.Context, item repository.Re
 func (r *resourceUsageRepository) LatestByTenantID(ctx context.Context, tenantID int64) (repository.ResourceUsage, error) {
 	var item repository.ResourceUsage
 	row := r.db.QueryRowContext(ctx, `
-	SELECT id, tenant_id, disk_bytes, container_count, measured_at
+	SELECT id, tenant_id, disk_bytes, disk_limit_bytes, container_count, measured_at
 	FROM resource_usage WHERE tenant_id = ? ORDER BY measured_at DESC LIMIT 1`, tenantID)
-	if err := row.Scan(&item.ID, &item.TenantID, &item.DiskBytes, &item.ContainerCount, &item.MeasuredAt); err != nil {
+	if err := row.Scan(&item.ID, &item.TenantID, &item.DiskBytes, &item.DiskLimitBytes, &item.ContainerCount, &item.MeasuredAt); err != nil {
 		return repository.ResourceUsage{}, err
 	}
 	return item, nil

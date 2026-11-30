@@ -939,14 +939,14 @@ func (r *managedDatabaseGrantRepo) DeleteByID(ctx context.Context, id int64) err
 
 // --- ResourceUsage ---
 func (r *resourceUsageRepo) Create(ctx context.Context, u repository.ResourceUsage) (repository.ResourceUsage, error) {
-	row := r.db.QueryRowContext(ctx, `INSERT INTO resource_usage (tenant_id,disk_bytes,container_count,measured_at) VALUES ($1,$2,$3,$4) RETURNING id`, u.TenantID, u.DiskBytes, u.ContainerCount, u.MeasuredAt)
+	row := r.db.QueryRowContext(ctx, `INSERT INTO resource_usage (tenant_id,disk_bytes,disk_limit_bytes,container_count,measured_at) VALUES ($1,$2,$3,$4,$5) RETURNING id`, u.TenantID, u.DiskBytes, u.DiskLimitBytes, u.ContainerCount, u.MeasuredAt)
 	err := row.Scan(&u.ID)
 	return u, err
 }
 func (r *resourceUsageRepo) LatestByTenantID(ctx context.Context, tid int64) (repository.ResourceUsage, error) {
 	var u repository.ResourceUsage
-	row := r.db.QueryRowContext(ctx, `SELECT id,tenant_id,disk_bytes,container_count,measured_at FROM resource_usage WHERE tenant_id=$1 ORDER BY measured_at DESC LIMIT 1`, tid)
-	err := row.Scan(&u.ID, &u.TenantID, &u.DiskBytes, &u.ContainerCount, &u.MeasuredAt)
+	row := r.db.QueryRowContext(ctx, `SELECT id,tenant_id,disk_bytes,disk_limit_bytes,container_count,measured_at FROM resource_usage WHERE tenant_id=$1 ORDER BY measured_at DESC LIMIT 1`, tid)
+	err := row.Scan(&u.ID, &u.TenantID, &u.DiskBytes, &u.DiskLimitBytes, &u.ContainerCount, &u.MeasuredAt)
 	return u, err
 }
 func (r *resourceUsageRepo) DeleteOlderThanDays(ctx context.Context, days int) (int64, error) {

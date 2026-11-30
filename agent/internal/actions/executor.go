@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -65,7 +64,7 @@ func (e *Executor) execute(action string, payload json.RawMessage) (string, erro
 	case ActionUpdateDomainRouting:
 		return e.updateDomainRouting(payload)
 	case ActionDeployTenantStack:
-		return e.deployTenantStack(payload)
+		return e.deployTenantStack(payload, false)
 	case ActionSetTenantSuspension:
 		return e.setSuspension(payload)
 	case ActionDeleteLinuxUser:
@@ -74,10 +73,12 @@ func (e *Executor) execute(action string, payload json.RawMessage) (string, erro
 		return e.createLinuxUser(payload)
 	case ActionScaffoldTenantFiles:
 		return e.scaffoldTenantFiles(payload)
+	case ActionSetDiskQuota:
+		return e.setDiskQuota(payload)
 	case ActionCollectResourceUsage:
 		return e.collectResourceUsage(payload)
 	case ActionSetContainerLimits:
-		return e.setContainerLimits(payload)
+		return e.deployTenantStack(payload, true)
 	case ActionCollectAccessStats:
 		return e.collectAccessStats(payload)
 	case ActionMysqlCreateDatabase:
@@ -146,61 +147,79 @@ func (e *Executor) updateDomainRouting(payload json.RawMessage) (string, error) 
 	return fmt.Sprintf("routing updated for %d domains", len(req.Domains)), nil
 }
 
-func (e *Executor) deployTenantStack(payload json.RawMessage) (string, error) {
-	var req struct {
-		TenantLinuxUser string `json:"tenant_linux_user"`
-	}
+func (e *Executor) deployTenantStack(payload json.RawMessage, update bool) (string, error) {
+	var req containerInput
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	if err := validateLinuxUser(req.TenantLinuxUser); err != nil {
+	tenantDir, err := e.trustedTenantPath(req.Tenant)
+	if err != nil {
+		return "", err
+	}
+	if err := e.checkComposeFile(); err != nil {
+		return "", err
+	}
+	if err := e.host.checkChroot(tenantDir); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	project := composeProject(req.Tenant)
+	if err := e.checkComposeProject(ctx, project, tenantDir); err != nil {
+		return "", err
+	}
+	if err := e.requireAccount(ctx, req.AccountInput); err != nil {
+		return "", err
+	}
+	if !update {
+		if err := e.checkDiskLimit(req.DiskLimitMB); err != nil {
+			return "", err
+		}
+	}
+	const composePath = "compose.yml"
+	original, err := e.files.ReadFile(composePath)
+	if err != nil {
+		return "", err
+	}
+	content, err := hardenedCompose(original, req, update && !req.KeepLower)
+	if err != nil {
 		return "", err
 	}
 	if err := ensureClientDir(e.files); err != nil {
 		return "", err
 	}
-
-	tenantDir, err := e.trustedTenantPath(req.TenantLinuxUser)
+	files, err := e.siteComposeFiles(content, req.SiteIDs)
 	if err != nil {
 		return "", err
 	}
-	composePath := "compose.yml"
-	hostkitDir := ".hostkit"
-	logPath := filepath.Join(hostkitDir, "deploy.log")
-	statusPath := filepath.Join(hostkitDir, "stack_status")
-
-	// Verify compose.yml exists
-	if err := e.checkComposeFile(); err != nil {
+	if err := atomicWrite(e.files, composePath, content, 0600); err != nil {
 		return "", err
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	project := composeProject(req.TenantLinuxUser)
-	if err := e.checkComposeProject(ctx, project, tenantDir); err != nil {
-		return "", err
+	args := []string{"compose", "--project-name", project, "--env-file", os.DevNull}
+	for _, file := range files {
+		args = append(args, "-f", file)
 	}
-
+	args = append(args, "--project-directory", tenantDir, "up", "-d", "--wait", "--remove-orphans")
+	logPath := filepath.Join(".hostkit", "deploy.log")
+	statusPath := filepath.Join(".hostkit", "stack_status")
 	now := time.Now().UTC().Format(time.RFC3339)
-	e.appendLog(logPath, fmt.Sprintf("%s deploy started\n", now))
 	e.writeStatus(statusPath, "deploying", now)
-
-	stdout, err := e.host.run(ctx, tenantDir, nil, nil, "docker", "compose", "--project-name", project, "--env-file", os.DevNull, "-f", composePath, "up", "-d", "--remove-orphans")
+	_, err = e.host.run(ctx, tenantDir, nil, nil, "docker", args...)
+	if err == nil {
+		var out []byte
+		out, err = e.listContainers(ctx, req.Tenant, tenantDir, "--no-trunc", "-q")
+		if err == nil && len(bytes.Fields(out)) == 0 {
+			err = fmt.Errorf("no running tenant containers after Compose up")
+		}
+	}
 	if err != nil {
-		e.appendLog(logPath, fmt.Sprintf("%s deploy failed: %s\n", time.Now().UTC().Format(time.RFC3339), err))
+		e.appendLog(logPath, fmt.Sprintf("%s deploy failed: %v\n", now, err))
 		e.writeStatus(statusPath, "failed", now)
 		return "", err
 	}
-	e.appendLog(logPath, fmt.Sprintf("%s deploy succeeded\n%s\n", time.Now().UTC().Format(time.RFC3339), stdout))
-	e.writeStatus(statusPath, "deployed", time.Now().UTC().Format(time.RFC3339))
-
-	// Verify containers are running
-	psOut, psErr := e.listContainers(ctx, req.TenantLinuxUser, tenantDir, "--format", "{{json .}}")
-	if psErr != nil {
-		return fmt.Sprintf("deployed but could not verify: %v", psErr), nil
-	}
-
-	return fmt.Sprintf("stack deployed for %s\n%s", req.TenantLinuxUser, string(psOut)), nil
+	e.appendLog(logPath, fmt.Sprintf("%s deploy succeeded\n", now))
+	e.writeStatus(statusPath, "deployed", now)
+	return fmt.Sprintf("stack deployed for %s", req.Tenant), nil
 }
 
 func (e *Executor) appendLog(path, line string) {
@@ -284,17 +303,15 @@ func renderComposeExtension(compose, key string, value any) (string, error) {
 }
 
 func defaultComposeTemplate() string {
-	return "services:\n  web:\n    image: nginx:alpine\n"
+	return "services:\n  web:\n    image: nginxinc/nginx-unprivileged:alpine\n"
 }
 
 func (e *Executor) scaffoldTenantFiles(payload json.RawMessage) (string, error) {
-	var req struct {
-		TenantLinuxUser string `json:"tenant_linux_user"`
-	}
+	var req AccountInput
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	if err := validateLinuxUser(req.TenantLinuxUser); err != nil {
+	if err := e.checkDiskLimit(req.DiskLimitMB); err != nil {
 		return "", err
 	}
 	if err := ensureClientDir(e.files); err != nil {
@@ -337,7 +354,7 @@ func (e *Executor) scaffoldTenantFiles(payload json.RawMessage) (string, error) 
 		}
 	}
 
-	return fmt.Sprintf("tenant files scaffolded for %s", req.TenantLinuxUser), nil
+	return fmt.Sprintf("tenant files scaffolded for %s", req.Tenant), nil
 }
 
 // --- Mailcow actions ---
@@ -637,17 +654,12 @@ func (e *Executor) collectResourceUsage(payload json.RawMessage) (string, error)
 		return "", err
 	}
 
-	// Measure disk usage via du
-	var diskBytes int64
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	duOut, err := e.host.run(ctx, "", nil, nil, "du", "-sb", "--", tenantDir)
-	if err == nil {
-		parts := strings.Fields(string(duOut))
-		if len(parts) > 0 {
-			fmt.Sscanf(parts[0], "%d", &diskBytes)
-		}
+	diskBytes, err := e.diskUsage()
+	if err != nil {
+		return "", err
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
 	// Count running containers via docker compose
 	var containerCount int
@@ -663,89 +675,6 @@ func (e *Executor) collectResourceUsage(payload json.RawMessage) (string, error)
 
 	result := fmt.Sprintf(`{"disk_bytes":%d,"container_count":%d}`, diskBytes, containerCount)
 	return result, nil
-}
-
-// --- Container resource limits ---
-
-func (e *Executor) setContainerLimits(payload json.RawMessage) (string, error) {
-	var req struct {
-		TenantLinuxUser string  `json:"tenant_linux_user"`
-		CPUCores        float64 `json:"cpu_cores"`
-		MemoryMB        int     `json:"memory_mb"`
-	}
-	if err := json.Unmarshal(payload, &req); err != nil {
-		return "", err
-	}
-	if err := validateLinuxUser(req.TenantLinuxUser); err != nil {
-		return "", err
-	}
-	if req.CPUCores <= 0 {
-		req.CPUCores = 1.0
-	}
-	if req.MemoryMB <= 0 {
-		req.MemoryMB = 512
-	}
-
-	tenantDir, err := e.trustedTenantPath(req.TenantLinuxUser)
-	if err != nil {
-		return "", err
-	}
-	composePath := "compose.yml"
-	if err := e.checkComposeFile(); err != nil {
-		return "", err
-	}
-
-	original, err := e.files.ReadFile(composePath)
-	if err != nil {
-		return "", err
-	}
-	content, err := renderComposeExtension(string(original), "x-hostkit-resources", struct {
-		CPUCores float64 `yaml:"cpu_cores"`
-		MemoryMB int     `yaml:"memory_mb"`
-	}{math.Round(req.CPUCores*100) / 100, req.MemoryMB})
-	if err != nil {
-		return "", err
-	}
-	_ = e.files.WriteFile(composePath+".bak", original, 0o600)
-
-	if err := e.files.WriteFile(composePath, []byte(content), 0o600); err != nil {
-		_ = e.files.WriteFile(composePath, original, 0o600)
-		return "", err
-	}
-
-	// Apply limits via docker compose update (recreate with new resource constraints)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-
-	// Docker compose supports deploy.resources in swarm mode, but for standalone
-	// we use --memory and --cpus flags via docker update on running containers
-	psOut, err := e.listContainers(ctx, req.TenantLinuxUser, tenantDir, "--no-trunc", "-q")
-	if err != nil {
-		return fmt.Sprintf("limits written to compose.yml but no running containers to update: %v", err), nil
-	}
-
-	containerIDs := strings.Fields(strings.TrimSpace(string(psOut)))
-	var updated int
-	for _, cid := range containerIDs {
-		if cid == "" {
-			continue
-		}
-		if !containerIDPattern.MatchString(cid) {
-			return "", fmt.Errorf("invalid Docker container ID")
-		}
-		_, err := e.host.run(ctx, "", nil, nil, "docker", "update",
-			"--memory", fmt.Sprintf("%dm", req.MemoryMB),
-			"--cpus", fmt.Sprintf("%.2f", req.CPUCores),
-			"--", cid)
-		if err != nil {
-			e.appendLog(filepath.Join(".hostkit", "deploy.log"),
-				fmt.Sprintf("%s container limit update failed for %s: %v\n", time.Now().UTC().Format(time.RFC3339), cid, err))
-		} else {
-			updated++
-		}
-	}
-
-	return fmt.Sprintf("resource limits set: %.2f CPU, %dMB RAM — %d containers updated", req.CPUCores, req.MemoryMB, updated), nil
 }
 
 // --- Access stats collection ---
@@ -1055,9 +984,15 @@ func (e *Executor) mysqlRevoke(payload json.RawMessage) (string, error) {
 func ensureClientDir(root *os.Root) error {
 	hostkitDir := ".hostkit"
 
-	if err := root.MkdirAll(hostkitDir, 0o700); err != nil {
+	if err := root.Mkdir(hostkitDir, 0o700); err != nil && !os.IsExist(err) {
 		return err
 	}
-
+	info, err := root.Lstat(hostkitDir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || !trustedOwner(info) || info.Mode().Perm() != 0700 {
+		return fmt.Errorf("invalid agent tenant state directory")
+	}
 	return nil
 }

@@ -24,7 +24,7 @@ func TestExecuteAuthenticationAndScope(t *testing.T) {
 	const token = "shared-token"
 	handler := New(actions.NewRegistry(), token).Handler()
 
-	const valid = `{"action":"scaffold_tenant_files","tenant":"t0000000000000001","job_id":1,"payload":{"tenant_linux_user":"t0000000000000001"}}`
+	const valid = `{"action":"scaffold_tenant_files","tenant":"t0000000000000001","job_id":1,"payload":{"tenant_linux_user":"t0000000000000001","disk_limit_mb":10240}}`
 	const mismatch = `{"action":"scaffold_tenant_files","tenant":"t0000000000000001","payload":{"tenant_linux_user":"t0000000000000002"}}`
 	const traversal = `{"action":"scaffold_tenant_files","tenant":"../t0000000000000002","payload":{"tenant_linux_user":"../t0000000000000002"}}`
 	const noTenant = `{"action":"scaffold_tenant_files","payload":{"tenant_linux_user":"t0000000000000002"}}`

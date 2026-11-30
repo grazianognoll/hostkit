@@ -22,6 +22,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/emanuele/hostkit/backend/internal/agentclient"
 	"github.com/emanuele/hostkit/backend/internal/auth"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
@@ -39,6 +40,7 @@ const (
 )
 
 type Config struct {
+	AgentClient     *agentclient.Client
 	JobSecrets      *secretbox.Box
 	SessionTTL      time.Duration
 	CookieSecure    bool
@@ -691,7 +693,7 @@ func (s *Server) handleMeSites(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load sites failed"})
 			return
 		}
-		maxSites := s.getTenantLimit(r.Context(), *p.User.TenantID, "max_sites", 10)
+		maxSites := min(256, s.getTenantLimit(r.Context(), *p.User.TenantID, "max_sites", 10))
 		if len(existingSites) >= maxSites {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": fmt.Sprintf("site limit reached (%d)", maxSites)})
 			return
@@ -708,6 +710,17 @@ func (s *Server) handleMeSites(w http.ResponseWriter, r *http.Request) {
 		if name == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required"})
 			return
+		}
+		if s.cfg.AgentClient != nil {
+			usage, err := s.measureTenantUsage(r.Context(), *p.User.TenantID)
+			if err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant disk usage unavailable"})
+				return
+			}
+			if usage.DiskBytes >= usage.DiskLimitBytes {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant disk limit reached"})
+				return
+			}
 		}
 		item, err := s.store.Sites().Create(r.Context(), repository.Site{
 			TenantID: *p.User.TenantID,
@@ -1293,6 +1306,7 @@ func (s *Server) handleAdminTenantFeatures(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		var results []repository.FeatureToggle
+		diskChanged, containerChanged := false, false
 		for _, f := range req.Features {
 			name := strings.TrimSpace(f.FeatureName)
 			if name == "" {
@@ -1310,9 +1324,33 @@ func (s *Server) handleAdminTenantFeatures(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			results = append(results, item)
+			switch name {
+			case "max_disk_mb":
+				diskChanged = true
+			case "max_cpu_cores", "max_memory_mb", "max_pids":
+				containerChanged = true
+			}
 		}
 		_ = s.audit(r.Context(), &p.User, "admin.features.update", fmt.Sprintf("tenant:%d", tenantID), "success", fmt.Sprintf(`{"count":%d}`, len(req.Features)))
-		writeJSON(w, http.StatusOK, map[string]any{"features": results})
+		response := map[string]any{"features": results}
+		for _, change := range []struct {
+			changed     bool
+			key, action string
+		}{
+			{diskChanged, "quota_job_id", "set_disk_quota"},
+			{containerChanged, "container_limits_job_id", "set_container_limits"},
+		} {
+			if !change.changed {
+				continue
+			}
+			job, err := s.enqueueAgentActionJob(r.Context(), p.User, change.action, &tenantID, map[string]any{})
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "limits saved but reconciliation job could not be queued"})
+				return
+			}
+			response[change.key] = job.ID
+		}
+		writeJSON(w, http.StatusOK, response)
 	default:
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 	}
@@ -2239,14 +2277,21 @@ func (s *Server) handleMeContainerLimits(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	// Enforce limits from feature toggles
-	maxCPU := float64(s.getTenantLimit(r.Context(), *p.User.TenantID, "max_cpu_cores", 2))
-	maxMem := s.getTenantLimit(r.Context(), *p.User.TenantID, "max_memory_mb", 1024)
+	limits, err := repository.TenantResourceLimits(r.Context(), s.store, *p.User.TenantID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load tenant limits failed"})
+		return
+	}
+	maxCPU, maxMem := float64(limits.CPU), limits.MemoryMB
 	if req.CPUCores <= 0 || req.CPUCores > maxCPU {
 		req.CPUCores = maxCPU
 	}
 	if req.MemoryMB <= 0 || req.MemoryMB > maxMem {
 		req.MemoryMB = maxMem
 	}
+
+	req.CPUCores = max(.01, req.CPUCores)
+	req.MemoryMB = max(16, req.MemoryMB)
 
 	tenant, err := s.store.Tenants().ByID(r.Context(), *p.User.TenantID)
 	if err != nil {
@@ -2666,17 +2711,29 @@ func (s *Server) handleMeResourceUsage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant required"})
 		return
 	}
-	usage, err := s.store.ResourceUsages().LatestByTenantID(r.Context(), *p.User.TenantID)
-	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"usage": nil, "message": "no usage data collected yet"})
-		return
+	var usage repository.ResourceUsage
+	var err error
+	if s.cfg.AgentClient != nil {
+		usage, err = s.measureTenantUsage(r.Context(), *p.User.TenantID)
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant disk usage unavailable"})
+			return
+		}
+	} else {
+		usage, err = s.store.ResourceUsages().LatestByTenantID(r.Context(), *p.User.TenantID)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"usage": nil, "message": "no usage data collected yet"})
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"usage": map[string]any{
-			"disk_bytes":      usage.DiskBytes,
-			"disk_mb":         usage.DiskBytes / (1024 * 1024),
-			"container_count": usage.ContainerCount,
-			"measured_at":     usage.MeasuredAt,
+			"disk_bytes":       usage.DiskBytes,
+			"disk_mb":          usage.DiskBytes / (1024 * 1024),
+			"disk_limit_bytes": usage.DiskLimitBytes,
+			"over_quota":       usage.DiskLimitBytes > 0 && usage.DiskBytes >= usage.DiskLimitBytes,
+			"container_count":  usage.ContainerCount,
+			"measured_at":      usage.MeasuredAt,
 		},
 	})
 }

@@ -122,6 +122,14 @@ Complete WebAuthn registration. Body: `{"credential": {...}}`.
 
 ---
 
+### GET /api/me/resource-usage
+
+Returns the authenticated tenant's live home usage. The response contains `usage.disk_bytes`, `usage.disk_limit_bytes`, `usage.over_quota`, `usage.container_count`, and `usage.measured_at`. Usage at or above the limit blocks site creation with HTTP 403. HTTP 503 means the tenant agent could not provide a fresh measurement.
+
+### POST /api/me/container-limits
+
+Accepts `cpu_cores` and `memory_mb`. Returns HTTP 202 with the clamped settings and a job ID. The job re-renders the tenant’s per-site Compose files and applies the settings through Compose.
+
 ## Admin
 
 ### GET /api/admin/ping
@@ -145,6 +153,8 @@ Upsert feature toggles.
 ```json
 {"features": [{"feature_name": "php", "enabled": true, "limit_value": 512}]}
 ```
+
+Changes to `max_disk_mb` enqueue a quota update and return `quota_job_id`. Changes to `max_cpu_cores`, `max_memory_mb`, or `max_pids` enqueue Compose reconciliation and return `container_limits_job_id`. Poll these jobs for agent confirmation.
 
 ### GET /api/admin/jobs
 List recent jobs. Query: `?limit=50`.

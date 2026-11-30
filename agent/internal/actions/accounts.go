@@ -14,17 +14,22 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 )
 
 var publicKeyLine = regexp.MustCompile(`^(ssh-(rsa|ed25519)|ecdsa-sha2-nistp(256|384|521))[ \t]+[A-Za-z0-9+/=]+([ \t].*)?$`)
 
+var sshPolicyMu sync.Mutex
+
 const tenantShell = "/usr/sbin/nologin"
 
 type AccountInput struct {
-	Tenant  string `json:"tenant_linux_user"`
-	UID     int64  `json:"unix_uid"`
-	Archive bool   `json:"archive_home"`
+	Tenant      string `json:"tenant_linux_user"`
+	UID         int64  `json:"unix_uid"`
+	DiskLimitMB int64  `json:"disk_limit_mb"`
+	Archive     bool   `json:"archive_home"`
 }
 
 func (a AccountInput) uid() (string, error) {
@@ -88,6 +93,9 @@ func (e *Executor) createLinuxUser(payload json.RawMessage) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := e.host.checkChroot(home); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	exists, err := e.account(ctx, a, home)
@@ -104,7 +112,12 @@ func (e *Executor) createLinuxUser(payload json.RawMessage) (string, error) {
 		}
 	}
 	if !exists {
-		if _, err := e.host.run(ctx, "", nil, nil, "useradd", "--system", "--uid", uid, "--gid", uid, "--home-dir", home, "--no-create-home", "--no-user-group", "--shell", tenantShell, "--", a.Tenant); err != nil {
+		if _, err := e.host.run(ctx, "", nil, nil, "useradd", "--system", "--uid", uid, "--gid", uid, "--home-dir", home, "--no-create-home", "--no-user-group", "--shell", tenantShell, "--groups", "hostkit-sftp", "--", a.Tenant); err != nil {
+			return "", err
+		}
+	}
+	if exists {
+		if _, err := e.host.run(ctx, "", nil, nil, "usermod", "--append", "--groups", "hostkit-sftp", "--", a.Tenant); err != nil {
 			return "", err
 		}
 	}
@@ -141,6 +154,12 @@ func (e *Executor) createLinuxUser(payload json.RawMessage) (string, error) {
 	if err := ensureClientDir(e.files); err != nil {
 		return "", err
 	}
+	if a.DiskLimitMB == 0 {
+		a.DiskLimitMB = 10240
+	}
+	if err := e.applyDiskQuota(ctx, a, a.DiskLimitMB); err != nil {
+		return "", err
+	}
 	if err := e.configureSSH(ctx, a.Tenant, nil); err != nil {
 		return "", err
 	}
@@ -165,6 +184,19 @@ func (e *Executor) deleteLinuxUser(payload json.RawMessage) (string, error) {
 	group, err := e.group(ctx, a)
 	if err != nil {
 		return "", err
+	}
+	if exists || group {
+		backend, err := configuredQuota()
+		if err != nil {
+			return "", err
+		}
+		uid, err := a.uid()
+		if err != nil {
+			return "", err
+		}
+		if err := backend.set(ctx, e.host, home, uid, 0, false); err != nil {
+			return "", err
+		}
 	}
 	if exists {
 		if _, err := e.host.run(ctx, "", nil, nil, "userdel", "--", a.Tenant); err != nil {
@@ -369,7 +401,7 @@ func (e *Executor) verifyTenantSSH(ctx context.Context, tenant, password string)
 		return err
 	}
 	lines := strings.Split(string(out), "\n")
-	for _, line := range []string{"chrootdirectory %h", "forcecommand internal-sftp -d /web", "disableforwarding yes", "permittty no", "permituserrc no", "kbdinteractiveauthentication no", "pubkeyauthentication yes", "authorizedkeysfile .ssh/authorized_keys", "passwordauthentication " + password, "usepam yes"} {
+	for _, line := range []string{"chrootdirectory %h", "forcecommand internal-sftp -d /web", "disableforwarding yes", "allowtcpforwarding no", "x11forwarding no", "permittunnel no", "permittty no", "permituserrc no", "kbdinteractiveauthentication no", "pubkeyauthentication yes", "authorizedkeysfile .ssh/authorized_keys", "passwordauthentication " + password, "usepam yes"} {
 		if !slices.Contains(lines, line) {
 			return fmt.Errorf("sshd has not loaded the expected tenant policy for %s", tenant)
 		}
@@ -378,6 +410,8 @@ func (e *Executor) verifyTenantSSH(ctx context.Context, tenant, password string)
 }
 
 func (e *Executor) configureSSH(ctx context.Context, tenant string, enabled *bool) error {
+	sshPolicyMu.Lock()
+	defer sshPolicyMu.Unlock()
 	root, err := sshConfigRoot()
 	if err != nil {
 		return err
@@ -389,10 +423,10 @@ func (e *Executor) configureSSH(ctx context.Context, tenant string, enabled *boo
 		return err
 	}
 	password := "no"
-	if enabled == nil && bytes.HasSuffix(previous, []byte("PasswordAuthentication yes\n")) || enabled != nil && *enabled {
+	if enabled == nil && bytes.Contains(previous, []byte("\n    PasswordAuthentication yes\n")) || enabled != nil && *enabled {
 		password = "yes"
 	}
-	body := fmt.Appendf(nil, "Match User %s\n    ChrootDirectory %%h\n    ForceCommand internal-sftp -d /web\n    DisableForwarding yes\n    PermitTTY no\n    PermitUserRC no\n    KbdInteractiveAuthentication no\n    PubkeyAuthentication yes\n    AuthorizedKeysFile .ssh/authorized_keys\n    PasswordAuthentication %s\n", tenant, password)
+	body := fmt.Appendf(nil, "Match User %s\n    ChrootDirectory %%h\n    ForceCommand internal-sftp -d /web\n    AllowTcpForwarding no\n    X11Forwarding no\n    PermitTunnel no\n    DisableForwarding yes\n    PermitTTY no\n    PermitUserRC no\n    KbdInteractiveAuthentication no\n    PubkeyAuthentication yes\n    AuthorizedKeysFile .ssh/authorized_keys\n    PasswordAuthentication %s\nMatch all\n", tenant, password)
 	changed := !bytes.Equal(previous, body)
 	if changed {
 		if err := atomicWrite(root, path, body, 0600); err != nil {
@@ -404,22 +438,65 @@ func (e *Executor) configureSSH(ctx context.Context, tenant string, enabled *boo
 		err = e.reloadSSH(ctx)
 	}
 	if err != nil && changed {
+		var rollback error
 		if previous == nil {
-			return errors.Join(err, root.Remove(path))
+			rollback = root.Remove(path)
+		} else {
+			rollback = atomicWrite(root, path, previous, 0600)
 		}
-		return errors.Join(err, atomicWrite(root, path, previous, 0600))
+		if rollback == nil {
+			restoreCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			rollback = e.reloadSSH(restoreCtx)
+		}
+		return errors.Join(err, rollback)
 	}
 	return err
 }
 
 func (e *Executor) removeSSH(ctx context.Context, tenant string) error {
+	sshPolicyMu.Lock()
+	defer sshPolicyMu.Unlock()
 	root, err := sshConfigRoot()
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	if err := root.Remove(tenant + ".conf"); err != nil && !os.IsNotExist(err) {
+	path := tenant + ".conf"
+	previous, err := root.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	return e.reloadSSH(ctx)
+	if err := root.Remove(path); err != nil {
+		return err
+	}
+	if err := e.reloadSSH(ctx); err != nil {
+		rollback := atomicWrite(root, path, previous, 0600)
+		if rollback == nil {
+			restoreCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			rollback = e.reloadSSH(restoreCtx)
+		}
+		return errors.Join(err, rollback)
+	}
+	return nil
+}
+
+func checkChroot(home string) error {
+	for dir := home; ; dir = filepath.Dir(dir) {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return err
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || stat.Uid != 0 || !info.IsDir() || info.Mode().Perm()&0022 != 0 {
+			return fmt.Errorf("unsafe SSH chroot directory: %s", dir)
+		}
+		if dir == filepath.Dir(dir) {
+			return nil
+		}
+	}
 }

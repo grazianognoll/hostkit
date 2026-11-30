@@ -23,20 +23,66 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 	}
 
 	switch payload.Action {
-	case "create_linux_user", "delete_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys":
+	case "set_disk_quota", "scaffold_tenant_files", "deploy_tenant_stack", "set_container_limits", "collect_resource_usage", "create_linux_user", "delete_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys":
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(payload.Input, &fields); err != nil || fields == nil {
 			return repository.Tenant{}, "", fmt.Errorf("invalid account job input")
 		}
-		identity, _ := json.Marshal(tenant.SystemID)
+		setField := func(name string, value any) {
+			for key := range fields {
+				if strings.EqualFold(key, name) {
+					delete(fields, key)
+				}
+			}
+			fields[name], _ = json.Marshal(value)
+		}
 		if supplied, ok := fields["tenant_linux_user"]; ok {
 			var user string
 			if json.Unmarshal(supplied, &user) != nil || user != tenant.SystemID {
 				return repository.Tenant{}, "", fmt.Errorf("account user does not match job tenant")
 			}
 		}
-		fields["tenant_linux_user"] = identity
-		fields["unix_uid"], _ = json.Marshal(tenant.UnixUID)
+		setField("tenant_linux_user", tenant.SystemID)
+		setField("unix_uid", tenant.UnixUID)
+		switch payload.Action {
+		case "create_linux_user", "set_disk_quota", "scaffold_tenant_files", "deploy_tenant_stack", "set_container_limits", "collect_resource_usage":
+			limits, err := repository.TenantResourceLimits(ctx, w.store, tenant.ID)
+			if err != nil {
+				return repository.Tenant{}, "", err
+			}
+			setField("disk_limit_mb", limits.DiskMB)
+			if payload.Action == "deploy_tenant_stack" || payload.Action == "set_container_limits" {
+				sites, err := w.store.Sites().ListByTenantID(ctx, tenant.ID)
+				if err != nil {
+					return repository.Tenant{}, "", err
+				}
+				ids := make([]int64, 0, len(sites))
+				for _, site := range sites {
+					ids = append(ids, site.ID)
+				}
+				setField("site_ids", ids)
+				setField("keep_lower_limits", fields["cpu_cores"] == nil && fields["memory_mb"] == nil)
+				var cpu float64
+				var memory int
+				if payload.Action == "set_container_limits" {
+					if value := fields["cpu_cores"]; value != nil && json.Unmarshal(value, &cpu) != nil {
+						return repository.Tenant{}, "", fmt.Errorf("invalid CPU limit")
+					}
+					if value := fields["memory_mb"]; value != nil && json.Unmarshal(value, &memory) != nil {
+						return repository.Tenant{}, "", fmt.Errorf("invalid memory limit")
+					}
+				}
+				if cpu <= 0 {
+					cpu = float64(limits.CPU)
+				}
+				if memory <= 0 {
+					memory = limits.MemoryMB
+				}
+				setField("cpu_cores", max(.01, min(cpu, float64(limits.CPU))))
+				setField("memory_mb", max(16, min(memory, limits.MemoryMB)))
+				setField("pids_limit", limits.PIDs)
+			}
+		}
 		payload.Input, err = json.Marshal(fields)
 		if err != nil {
 			return repository.Tenant{}, "", err

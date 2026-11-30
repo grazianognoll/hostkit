@@ -13,3 +13,5 @@ func (f fakeHost) run(ctx context.Context, dir string, input io.Reader, env []st
 }
 
 func (fakeHost) chown(*os.Root, string, int, int) error { return nil }
+
+func (fakeHost) checkChroot(string) error { return nil }

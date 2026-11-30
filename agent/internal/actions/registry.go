@@ -16,6 +16,7 @@ const (
 	ActionSyncAuthorizedKeys  = "sync_authorized_keys"
 	ActionUpdateDomainRouting = "update_domain_routing"
 
+	ActionSetDiskQuota         = "set_disk_quota"
 	ActionCollectResourceUsage = "collect_resource_usage"
 	ActionSetContainerLimits   = "set_container_limits"
 	ActionCollectAccessStats   = "collect_access_stats"
@@ -57,6 +58,7 @@ func NewRegistry() Registry {
 		ActionSetSFTPPasswordAuth:  scopeFilesystem,
 		ActionSyncAuthorizedKeys:   scopeFilesystem,
 		ActionUpdateDomainRouting:  scopeFilesystem,
+		ActionSetDiskQuota:         scopeFilesystem,
 		ActionCollectResourceUsage: scopeFilesystem,
 		ActionSetContainerLimits:   scopeFilesystem,
 		ActionCollectAccessStats:   scopeFilesystem,

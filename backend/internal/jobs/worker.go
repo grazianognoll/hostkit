@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -59,17 +58,6 @@ func (w *Worker) Start(ctx context.Context, interval time.Duration) {
 	}
 }
 
-func (w *Worker) agentForTenant(ctx context.Context, tenant repository.Tenant) (*agentclient.Client, error) {
-	if tenant.AgentID == nil {
-		return w.defaultAgent, nil
-	}
-	agent, err := w.store.Agents().ByID(ctx, *tenant.AgentID)
-	if err != nil || agent.Status != "active" {
-		return nil, fmt.Errorf("assigned tenant agent unavailable")
-	}
-	return agentclient.New(agent.URL, agent.Token), nil
-}
-
 func (w *Worker) ProcessOnce(ctx context.Context) error {
 	job, err := w.store.Jobs().ClaimNextPending(ctx)
 	if err != nil {
@@ -87,7 +75,7 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	if err != nil {
 		return w.handleFailure(ctx, job, err.Error())
 	}
-	client, err := w.agentForTenant(callCtx, tenant)
+	client, err := agentclient.ForTenant(callCtx, w.store, w.defaultAgent, tenant)
 	if err != nil {
 		return w.handleFailure(ctx, job, err.Error())
 	}
@@ -116,6 +104,26 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	if err != nil {
 		return w.handleFailure(ctx, job, err.Error())
 	}
+	if payload.Action == "collect_resource_usage" {
+		var measured struct {
+			DiskBytes      *int64 `json:"disk_bytes"`
+			ContainerCount int    `json:"container_count"`
+		}
+		var requested struct {
+			DiskLimitMB int64 `json:"disk_limit_mb"`
+		}
+		if result.Status != "ok" || json.Unmarshal([]byte(result.Output), &measured) != nil ||
+			measured.DiskBytes == nil || *measured.DiskBytes < 0 || measured.ContainerCount < 0 ||
+			json.Unmarshal(input, &requested) != nil {
+			return w.handleFailure(ctx, job, "invalid agent resource usage")
+		}
+		if _, err := w.store.ResourceUsages().Create(ctx, repository.ResourceUsage{
+			TenantID: tenant.ID, DiskBytes: *measured.DiskBytes, DiskLimitBytes: requested.DiskLimitMB * 1024 * 1024,
+			ContainerCount: measured.ContainerCount, MeasuredAt: time.Now().UTC(),
+		}); err != nil {
+			return w.handleFailure(ctx, job, err.Error())
+		}
+	}
 	if serviceStatus != "" {
 		if result.Status != "ok" {
 			return w.handleFailure(ctx, job, "agent did not confirm tenant service status")
@@ -139,7 +147,7 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 
 func allowedDuringSuspension(tenant repository.Tenant, action string) bool {
 	switch action {
-	case "collect_resource_usage", "collect_access_stats", "mysql_drop_database", "mysql_drop_user", "mailcow_delete_mailbox", "mailcow_delete_domain":
+	case "set_disk_quota", "collect_resource_usage", "collect_access_stats", "mysql_drop_database", "mysql_drop_user", "mailcow_delete_mailbox", "mailcow_delete_domain":
 		return true
 	case "create_linux_user":
 		// Legacy panel-only suspension has no confirmed host transition. Allow

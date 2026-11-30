@@ -169,6 +169,7 @@ type ResourceUsage struct {
 	ID             int64
 	TenantID       int64
 	DiskBytes      int64
+	DiskLimitBytes int64
 	ContainerCount int
 	MeasuredAt     time.Time
 }

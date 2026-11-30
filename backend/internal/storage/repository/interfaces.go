@@ -155,6 +155,7 @@ type ManagedDatabaseGrantRepository interface {
 }
 
 type ResourceUsageRepository interface {
+	// Create stores the disk limit effective when the usage was measured.
 	Create(context.Context, ResourceUsage) (ResourceUsage, error)
 	LatestByTenantID(context.Context, int64) (ResourceUsage, error)
 	DeleteOlderThanDays(context.Context, int) (int64, error)

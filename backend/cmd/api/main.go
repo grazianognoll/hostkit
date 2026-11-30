@@ -85,6 +85,7 @@ func main() {
 
 	srv := api.NewServer(store, api.Config{
 		JobSecrets:          secrets,
+		AgentClient:         agentClient,
 		SessionTTL:          24 * time.Hour,
 		CookieSecure:        os.Getenv("COOKIE_INSECURE") == "",
 		TOTPIssuer:          envOrDefault("TOTP_ISSUER", "HostKit"),

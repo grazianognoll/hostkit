@@ -26,7 +26,7 @@ Copy `.env.example` to `.env` and replace each placeholder with a different valu
 
 ## Production tenant isolation
 
-Deploy the privileged agent directly on the Linux host with systemd. The installation, SSH configuration, UID range, legacy resource cutover, and suspension operations are documented in [Tenant isolation](docs/ISOLATION.md).
+Deploy the privileged agent directly on the Linux host with systemd. Host setup, SFTP chroot configuration, persistent Compose limits, disk quotas, and legacy tenant cutover are documented in [Tenant isolation](docs/ISOLATION.md).
 
 ## Passwords and administrator MFA
 

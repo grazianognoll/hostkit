@@ -17,10 +17,13 @@ const isolationTenant = "t0000000000000001"
 func TestUnixAccountLifecycle(t *testing.T) {
 	root, sshDir := t.TempDir(), t.TempDir()
 	t.Setenv("HOSTKIT_SSHD_TENANTS_DIR", sshDir)
+	t.Setenv("HOSTKIT_QUOTA_BACKEND", "ext4")
+	t.Setenv("HOSTKIT_QUOTA_MOUNT", root)
 	executor := NewExecutor(NewRegistry(), root, nil)
 	home := filepath.Join(root, isolationTenant)
 	var user, group bool
 	var adds, rotations int
+	var quotaChanges []string
 	executor.host = fakeHost(func(_ context.Context, _ string, input io.Reader, _ []string, name string, args ...string) ([]byte, error) {
 		switch name {
 		case "getent":
@@ -48,11 +51,23 @@ func TestUnixAccountLifecycle(t *testing.T) {
 			}
 			group = true
 		case "useradd":
-			if !group || user || !slices.Equal(args, []string{"--system", "--uid", "20000", "--gid", "20000", "--home-dir", home, "--no-create-home", "--no-user-group", "--shell", tenantShell, "--", isolationTenant}) {
+			if !group || user || !slices.Equal(args, []string{"--system", "--uid", "20000", "--gid", "20000", "--home-dir", home, "--no-create-home", "--no-user-group", "--shell", tenantShell, "--groups", "hostkit-sftp", "--", isolationTenant}) {
 				t.Fatalf("unexpected useradd: %v", args)
 			}
 			user = true
 			adds++
+		case "usermod":
+			if !slices.Equal(args, []string{"--append", "--groups", "hostkit-sftp", "--", isolationTenant}) {
+				t.Fatalf("unexpected usermod: %v", args)
+			}
+		case "findmnt":
+			return fmt.Appendf(nil, "%s ext4 rw,usrquota\n", root), nil
+		case "setquota":
+			if len(args) != 8 || !slices.Equal(args[:4], []string{"-u", "--", "20000", "0"}) ||
+				!slices.Equal(args[5:], []string{"0", "0", root}) {
+				t.Fatalf("invalid quota operation %v", args)
+			}
+			quotaChanges = append(quotaChanges, args[4])
 		case "chpasswd":
 			raw, err := io.ReadAll(input)
 			if err != nil || len(args) != 0 || string(raw) != isolationTenant+":an:SFTP-password\n" {
@@ -101,6 +116,13 @@ func TestUnixAccountLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := apply(ActionSetDiskQuota, `,"disk_limit_mb":8`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := executor.Execute(ActionSetDiskQuota, isolationTenant,
+		fmt.Appendf(nil, `{"tenant_linux_user":"%s","unix_uid":20001,"disk_limit_mb":8}`, isolationTenant)); err == nil {
+		t.Fatal("another account UID was accepted for a quota change")
+	}
 	if adds != 1 {
 		t.Fatalf("expected one account creation, got %d", adds)
 	}
@@ -148,6 +170,9 @@ func TestUnixAccountLifecycle(t *testing.T) {
 		if err := apply(ActionDeleteLinuxUser, `,"archive_home":true`); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if !slices.Equal(quotaChanges, []string{"10485760", "10485760", "8192", "0"}) {
+		t.Fatalf("incorrect sequence of create, update and delete quota changes: %v", quotaChanges)
 	}
 	if user || group {
 		t.Fatal("Unix identity survived deletion")

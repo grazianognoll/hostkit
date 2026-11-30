@@ -125,7 +125,7 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 	output, err := s.executor.Execute(req.Action, req.Tenant, req.Payload)
 	if err != nil {
 		switch req.Action {
-		case actions.ActionSetTenantSuspension, actions.ActionCreateLinuxUser, actions.ActionDeleteLinuxUser, actions.ActionRotateSFTPPassword, actions.ActionSetSFTPPasswordAuth, actions.ActionSyncAuthorizedKeys:
+		case actions.ActionSetDiskQuota, actions.ActionSetContainerLimits, actions.ActionDeployTenantStack, actions.ActionSetTenantSuspension, actions.ActionCreateLinuxUser, actions.ActionDeleteLinuxUser, actions.ActionRotateSFTPPassword, actions.ActionSetSFTPPasswordAuth, actions.ActionSyncAuthorizedKeys:
 			slog.Warn("tenant host action failed", "action", req.Action, "job_id", req.JobID, "error", err)
 		}
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})

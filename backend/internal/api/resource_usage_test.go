@@ -1,0 +1,158 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/jobs"
+	"github.com/emanuele/hostkit/backend/internal/storage/repository"
+	"github.com/emanuele/hostkit/backend/internal/storage/sqlite"
+)
+
+func TestTenantQuotaGuardsSiteCreation(t *testing.T) {
+	db := mustOpenTestDB(t)
+	seedAuthFixture(t, db)
+	store := sqlite.NewStore(db)
+	ctx := context.Background()
+	tenant, err := store.Tenants().ByID(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := int64(1)
+	if _, err := store.FeatureToggles().Upsert(ctx, repository.FeatureToggle{
+		TenantID: tenant.ID, FeatureName: "max_disk_mb", Enabled: true, LimitValue: &limit,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var disk atomic.Int64
+	disk.Store(1 << 20)
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request agentclient.ExecuteRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Tenant != tenant.SystemID ||
+			request.Action != "collect_resource_usage" || r.Header.Get("X-Agent-Signature") == "" {
+			t.Errorf("unexpected agent measurement request: %+v %v", request, err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var payload struct {
+			Tenant string `json:"tenant_linux_user"`
+		}
+		if err := json.Unmarshal(request.Payload, &payload); err != nil || payload.Tenant != tenant.SystemID {
+			t.Errorf("usage payload crossed tenant boundaries: %+v %v", payload, err)
+		}
+		if disk.Load() < 0 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		output, _ := json.Marshal(map[string]int64{"disk_bytes": disk.Load()})
+		_ = json.NewEncoder(w).Encode(agentclient.ExecuteResponse{Status: "ok", Output: string(output)})
+	}))
+	defer agent.Close()
+	server := NewServer(store, Config{AgentClient: agentclient.New(agent.URL, "token")})
+	principal := Principal{User: repository.User{TenantID: &tenant.ID}}
+	ctx = context.WithValue(ctx, principalContextKey{}, principal)
+	site := func(body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/api/me/sites", strings.NewReader(body)).WithContext(ctx)
+		out := httptest.NewRecorder()
+		server.handleMeSites(out, r)
+		return out
+	}
+	if out := site(`{"name":"test","tenant_id":2}`); out.Code != http.StatusBadRequest {
+		t.Fatalf("site creation accepted a supplied tenant: %d %s", out.Code, out.Body)
+	}
+	if out := site(`{"name":"test"}`); out.Code != http.StatusForbidden {
+		t.Fatalf("over-quota creation: %d %s", out.Code, out.Body)
+	}
+	out := httptest.NewRecorder()
+	server.handleMeResourceUsage(out, httptest.NewRequest(http.MethodGet, "/api/me/resource-usage", nil).WithContext(ctx))
+	if out.Code != http.StatusOK || !strings.Contains(out.Body.String(), `"over_quota":true`) || !strings.Contains(out.Body.String(), `"disk_limit_bytes":1048576`) {
+		t.Fatalf("usage response: %d %s", out.Code, out.Body)
+	}
+	disk.Store(-1)
+	if out := site(`{"name":"test"}`); out.Code != http.StatusServiceUnavailable {
+		t.Fatalf("site creation accepted without fresh usage: %d %s", out.Code, out.Body)
+	}
+	disk.Store((1 << 20) - 1)
+	if out := site(`{"name":"test"}`); out.Code != http.StatusCreated {
+		t.Fatalf("under-quota creation: %d %s", out.Code, out.Body)
+	}
+	sites, err := store.Sites().ListByTenantID(ctx, tenant.ID)
+	if err != nil || len(sites) != 1 {
+		t.Fatalf("tenant's created sites: %v %v", sites, err)
+	}
+}
+
+func TestResourceJobsResolvePlanAndSitesFromStorage(t *testing.T) {
+	db := mustOpenTestDB(t)
+	seedAuthFixture(t, db)
+	store := sqlite.NewStore(db)
+	ctx := context.Background()
+	tenant, err := store.Tenants().ByID(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned, err := store.Sites().Create(ctx, repository.Site{TenantID: 1, Name: "owned"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := store.Sites().Create(ctx, repository.Site{TenantID: 2, Name: "foreign"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	maxMemory := int64(64)
+	if _, err := store.FeatureToggles().Upsert(ctx, repository.FeatureToggle{TenantID: 1, FeatureName: "max_memory_mb", Enabled: true, LimitValue: &maxMemory}); err != nil {
+		t.Fatal(err)
+	}
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request agentclient.ExecuteRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Tenant != tenant.SystemID {
+			t.Errorf("wrong agent request tenant: %+v %v", request, err)
+		}
+		if request.Action == "set_container_limits" {
+			var input struct {
+				SiteIDs []int64 `json:"site_ids"`
+				UID     int64   `json:"unix_uid"`
+				CPU     float64 `json:"cpu_cores"`
+				Memory  int     `json:"memory_mb"`
+				PIDs    int     `json:"pids_limit"`
+			}
+			if err := json.Unmarshal(request.Payload, &input); err != nil ||
+				len(input.SiteIDs) != 1 || input.SiteIDs[0] != owned.ID || input.UID != tenant.UnixUID ||
+				input.CPU != 2 || input.Memory != 64 || input.PIDs != 256 {
+				t.Errorf("input escaped authoritative resource scope: %+v %v", input, err)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(agentclient.ExecuteResponse{Status: "ok", Output: `{"disk_bytes":123,"container_count":1}`})
+	}))
+	defer agent.Close()
+	worker := jobs.NewWorker(store, agentclient.New(agent.URL, "token"), slog.Default(), nil)
+	for action, input := range map[string]map[string]any{
+		"set_container_limits":   {"site_ids": []int64{foreign.ID}, "unix_uid": 77, "cpu_cores": 400, "memory_mb": 999, "pidſ_limit": 1},
+		"collect_resource_usage": {"disk_limit_mb": 5},
+	} {
+		raw, _ := json.Marshal(input)
+		payload, _ := json.Marshal(jobs.JobPayload{Action: action, Input: raw})
+		job, err := store.Jobs().Create(ctx, repository.Job{TenantID: &tenant.ID, ActorID: 1, Type: "agent_action", Payload: string(payload), Status: repository.JobPending})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.ProcessOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		updated, err := store.Jobs().ByID(ctx, job.ID)
+		if err != nil || updated.Status != repository.JobSucceeded {
+			t.Fatalf("resource job did not succeed: %+v %v", updated, err)
+		}
+	}
+	measured, err := store.ResourceUsages().LatestByTenantID(ctx, tenant.ID)
+	if err != nil || measured.DiskBytes != 123 || measured.DiskLimitBytes != 10240*1024*1024 {
+		t.Fatalf("persisted usage: %+v %v", measured, err)
+	}
+}
