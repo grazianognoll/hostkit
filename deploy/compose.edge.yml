@@ -18,8 +18,6 @@ services:
       - '--providers.docker.constraints=Label(`hostkit.edge`, `hostkit-edge`)'
       - --providers.file.filename=/etc/traefik/dynamic.yml
       - --entrypoints.web.address=:80
-      - --entrypoints.web.http.redirections.entrypoint.to=websecure
-      - --entrypoints.web.http.redirections.entrypoint.scheme=https
       - --entrypoints.websecure.address=:443
       - "--certificatesresolvers.hostkit.acme.email=${HOSTKIT_ACME_EMAIL:?Set HOSTKIT_ACME_EMAIL in .env}"
       - "--certificatesresolvers.hostkit.acme.caserver=${HOSTKIT_ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}"

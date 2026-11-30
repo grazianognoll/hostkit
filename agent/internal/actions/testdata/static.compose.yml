@@ -45,11 +45,30 @@ services:
             hostkit.edge: hostkit-edge
             traefik.docker.network: hostkit-edge
             traefik.enable: "true"
-            traefik.http.routers.t0000000000000001-site-42.entrypoints: websecure
-            traefik.http.routers.t0000000000000001-site-42.middlewares: hostkit-headers@file
-            traefik.http.routers.t0000000000000001-site-42.rule: Host(`example.test`) || Host(`www.example.test`)
-            traefik.http.routers.t0000000000000001-site-42.service: t0000000000000001-site-42
-            traefik.http.routers.t0000000000000001-site-42.tls.certresolver: hostkit
+            traefik.http.middlewares.t0000000000000001-site-42-d0-https.redirectregex.permanent: "true"
+            traefik.http.middlewares.t0000000000000001-site-42-d0-https.redirectregex.regex: ^http://(?i:example\.test)\.?(?::[0-9]+)?([/?].*)?$$
+            traefik.http.middlewares.t0000000000000001-site-42-d0-https.redirectregex.replacement: https://example.test$${1}
+            traefik.http.middlewares.t0000000000000001-site-42-d1-https.redirectregex.permanent: "true"
+            traefik.http.middlewares.t0000000000000001-site-42-d1-https.redirectregex.regex: ^http://(?i:www\.example\.test)\.?(?::[0-9]+)?([/?].*)?$$
+            traefik.http.middlewares.t0000000000000001-site-42-d1-https.redirectregex.replacement: https://www.example.test$${1}
+            traefik.http.routers.t0000000000000001-site-42-d0-http.entrypoints: web
+            traefik.http.routers.t0000000000000001-site-42-d0-http.middlewares: t0000000000000001-site-42-d0-https,hostkit-headers@file
+            traefik.http.routers.t0000000000000001-site-42-d0-http.rule: Host(`example.test`)
+            traefik.http.routers.t0000000000000001-site-42-d0-http.service: noop@internal
+            traefik.http.routers.t0000000000000001-site-42-d0.entrypoints: websecure
+            traefik.http.routers.t0000000000000001-site-42-d0.middlewares: hostkit-headers@file
+            traefik.http.routers.t0000000000000001-site-42-d0.rule: Host(`example.test`)
+            traefik.http.routers.t0000000000000001-site-42-d0.service: t0000000000000001-site-42
+            traefik.http.routers.t0000000000000001-site-42-d0.tls.certresolver: hostkit
+            traefik.http.routers.t0000000000000001-site-42-d1-http.entrypoints: web
+            traefik.http.routers.t0000000000000001-site-42-d1-http.middlewares: t0000000000000001-site-42-d1-https,hostkit-headers@file
+            traefik.http.routers.t0000000000000001-site-42-d1-http.rule: Host(`www.example.test`)
+            traefik.http.routers.t0000000000000001-site-42-d1-http.service: noop@internal
+            traefik.http.routers.t0000000000000001-site-42-d1.entrypoints: websecure
+            traefik.http.routers.t0000000000000001-site-42-d1.middlewares: hostkit-headers@file
+            traefik.http.routers.t0000000000000001-site-42-d1.rule: Host(`www.example.test`)
+            traefik.http.routers.t0000000000000001-site-42-d1.service: t0000000000000001-site-42
+            traefik.http.routers.t0000000000000001-site-42-d1.tls.certresolver: hostkit
             traefik.http.services.t0000000000000001-site-42.loadbalancer.server.port: "8080"
 networks:
     edge:

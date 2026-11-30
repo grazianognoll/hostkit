@@ -106,6 +106,9 @@ func TestResourceJobsResolvePlanAndSitesFromStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := store.Sites().ConfirmDeployment(ctx, 1, owned.ID, "active"); err != nil {
+		t.Fatal(err)
+	}
 	for _, item := range []repository.Domain{
 		{SiteID: owned.ID, Hostname: "verified.example", Active: true},
 		{SiteID: owned.ID, Hostname: "unchecked.example", Active: true, DNSStatus: "configured"},
@@ -116,7 +119,7 @@ func TestResourceJobsResolvePlanAndSitesFromStorage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if item.Hostname != "unchecked.example" {
+		if item.Active && item.Hostname != "unchecked.example" {
 			if err := store.Domains().SetVerified(ctx, domain.ID, true); err != nil {
 				t.Fatal(err)
 			}

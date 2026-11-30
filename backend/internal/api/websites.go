@@ -1,14 +1,18 @@
 package api
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
+	"github.com/emanuele/hostkit/backend/internal/agentclient"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
 
@@ -53,8 +57,13 @@ func (s *Server) handleMeSiteSubpath(w http.ResponseWriter, r *http.Request) {
 		s.handleMeSiteDomains(w, r)
 		return
 	}
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/me/sites/"), "/")
+	if len(parts) == 2 || r.Method == http.MethodDelete {
+		s.handleSiteOperation(w, r, parts)
+		return
+	}
 	if r.Method != http.MethodPatch {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 	user := principalFromContext(r.Context()).User
@@ -148,13 +157,17 @@ func (s *Server) handleAdminDomainVerification(w http.ResponseWriter, r *http.Re
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "domain not found"})
 		return
 	}
+	if errors.Is(err, repository.ErrDomainClaimConflict) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "hostname already has a verified owner"})
+		return
+	}
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "save verification failed"})
 		return
 	}
 	user := principalFromContext(ctx).User
 	_ = s.audit(ctx, &user, "admin.domains.verification", fmt.Sprintf("domain:%d", domain.ID), "success", fmt.Sprintf(`{"verified":%t}`, *input.Verified))
-	s.queueSites(w, r, user, site.TenantID, "update_domain_routing")
+	s.queueSiteRouting(w, r, user, site)
 }
 
 func (s *Server) queueSites(w http.ResponseWriter, r *http.Request, user repository.User, tenantID int64, action string) {
@@ -164,4 +177,154 @@ func (s *Server) queueSites(w http.ResponseWriter, r *http.Request, user reposit
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": job.ID, "job_status": job.Status})
+}
+
+func (s *Server) updateDomainSettings(w http.ResponseWriter, r *http.Request, user repository.User, site repository.Site, domain repository.Domain) {
+	var settings repository.DomainRouting
+	if err := decodeJSON(r, s.cfg.MaxBodyBytes, &settings); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := settings.Validate(); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if settings.Canonical != "" {
+		target := "www." + domain.Hostname
+		if settings.Canonical == "apex" {
+			target = strings.TrimPrefix(domain.Hostname, "www.")
+		}
+		domains, err := s.store.Domains().ListBySiteID(r.Context(), site.ID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load canonical hostname failed"})
+			return
+		}
+		found := false
+		for _, candidate := range domains {
+			if candidate.ID != domain.ID && candidate.Hostname == target && candidate.Active && candidate.Verified && candidate.Settings.Canonical == "" {
+				found = true
+				break
+			}
+		}
+		if !found || !domain.Verified || (settings.Canonical == "www" && strings.HasPrefix(domain.Hostname, "www.")) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "canonical destination must be another verified hostname on this site with canonical redirect disabled"})
+			return
+		}
+	}
+	raw, err := json.Marshal(settings)
+	if err != nil || s.store.Domains().SetRouting(r.Context(), domain.ID, string(raw)) != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "save domain routing failed"})
+		return
+	}
+	if domain.Verified {
+		s.queueSiteRouting(w, r, user, site)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) queueSiteRouting(w http.ResponseWriter, r *http.Request, user repository.User, site repository.Site) {
+	id, status, err := s.enqueueDomainRoutingRefresh(r.Context(), user, site.TenantID, site.ID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue routing update failed"})
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": id, "job_status": status})
+}
+
+func (s *Server) handleSiteOperation(w http.ResponseWriter, r *http.Request, parts []string) {
+	if len(parts) > 2 {
+		http.NotFound(w, r)
+		return
+	}
+	id, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	ctx := r.Context()
+	user := principalFromContext(ctx).User
+	site, err := s.store.Sites().ByID(ctx, id)
+	if err != nil || user.TenantID == nil || site.TenantID != *user.TenantID {
+		http.NotFound(w, r)
+		return
+	}
+
+	if len(parts) == 2 && parts[1] == "status" && r.Method == http.MethodGet {
+		s.handleSiteStatus(w, r, site)
+		return
+	}
+	var action string
+	if len(parts) == 1 && r.Method == http.MethodDelete {
+		action = "site_delete"
+	}
+	if len(parts) == 2 && r.Method == http.MethodPost {
+		switch parts[1] {
+		case "deploy", "start", "stop":
+			action = "site_" + parts[1]
+		}
+	}
+	if action == "" {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	job, err := s.enqueueAgentActionJob(ctx, user, action, &site.TenantID, map[string]any{"site_id": site.ID})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "queue site operation failed"})
+		return
+	}
+	_ = s.audit(ctx, &user, "me.sites."+action, fmt.Sprintf("site:%d", site.ID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
+	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": job.ID, "job_status": job.Status})
+}
+
+func (s *Server) handleSiteStatus(w http.ResponseWriter, r *http.Request, site repository.Site) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	tenant, err := s.store.Tenants().ByID(ctx, site.TenantID)
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant unavailable"})
+		return
+	}
+	client, err := agentclient.ForTenant(ctx, s.store, s.cfg.AgentClient, tenant)
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant agent unavailable"})
+		return
+	}
+	input, _ := json.Marshal(map[string]any{"tenant_linux_user": tenant.SystemID, "site_id": site.ID})
+	response, err := client.Execute(ctx, agentclient.ExecuteRequest{Action: "site_status", Tenant: tenant.SystemID, Payload: input})
+	var containers []struct {
+		Service  string
+		State    string
+		Health   string
+		ExitCode int
+	}
+	if err != nil || response.Status != "ok" || json.Unmarshal([]byte(response.Output), &containers) != nil || containers == nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "container status unavailable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deployment_status": site.DeploymentStatus, "containers": containers})
+}
+
+func (s *Server) handleMeSiteJob(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	id, err := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/api/me/jobs/"), 10, 64)
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	user := principalFromContext(r.Context()).User
+	job, err := s.store.Jobs().ByID(r.Context(), id)
+	if err != nil || job.TenantID == nil || user.TenantID == nil || *job.TenantID != *user.TenantID {
+		http.NotFound(w, r)
+		return
+	}
+	// A job payload can contain secrets. Expose only the state needed by the panel.
+	result := map[string]any{"status": job.Status}
+	if job.Status == repository.JobFailed {
+		result["error"] = "Operation failed. Contact your hosting administrator."
+	}
+	writeJSON(w, http.StatusOK, result)
 }

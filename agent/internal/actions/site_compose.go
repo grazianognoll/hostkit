@@ -3,12 +3,12 @@ package actions
 import (
 	"cmp"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"syscall"
 
 	"gopkg.in/yaml.v3"
@@ -18,10 +18,12 @@ const siteWebRoot = "/srv/site"
 const siteEdgeNetwork = "hostkit-edge"
 
 type siteDeployment struct {
-	ID      int64    `json:"id"`
-	Runtime string   `json:"runtime"`
-	Version string   `json:"version"`
-	Domains []string `json:"domains"`
+	ID             int64                    `json:"id"`
+	Runtime        string                   `json:"runtime"`
+	Version        string                   `json:"version"`
+	Domains        []string                 `json:"domains"`
+	Routing        map[string]domainRouting `json:"routing"`
+	WithdrawRoutes bool                     `json:"withdraw_routes,omitempty"`
 }
 
 type siteManifest struct {
@@ -81,12 +83,11 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 	router := tenant + "-" + prefix
 	hostnames := slices.Clone(site.Domains)
 	slices.Sort(hostnames)
-	rules := make([]string, 0, len(hostnames))
-	for _, host := range slices.Compact(hostnames) {
+	hostnames = slices.Compact(hostnames)
+	for _, host := range hostnames {
 		if err := validateHostname(host); err != nil {
 			return siteManifest{}, nil, err
 		}
-		rules = append(rules, "Host(`"+host+"`)")
 	}
 	bind := readOnlySiteBind(sitePublicPath(site.ID), siteWebRoot)
 	web := siteService{
@@ -94,19 +95,18 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 		Restart:        "unless-stopped",
 		Networks:       []string{"edge", "internal"}, Volumes: []siteBind{bind},
 	}
-	if len(rules) != 0 {
-		key := "traefik.http.routers." + router + "."
+	if len(hostnames) > 0 {
 		web.Labels = map[string]string{
 			"hostkit.edge":           siteEdgeNetwork,
 			"traefik.enable":         "true",
 			"traefik.docker.network": siteEdgeNetwork,
-			key + "rule":             strings.Join(rules, " || "),
-			key + "entrypoints":      "websecure",
-			key + "tls.certresolver": "hostkit",
-			key + "middlewares":      "hostkit-headers@file",
-			key + "service":          router,
 			"traefik.http.services." + router + ".loadbalancer.server.port": "8080",
 		}
+		if err := applyDomainRoutes(web.Labels, router, hostnames, site.Routing, site.Runtime == "node"); err != nil {
+			return siteManifest{}, nil, err
+		}
+	} else if len(site.Routing) > 0 {
+		return siteManifest{}, nil, fmt.Errorf("routing without verified domains")
 	}
 	manifest := siteManifest{
 		Services: make(map[string]siteService, 2),
@@ -156,6 +156,24 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 		}
 		web.Image = siteNodeImage
 		web.Entrypoint = []string{"node", mountConfig(&web, "bootstrap.js", siteNodeBootstrap)}
+		if web.Labels[nodeRedirectPortLabel(router)] != "" {
+			type nodeRedirect struct {
+				Host string `json:"host"`
+				domainRedirect
+			}
+			var redirects []nodeRedirect
+			for _, host := range hostnames {
+				for _, redirect := range site.Routing[host].Redirects {
+					redirects = append(redirects, nodeRedirect{Host: host, domainRedirect: redirect})
+				}
+			}
+			data, err := json.Marshal(redirects)
+			if err != nil {
+				return siteManifest{}, nil, err
+			}
+			path := mountConfig(&web, "redirects.json", string(data))
+			web.Entrypoint = append(web.Entrypoint, path)
+		}
 		web.Init = true
 		web.Environment = map[string]string{
 			"PORT": "8080", "HOST": "0.0.0.0", "HOME": "/tmp", "NODE_ENV": "production",
@@ -171,8 +189,9 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 		return siteManifest{}, nil, fmt.Errorf("unsupported site runtime")
 	}
 	if site.Runtime != "node" {
-		web.Entrypoint = []string{"nginx", "-g", "daemon off;", "-c",
-			mountConfig(&web, "nginx.conf", fmt.Sprintf(siteNginxConfig, index, phpHandler))}
+		maps, handler := nginxSiteRedirects(hostnames, site.Routing)
+		nginxConfig := fmt.Sprintf(siteNginxConfig, maps, index, handler, phpHandler)
+		web.Entrypoint = []string{"nginx", "-g", "daemon off;", "-c", mountConfig(&web, "nginx.conf", nginxConfig)}
 	}
 	manifest.Services[prefix+"-web"] = web
 	return manifest, config, nil
@@ -281,7 +300,7 @@ func (e *Executor) siteComposeFiles(policy []byte, req containerInput) ([]string
 				return nil, err
 			}
 		}
-		path := filepath.Join(".hostkit", fmt.Sprintf("site-%d.yml", site.ID))
+		path := siteManifestPath(site.ID)
 		if err := atomicWrite(e.files, path, rendered[i].manifest, 0600); err != nil {
 			return nil, err
 		}

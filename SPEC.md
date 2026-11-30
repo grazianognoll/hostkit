@@ -91,10 +91,11 @@ All mutating infrastructure actions must execute as async jobs through the agent
   - Add/remove hostname bindings
   - Trigger compose/Traefik label update and safe redeploy
   - Show DNS instructions and current verification checks
-  - DNS resolution checks are advisory. Only active domains with recorded administrator approval get HTTPS routes.
-- Manage site runtimes and deploy tenant-owned webroots using static Nginx, PHP-FPM with Nginx, or Node.js 22.
+  - Verify ownership using DNS TXT or an administrator override. Only verified, active bindings receive proxy routes and ACME certificate requests.
+  - Check public DNS pointing separately and configure HTTPS, canonical hostname, and path redirects.
+- Deploy, start, stop, and delete tenant-owned static Nginx, PHP-FPM, or Node.js 22 sites. Confirm panel deployment state from agent operations and show live container status.
 - Manage email forwarding rules for owned domains
-- Customer hostnames use ASCII DNS labels, including Punycode, with at least two labels and a maximum length of 253 bytes. The API normalizes case and rejects wildcards and trailing dots.
+- Customer hostnames use ASCII DNS labels, including Punycode, with at least two labels and a maximum length of 253 bytes. The API normalizes case and rejects wildcards and trailing dots. Website claims must also leave enough space for the DNS challenge label.
 
 ### 6.3 Admin Features
 

@@ -27,11 +27,11 @@ http {
     proxy_temp_path /tmp/proxy;
     uwsgi_temp_path /tmp/uwsgi;
     scgi_temp_path /tmp/scgi;
-    server_tokens off;
+    server_tokens off;%s
     server {
         listen 8080;
         root /srv/site;
-        index %s;
+        index %s;%s
         disable_symlinks on;
         location ~ (^|/)\. { return 404; }
         location / { try_files $uri $uri/ =404; }
@@ -91,11 +91,9 @@ disable_functions = exec,passthru,shell_exec,system,proc_open,popen,pcntl_exec,d
 // npm and its lifecycle scripts run inside the confined tenant container.
 // The published source remains read-only and dependencies live in tmpfs.
 const siteNodeBootstrap = `
-const { cpSync, rmSync } = require("node:fs");
+const { cpSync, rmSync, readFileSync } = require("node:fs");
 const { spawn } = require("node:child_process");
 const app = "/app/source";
-rmSync(app, { recursive: true, force: true });
-cpSync("/srv/site", app, { recursive: true, verbatimSymlinks: true });
 function npm(args, next) {
     const child = spawn("npm", args, { cwd: app, stdio: "inherit" });
     const stop = signal => child.kill(signal);
@@ -111,7 +109,26 @@ function npm(args, next) {
         else process.exit(code ?? 1);
     });
 }
-npm(["ci", "--omit=dev", "--no-audit", "--no-fund"], () => npm(["start"]));
+function start() {
+    rmSync(app, { recursive: true, force: true });
+    cpSync("/srv/site", app, { recursive: true, verbatimSymlinks: true });
+    npm(["ci", "--omit=dev", "--no-audit", "--no-fund"], () => npm(["start"]));
+}
+if (process.argv[2]) {
+    const redirects = new Map(JSON.parse(readFileSync(process.argv[2], "utf8")).map(
+        rule => [rule.host + ":" + rule.from, rule]
+    ));
+    require("node:http").createServer((req, res) => {
+        const host = (req.headers.host || "").split(":")[0].toLowerCase().replace(/\.$/, "");
+        const path = req.url.split("?")[0];
+        const rule = redirects.get(host + ":" + path);
+        if (rule) res.writeHead(rule.code, { Location: rule.to });
+        else res.writeHead(404);
+        res.end();
+    }).listen(8081, "0.0.0.0", start);
+} else {
+    start();
+}
 `
 
 const siteNodeHealth = `const socket = require("node:net").connect(8080, "127.0.0.1"); socket.once("connect", () => socket.end()); socket.once("error", () => process.exit(1));`

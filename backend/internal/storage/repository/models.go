@@ -87,26 +87,34 @@ type SSHKey struct {
 }
 
 type Site struct {
-	Runtime        string
-	RuntimeVersion string
-	ID             int64
-	TenantID       int64
-	Name           string
-	Path           string
-	Metadata       string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	DeploymentStatus string
+	Runtime          string
+	RuntimeVersion   string
+	ID               int64
+	TenantID         int64
+	Name             string
+	Path             string
+	Metadata         string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 type Domain struct {
-	Verified  bool
-	ID        int64
-	SiteID    int64
-	Hostname  string
-	DNSStatus string
-	Active    bool
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	VerificationToken  string
+	VerificationStatus string
+	CheckedAt          int64
+	ClaimExpiresAt     int64
+	RoutingRevision    int64  `json:"-"`
+	Routing            string `json:"-"`
+	Settings           DomainRouting
+	Verified           bool
+	ID                 int64
+	SiteID             int64
+	Hostname           string
+	DNSStatus          string
+	Active             bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 type EmailForwardRule struct {

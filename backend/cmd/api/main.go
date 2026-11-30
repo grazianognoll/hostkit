@@ -94,11 +94,16 @@ func main() {
 		WebAuthnDisplayName: envOrDefault("WEBAUTHN_DISPLAY_NAME", "HostKit"),
 	})
 	srv.SetDBPinger(db)
+	if err := srv.ConfigureDomainDNS(envOrDefault("HOSTKIT_DNS_RESOLVERS", "1.1.1.1,8.8.8.8"), os.Getenv("HOSTKIT_PUBLIC_IPS")); err != nil {
+		slog.Error("website DNS configuration", "error", err)
+		os.Exit(1)
+	}
 
 	worker := jobs.NewWorker(store, agentClient, slog.Default(), secrets)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go worker.Start(ctx, 2*time.Second)
+	go srv.RunDomainChecks(ctx)
 
 	// --- Agent health monitor (every 30s) ---
 	go func() {

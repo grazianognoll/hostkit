@@ -26,11 +26,9 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 		if err := w.scopeRoutingJob(ctx, tenant.ID, payload.Input); err != nil {
 			return repository.Tenant{}, "", err
 		}
-		// Older jobs carried a snapshot of domain names. Deploy current state.
-		payload.Input = json.RawMessage(`{}`)
 	}
 	switch payload.Action {
-	case "set_disk_quota", "scaffold_tenant_files", "deploy_tenant_stack", "update_domain_routing", "set_container_limits", "collect_resource_usage", "create_linux_user", "delete_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys":
+	case "site_deploy", "site_start", "site_stop", "site_delete", "set_disk_quota", "scaffold_tenant_files", "deploy_tenant_stack", "update_domain_routing", "set_container_limits", "collect_resource_usage", "create_linux_user", "delete_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys":
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(payload.Input, &fields); err != nil || fields == nil {
 			return repository.Tenant{}, "", fmt.Errorf("invalid account job input")
@@ -49,33 +47,80 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 				return repository.Tenant{}, "", fmt.Errorf("account user does not match job tenant")
 			}
 		}
+		var siteID int64
+		switch payload.Action {
+		case "site_deploy", "site_start", "site_stop", "site_delete", "update_domain_routing":
+			if raw := fields["site_id"]; raw != nil {
+				if err := json.Unmarshal(raw, &siteID); err != nil || siteID <= 0 {
+					return repository.Tenant{}, "", fmt.Errorf("invalid site ID")
+				}
+			} else if payload.Action != "update_domain_routing" {
+				return repository.Tenant{}, "", fmt.Errorf("site ID is required")
+			}
+			if siteID > 0 {
+				site, err := w.store.Sites().ByID(ctx, siteID)
+				if err != nil || site.TenantID != tenant.ID {
+					return repository.Tenant{}, "", fmt.Errorf("site does not belong to job tenant")
+				}
+			}
+			// Only the site ID is accepted from the job. Every tenant, runtime,
+			// route and resource setting below comes from the database.
+			clear(fields)
+			if siteID > 0 {
+				setField("site_id", siteID)
+			}
+		}
+		if payload.Action == "deploy_tenant_stack" || payload.Action == "set_container_limits" {
+			setField("site_id", 0)
+		}
 		setField("tenant_linux_user", tenant.SystemID)
 		setField("unix_uid", tenant.UnixUID)
 		switch payload.Action {
-		case "create_linux_user", "set_disk_quota", "scaffold_tenant_files", "deploy_tenant_stack", "update_domain_routing", "set_container_limits", "collect_resource_usage":
+		case "site_deploy", "site_start", "create_linux_user", "set_disk_quota", "scaffold_tenant_files", "deploy_tenant_stack", "update_domain_routing", "set_container_limits", "collect_resource_usage":
 			limits, err := repository.TenantResourceLimits(ctx, w.store, tenant.ID)
 			if err != nil {
 				return repository.Tenant{}, "", err
 			}
 			setField("disk_limit_mb", limits.DiskMB)
-			if payload.Action == "deploy_tenant_stack" || payload.Action == "set_container_limits" || payload.Action == "update_domain_routing" {
+			if payload.Action == "deploy_tenant_stack" || payload.Action == "set_container_limits" || payload.Action == "update_domain_routing" ||
+				payload.Action == "site_deploy" || payload.Action == "site_start" {
 				sites, err := w.store.Sites().ListByTenantID(ctx, tenant.ID)
 				if err != nil {
 					return repository.Tenant{}, "", err
 				}
 				deployments := make([]siteDeployment, 0, len(sites))
+				setField("has_panel_sites", len(sites) > 0)
 				for _, site := range sites {
 					if site.TenantID != tenant.ID {
 						return repository.Tenant{}, "", fmt.Errorf("site does not belong to job tenant")
+					}
+					if siteID > 0 && site.ID != siteID {
+						continue
+					}
+					if (payload.Action == "deploy_tenant_stack" || payload.Action == "set_container_limits") && site.DeploymentStatus == "stopped" {
+						continue
+					}
+					if payload.Action == "set_container_limits" && site.DeploymentStatus == "draft" {
+						continue
 					}
 					domains, err := w.store.Domains().ListBySiteID(ctx, site.ID)
 					if err != nil {
 						return repository.Tenant{}, "", err
 					}
-					deployment := siteDeployment{ID: site.ID, Runtime: site.Runtime, Version: site.RuntimeVersion}
+					deployment := siteDeployment{ID: site.ID, Runtime: site.Runtime, Version: site.RuntimeVersion, Routing: make(map[string]repository.DomainRouting)}
 					for _, domain := range domains {
-						if domain.SiteID == site.ID && domain.Active && domain.Verified {
+						if domain.SiteID != site.ID {
+							return repository.Tenant{}, "", fmt.Errorf("domain does not belong to site")
+						}
+						if domain.RoutingRevision > 0 && payload.Action == "update_domain_routing" {
+							payload.routing = append(payload.routing, routeConfirmation{domain.ID, domain.RoutingRevision})
+						}
+						if payload.Action == "update_domain_routing" && domain.Verified && (!domain.Active || domain.VerificationStatus == "revoking") {
+							deployment.WithdrawRoutes = true
+						}
+						if domain.Active && domain.Verified && domain.VerificationStatus == "verified" {
 							deployment.Domains = append(deployment.Domains, domain.Hostname)
+							deployment.Routing[domain.Hostname] = domain.Settings
 						}
 					}
 					deployments = append(deployments, deployment)
@@ -198,10 +243,12 @@ func (w *Worker) scopeMySQLJob(ctx context.Context, tenant repository.Tenant, pa
 }
 
 type siteDeployment struct {
-	ID      int64    `json:"id"`
-	Runtime string   `json:"runtime"`
-	Version string   `json:"version"`
-	Domains []string `json:"domains"`
+	ID             int64                               `json:"id"`
+	Runtime        string                              `json:"runtime"`
+	Version        string                              `json:"version"`
+	Domains        []string                            `json:"domains"`
+	Routing        map[string]repository.DomainRouting `json:"routing"`
+	WithdrawRoutes bool                                `json:"withdraw_routes,omitempty"`
 }
 
 func (w *Worker) scopeRoutingJob(ctx context.Context, tenantID int64, payload json.RawMessage) error {

@@ -15,6 +15,11 @@ const (
 	ActionSetSFTPPasswordAuth = "set_sftp_password_auth"
 	ActionSyncAuthorizedKeys  = "sync_authorized_keys"
 	ActionUpdateDomainRouting = "update_domain_routing"
+	ActionSiteDeploy          = "site_deploy"
+	ActionSiteStart           = "site_start"
+	ActionSiteStop            = "site_stop"
+	ActionSiteDelete          = "site_delete"
+	ActionSiteStatus          = "site_status"
 
 	ActionSetDiskQuota         = "set_disk_quota"
 	ActionCollectResourceUsage = "collect_resource_usage"
@@ -58,6 +63,11 @@ func NewRegistry() Registry {
 		ActionSetSFTPPasswordAuth:  scopeFilesystem,
 		ActionSyncAuthorizedKeys:   scopeFilesystem,
 		ActionUpdateDomainRouting:  scopeFilesystem,
+		ActionSiteDeploy:           scopeFilesystem,
+		ActionSiteStart:            scopeFilesystem,
+		ActionSiteStop:             scopeFilesystem,
+		ActionSiteDelete:           scopeFilesystem,
+		ActionSiteStatus:           scopeFilesystem,
 		ActionSetDiskQuota:         scopeFilesystem,
 		ActionCollectResourceUsage: scopeFilesystem,
 		ActionSetContainerLimits:   scopeFilesystem,

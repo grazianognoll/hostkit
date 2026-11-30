@@ -19,7 +19,13 @@ func (e *Executor) Execute(action, tenant string, payload json.RawMessage) (stri
 	}
 
 	lock := &e.operations[crc32.ChecksumIEEE([]byte(tenant))%uint32(len(e.operations))]
-	lock.Lock()
+	if action == ActionSiteStatus {
+		if !lock.TryLock() {
+			return "", fmt.Errorf("tenant site operation in progress")
+		}
+	} else {
+		lock.Lock()
+	}
 	defer lock.Unlock()
 	if action != ActionSetTenantSuspension {
 		files, err := e.openTenant(tenant, false)
@@ -53,6 +59,14 @@ func (e *Executor) Execute(action, tenant string, payload json.RawMessage) (stri
 		}
 		files, err := e.openTenant(tenant, createsTenantDirectory(action))
 		if err != nil {
+			if os.IsNotExist(err) {
+				switch action {
+				case ActionSiteStatus:
+					return "[]", nil
+				case ActionUpdateDomainRouting, ActionSiteStop, ActionSiteDelete:
+					return "no site on this host", nil
+				}
+			}
 			if os.IsNotExist(err) && action == ActionCollectResourceUsage {
 				return `{"disk_bytes":0,"container_count":0}`, nil
 			}
@@ -79,7 +93,7 @@ func (e *Executor) Execute(action, tenant string, payload json.RawMessage) (stri
 
 func allowedDuringSuspension(action string) bool {
 	switch action {
-	case ActionSetDiskQuota, ActionCollectResourceUsage, ActionCollectAccessStats, ActionMysqlDropDatabase, ActionMysqlDropUser, ActionMailcowDeleteMailbox, ActionMailcowDeleteDomain:
+	case ActionSiteStatus, ActionSetDiskQuota, ActionCollectResourceUsage, ActionCollectAccessStats, ActionMysqlDropDatabase, ActionMysqlDropUser, ActionMailcowDeleteMailbox, ActionMailcowDeleteDomain:
 		return true
 	default:
 		return false
@@ -89,7 +103,7 @@ func allowedDuringSuspension(action string) bool {
 func createsTenantDirectory(action string) bool {
 	switch action {
 	case ActionCreateLinuxUser, ActionScaffoldTenantFiles, ActionDeployTenantStack,
-		ActionUpdateDomainRouting:
+		ActionSiteDeploy, ActionSiteStart:
 		return true
 	default:
 		return false

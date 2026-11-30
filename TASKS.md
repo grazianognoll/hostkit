@@ -71,8 +71,10 @@ Status legend:
 - [x] Implement safe redeploy job flow for client stack
 - [x] Ship Traefik ACME edge and allowlisted Docker discovery proxy
 - [x] Add runtime selection and deployment for static, PHP and Node.js sites
-- [x] Require recorded administrator approval before routing a website domain
-- [ ] Implement automatic domain ownership verification
+- [x] Require verified domain ownership before routing, with an administrator override
+- [x] Verify ownership automatically with DNS TXT and track whether DNS points at the public edge
+- [x] Apply per-domain HTTPS, canonical host, and path redirects
+- [x] Deploy, stop, start, and delete sites through the agent and report container state
 - [x] Build domain management UI
 - [x] Build DNS instruction UI (non-blocking)
 - [x] Implement DNS status checks (warning only)

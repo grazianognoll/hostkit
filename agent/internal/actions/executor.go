@@ -20,21 +20,23 @@ import (
 )
 
 type Executor struct {
-	registry    Registry
-	clientsRoot string
-	files       *os.Root
-	mailcow     *mailcow.Client
-	host        hostCommand
-	operations  *[64]sync.Mutex
+	registry        Registry
+	clientsRoot     string
+	files           *os.Root
+	mailcow         *mailcow.Client
+	host            hostCommand
+	operations      *[64]sync.Mutex
+	deleteSiteFiles bool
 }
 
 func NewExecutor(registry Registry, clientsRoot string, mc *mailcow.Client) *Executor {
 	return &Executor{
-		registry:    registry,
-		clientsRoot: clientsRoot,
-		mailcow:     mc,
-		host:        linuxHost{},
-		operations:  &[64]sync.Mutex{},
+		registry:        registry,
+		clientsRoot:     clientsRoot,
+		mailcow:         mc,
+		host:            linuxHost{},
+		operations:      &[64]sync.Mutex{},
+		deleteSiteFiles: os.Getenv("HOSTKIT_DELETE_SITE_FILES") == "1",
 	}
 }
 
@@ -58,10 +60,14 @@ func (e *Executor) execute(action string, payload json.RawMessage) (string, erro
 		return e.setSFTPPasswordAuth(payload)
 	case ActionSyncAuthorizedKeys:
 		return e.syncAuthorizedKeys(payload)
+	case ActionSiteStatus, ActionSiteStop, ActionSiteDelete:
+		return e.siteCommand(action, payload)
+	case ActionSiteStart, ActionSiteDeploy:
+		return e.deployTenantStack(payload, false, action == ActionSiteDeploy, true)
 	case ActionUpdateDomainRouting:
-		return e.deployTenantStack(payload, true, false)
+		return e.refreshSiteRouting(payload)
 	case ActionDeployTenantStack:
-		return e.deployTenantStack(payload, false, true)
+		return e.deployTenantStack(payload, false, true, false)
 	case ActionSetTenantSuspension:
 		return e.setSuspension(payload)
 	case ActionDeleteLinuxUser:
@@ -75,7 +81,7 @@ func (e *Executor) execute(action string, payload json.RawMessage) (string, erro
 	case ActionCollectResourceUsage:
 		return e.collectResourceUsage(payload)
 	case ActionSetContainerLimits:
-		return e.deployTenantStack(payload, true, false)
+		return e.deployTenantStack(payload, true, false, false)
 	case ActionCollectAccessStats:
 		return e.collectAccessStats(payload)
 	case ActionMysqlCreateDatabase:
@@ -107,16 +113,19 @@ func (e *Executor) execute(action string, payload json.RawMessage) (string, erro
 	}
 }
 
-func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate bool) (string, error) {
+func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate, targeted bool) (string, error) {
 	var req containerInput
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
+	}
+	if (targeted && (req.SiteID <= 0 || len(req.Sites) != 1 || req.Sites[0].ID != req.SiteID)) || (!targeted && req.SiteID != 0) {
+		return "", fmt.Errorf("site deployment does not match its site ID")
 	}
 	tenantDir, err := e.trustedTenantPath(req.Tenant)
 	if err != nil {
 		return "", err
 	}
-	if err := e.checkComposeFile(); err != nil && !(os.IsNotExist(err) && len(req.Sites) > 0) {
+	if err := e.checkComposeFile(); err != nil && !(os.IsNotExist(err) && (len(req.Sites) > 0 || req.HasPanelSites)) {
 		return "", err
 	}
 	if err := e.host.checkChroot(tenantDir); err != nil {
@@ -138,7 +147,7 @@ func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate b
 	}
 	const composePath = "compose.yml"
 	original, err := e.files.ReadFile(composePath)
-	if os.IsNotExist(err) && len(req.Sites) > 0 {
+	if os.IsNotExist(err) && (len(req.Sites) > 0 || req.HasPanelSites) {
 		original = []byte(defaultComposeTemplate())
 	} else if err != nil {
 		return "", err
@@ -150,6 +159,30 @@ func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate b
 	if err := ensureClientDir(e.files); err != nil {
 		return "", err
 	}
+	for i, site := range req.Sites {
+		if site.ID <= 0 {
+			return "", fmt.Errorf("invalid site ID")
+		}
+		if update {
+			exists, err := e.siteManifestExists(site.ID)
+			if err != nil {
+				return "", err
+			}
+			if exists {
+				prior, err := e.readSiteManifest(site.ID)
+				if err != nil {
+					return "", err
+				}
+				if err := site.useDeployedRuntime(prior); err != nil {
+					return "", err
+				}
+				req.Sites[i] = site
+			}
+		}
+		if err := e.removePreviousFPM(ctx, tenantDir, req.Tenant, site); err != nil {
+			return "", err
+		}
+	}
 	files, err := e.siteComposeFiles(content, req)
 	if err != nil {
 		return "", err
@@ -157,11 +190,17 @@ func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate b
 	if err := atomicWrite(e.files, composePath, content, 0600); err != nil {
 		return "", err
 	}
+	if req.HasPanelSites && len(req.Sites) == 0 {
+		return "no panel sites to start", nil
+	}
 	args := []string{"compose", "--project-name", project, "--env-file", os.DevNull}
 	for _, file := range files {
 		args = append(args, "-f", file)
 	}
-	args = append(args, "--project-directory", tenantDir, "up", "-d", "--wait", "--wait-timeout", "100", "--remove-orphans")
+	args = append(args, "--project-directory", tenantDir, "up", "-d", "--wait", "--wait-timeout", "100")
+	if req.SiteID == 0 && len(req.Sites) == 0 && !req.HasPanelSites {
+		args = append(args, "--remove-orphans")
+	}
 	if recreate && len(req.Sites) > 0 {
 		args = append(args, "--force-recreate")
 	}
@@ -170,7 +209,7 @@ func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate b
 	now := time.Now().UTC().Format(time.RFC3339)
 	e.writeStatus(statusPath, "deploying", now)
 	_, err = e.host.run(ctx, tenantDir, nil, nil, "docker", args...)
-	if err == nil {
+	if err == nil && len(req.Sites) == 0 {
 		var out []byte
 		out, err = e.listContainers(ctx, req.Tenant, tenantDir, "--no-trunc", "-q")
 		if err == nil && len(bytes.Fields(out)) == 0 {
@@ -181,6 +220,11 @@ func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate b
 		e.appendLog(logPath, fmt.Sprintf("%s deploy failed: %v\n", now, err))
 		e.writeStatus(statusPath, "failed", now)
 		return "", err
+	}
+	if req.SiteID > 0 {
+		if err := e.files.Remove(siteStopPath(req.SiteID)); err != nil && !os.IsNotExist(err) {
+			return "", err
+		}
 	}
 	e.appendLog(logPath, fmt.Sprintf("%s deploy succeeded\n", now))
 	e.writeStatus(statusPath, "deployed", now)

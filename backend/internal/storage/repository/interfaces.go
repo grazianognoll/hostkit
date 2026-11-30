@@ -79,6 +79,10 @@ type SSHKeyRepository interface {
 }
 
 type SiteRepository interface {
+	ConfirmDeployment(ctx context.Context, tenantID, siteID int64, status string) error
+	DeleteConfirmed(ctx context.Context, tenantID, siteID int64) error
+	DueRouting(ctx context.Context, now int64) ([]Site, error)
+	ClaimRouting(ctx context.Context, siteID, now, retry int64) error
 	UpdateRuntime(ctx context.Context, tenantID, siteID int64, runtime, version string) error
 	Create(context.Context, Site) (Site, error)
 	ByID(context.Context, int64) (Site, error)
@@ -86,6 +90,14 @@ type SiteRepository interface {
 }
 
 type DomainRepository interface {
+	PendingChecks(context.Context, int64) ([]Domain, error)
+	ClaimCheck(context.Context, int64, int64, int64, int64, string) error
+	FinishCheck(ctx context.Context, id, checkedAt int64, expected, status, pointing string) error
+	VerifiedApex(ctx context.Context, siteID int64, apex string) (bool, error)
+	ConfirmRouting(ctx context.Context, id, revision int64) error
+	SetRouting(context.Context, int64, string) error
+	Retire(context.Context, int64) (bool, error)
+
 	SetVerified(ctx context.Context, id int64, verified bool) error
 	Create(context.Context, Domain) (Domain, error)
 	ByID(context.Context, int64) (Domain, error)

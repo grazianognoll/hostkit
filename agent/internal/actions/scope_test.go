@@ -104,6 +104,7 @@ func TestTenantDeployChecksComposeAndProjectOwnership(t *testing.T) {
 	}
 	workingDir := filepath.Join(root, "other")
 	running := false
+	withdrewRoute := false
 	manifestPath := "compose.yml"
 	executor.host = fakeHost(func(_ context.Context, dir string, _ io.Reader, _ []string, name string, args ...string) ([]byte, error) {
 		if name == "getent" {
@@ -116,6 +117,12 @@ func TestTenantDeployChecksComposeAndProjectOwnership(t *testing.T) {
 			return json.Marshal(workingDir)
 		}
 		if args[0] == "compose" && dir == tenant && slices.Equal(args[1:7], []string{"--project-name", "t0000000000000001", "--env-file", os.DevNull, "-f", manifestPath}) {
+			if slices.Contains(args, "ps") {
+				return []byte(`[{"Service":"site-14-web","State":"running"}]`), nil
+			}
+			if slices.Contains(args, "stop") {
+				withdrewRoute = true
+			}
 			return nil, nil
 		}
 		if args[0] == "ps" && slices.Contains(args, "label=com.docker.compose.project.working_dir="+tenant) {
@@ -148,9 +155,12 @@ func TestTenantDeployChecksComposeAndProjectOwnership(t *testing.T) {
 	if err != nil || !strings.Contains(string(manifest), "Host(`example.test`)") {
 		t.Fatalf("missing verified route: %s %v", manifest, err)
 	}
-	revoked := json.RawMessage(strings.ReplaceAll(string(sitePayload), `["example.test"]`, `[]`))
+	revoked := json.RawMessage(strings.ReplaceAll(string(sitePayload), `"domains":["example.test"]`, `"domains":[],"withdraw_routes":true`))
 	if _, err := executor.Execute(ActionUpdateDomainRouting, isolationTenant, revoked); err != nil {
 		t.Fatal(err)
+	}
+	if !withdrewRoute {
+		t.Fatal("did not disable old routes before replacing the containers")
 	}
 	manifest, err = os.ReadFile(filepath.Join(tenant, manifestPath))
 	if err != nil || strings.Contains(string(manifest), "traefik.") {

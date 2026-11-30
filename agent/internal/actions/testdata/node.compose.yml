@@ -34,7 +34,7 @@ services:
               bind:
                 create_host_path: false
             - type: bind
-              source: ./.hostkit/site-42-195895d439d9362d1c11b03d588fb9ba9e054138b3ca239275858ce56bba03e3-bootstrap.js
+              source: ./.hostkit/site-42-b8a4f2dd5e803f031d6cfe54d53754651797499ff2b23cd5505ba41c7c0a5f48-bootstrap.js
               target: /etc/hostkit/bootstrap.js
               read_only: true
               bind:

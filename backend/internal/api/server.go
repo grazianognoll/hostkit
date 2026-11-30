@@ -60,6 +60,7 @@ type Server struct {
 	store      repository.Store
 	cfg        Config
 	dbPinger   DBPinger
+	domainDNS  domainDNS
 	apiLimiter *auth.APIRateLimiter
 
 	limiter  *auth.LoginLimiter
@@ -176,9 +177,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/me/sftp/password-auth-toggle", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSFTPPasswordToggle), repository.RoleClient))))
 	mux.Handle("/api/me/ssh-keys", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSSHKeys), repository.RoleClient))))
 	mux.Handle("/api/me/ssh-keys/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSSHKeyByID), repository.RoleClient))))
+	mux.Handle("/api/me/jobs/", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeSiteJob), repository.RoleClient)))
 	mux.Handle("/api/me/sites", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSites), repository.RoleClient))))
 	mux.Handle("/api/me/sites/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSiteSubpath), repository.RoleClient))))
-	mux.Handle("/api/me/domains/", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeDomainDNSStatus), repository.RoleClient)))
+	mux.Handle("/api/me/domains/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDomain), repository.RoleClient))))
 	mux.Handle("/api/me/email-forwarding-rules", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeEmailForwardingRules), repository.RoleClient))))
 	mux.Handle("/api/me/audit-logs", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeAuditLogs), repository.RoleClient)))
 	mux.Handle("/api/me/profile", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeProfile), repository.RoleAdmin, repository.RoleClient)))
@@ -779,7 +781,13 @@ func (s *Server) handleMeSiteDomains(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load domains failed"})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"items": items})
+		visible := make([]repository.Domain, 0, len(items))
+		for _, item := range items {
+			if item.Active {
+				visible = append(visible, item)
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": visible})
 	case http.MethodPost:
 		// Enforce domain limit per tenant
 		allDomains, collectErr := repository.ActiveTenantDomains(r.Context(), s.store, *p.User.TenantID)
@@ -804,27 +812,24 @@ func (s *Server) handleMeSiteDomains(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		if len(domainChallengePrefix)+len(hostname) > 253 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "hostname is too long for the verification record"})
+			return
+		}
 		item, err := s.store.Domains().Create(r.Context(), repository.Domain{
-			SiteID:    siteID,
-			Hostname:  hostname,
-			DNSStatus: "unchecked",
-			Active:    true,
+			SiteID: siteID, Hostname: hostname, DNSStatus: "unchecked", Active: true, VerificationToken: newDomainToken(),
+			ClaimExpiresAt: time.Now().Add(domainClaimTTL).Unix(),
 		})
+		if errors.Is(err, repository.ErrDomainClaimConflict) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "site already has a claim for this hostname"})
+			return
+		}
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create domain failed"})
 			return
 		}
-		jobID, status, err := s.enqueueDomainRoutingRefresh(r.Context(), p.User, *p.User.TenantID)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue routing update failed"})
-			return
-		}
-		_ = s.audit(r.Context(), &p.User, "me.domains.create", fmt.Sprintf("domain:%d", item.ID), "success", fmt.Sprintf(`{"job_id":%d}`, jobID))
-		writeJSON(w, http.StatusAccepted, map[string]any{
-			"item":       item,
-			"job_id":     jobID,
-			"job_status": status,
-		})
+		_ = s.audit(r.Context(), &p.User, "me.domains.create", fmt.Sprintf("domain:%d", item.ID), "success", "{}")
+		writeJSON(w, http.StatusAccepted, map[string]any{"item": item})
 	case http.MethodDelete:
 		raw := strings.TrimSpace(r.URL.Query().Get("domain_id"))
 		domainID, err := strconv.ParseInt(raw, 10, 64)
@@ -845,11 +850,17 @@ func (s *Server) handleMeSiteDomains(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 			return
 		}
-		if err := s.store.Domains().DeleteByID(r.Context(), domainID); err != nil {
+		needsRefresh, err := s.store.Domains().Retire(r.Context(), domainID)
+		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "delete domain failed"})
 			return
 		}
-		jobID, status, err := s.enqueueDomainRoutingRefresh(r.Context(), p.User, *p.User.TenantID)
+		if !needsRefresh {
+			_ = s.audit(r.Context(), &p.User, "me.domains.delete", fmt.Sprintf("domain:%d", domainID), "success", "{}")
+			writeJSON(w, http.StatusAccepted, map[string]any{"deleted_domain_id": domainID})
+			return
+		}
+		jobID, status, err := s.enqueueDomainRoutingRefresh(r.Context(), p.User, site.TenantID, site.ID)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue routing update failed"})
 			return
@@ -863,51 +874,6 @@ func (s *Server) handleMeSiteDomains(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 	}
-}
-
-func (s *Server) handleMeDomainDNSStatus(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
-		return
-	}
-	p := principalFromContext(r.Context())
-	if p.User.TenantID == nil {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant required"})
-		return
-	}
-	raw := strings.TrimPrefix(strings.TrimSuffix(r.URL.Path, "/dns-status"), "/api/me/domains/")
-	domainID, err := strconv.ParseInt(strings.Trim(raw, "/"), 10, 64)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid domain id"})
-		return
-	}
-	domain, err := s.store.Domains().ByID(r.Context(), domainID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "domain not found"})
-			return
-		}
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load domain failed"})
-		return
-	}
-	site, err := s.store.Sites().ByID(r.Context(), domain.SiteID)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load site failed"})
-		return
-	}
-	if site.TenantID != *p.User.TenantID {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
-		return
-	}
-	status := checkDNSStatus(domain.Hostname)
-	_ = s.store.Domains().UpdateDNSStatus(r.Context(), domain.ID, status)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"domain_id":        domain.ID,
-		"hostname":         domain.Hostname,
-		"dns_status":       status,
-		"warning_only":     true,
-		"dns_instructions": dnsInstructions(domain.Hostname),
-	})
 }
 
 func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Request) {
@@ -3475,8 +3441,8 @@ func (s *Server) enqueueSyncAuthorizedKeysJob(ctx context.Context, user reposito
 	})
 }
 
-func (s *Server) enqueueDomainRoutingRefresh(ctx context.Context, user repository.User, tenantID int64) (int64, repository.JobStatus, error) {
-	job, err := s.enqueueAgentActionJob(ctx, user, "update_domain_routing", &tenantID, map[string]any{})
+func (s *Server) enqueueDomainRoutingRefresh(ctx context.Context, user repository.User, tenantID, siteID int64) (int64, repository.JobStatus, error) {
+	job, err := s.enqueueAgentActionJob(ctx, user, "update_domain_routing", &tenantID, map[string]any{"site_id": siteID})
 	if err != nil {
 		return 0, "", err
 	}
@@ -3493,35 +3459,6 @@ func parseSiteDomainsPath(path string) (int64, error) {
 		return 0, errors.New("invalid site id")
 	}
 	return siteID, nil
-}
-
-func checkDNSStatus(hostname string) string {
-	if strings.TrimSpace(hostname) == "" {
-		return "unchecked"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	resolver := net.Resolver{}
-	ips, err := resolver.LookupHost(ctx, hostname)
-	if err == nil && len(ips) > 0 {
-		return "configured"
-	}
-	cname, cnameErr := resolver.LookupCNAME(ctx, hostname)
-	if cnameErr == nil && strings.TrimSpace(cname) != "" {
-		return "configured"
-	}
-	return "unresolved"
-}
-
-func dnsInstructions(hostname string) map[string]any {
-	return map[string]any{
-		"hostname": hostname,
-		"steps": []string{
-			"Create an A or CNAME record for this hostname in your DNS provider.",
-			"Point it to this server public IP or proxy endpoint.",
-			"Wait for propagation and re-run DNS status check in panel.",
-		},
-	}
 }
 
 func (s *Server) enqueueMailForwardingRefresh(ctx context.Context, user repository.User, tenantID int64) (repository.Job, error) {

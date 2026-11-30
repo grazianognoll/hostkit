@@ -27,7 +27,10 @@ type Worker struct {
 	secrets      *secretbox.Box
 }
 
+type routeConfirmation struct{ id, revision int64 }
+
 type JobPayload struct {
+	routing            []routeConfirmation
 	Action             string          `json:"action"`
 	Input              json.RawMessage `json:"input"`
 	SealedSecrets      bool            `json:"encrypted_fields,omitempty"`
@@ -103,6 +106,15 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	})
 	if err != nil {
 		return w.handleFailure(ctx, job, err.Error())
+	}
+	switch payload.Action {
+	case "site_deploy", "site_start", "site_stop", "site_delete", "deploy_tenant_stack", "update_domain_routing":
+		if result.Status != "ok" {
+			return w.handleFailure(ctx, job, "agent did not confirm the site operation")
+		}
+		if err := w.confirmSiteOperation(ctx, tenant.ID, payload); err != nil {
+			return w.handleFailure(ctx, job, err.Error())
+		}
 	}
 	if payload.Action == "collect_resource_usage" {
 		var measured struct {

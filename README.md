@@ -30,7 +30,7 @@ Deploy the privileged agent directly on the Linux host with systemd. Host setup,
 
 ## Website deployments
 
-The Linux agent deploys tenant SFTP webroots as static, PHP or Node.js sites. Traefik routes active, administrator-verified domains and manages their certificates through ACME. See the [website hosting guide](docs/WEBSITES.md) for deployment and edge setup.
+The Linux agent deploys tenant SFTP webroots as static, PHP or Node.js sites. Customers verify domains with DNS TXT records. Traefik routes verified domains, applies redirect settings, and manages certificates through ACME. The panel supports per-site deploy, stop, start, and delete. See the [website hosting guide](docs/WEBSITES.md) for deployment and edge setup.
 
 ## Passwords and administrator MFA
 

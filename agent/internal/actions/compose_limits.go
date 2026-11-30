@@ -12,11 +12,13 @@ import (
 
 type containerInput struct {
 	AccountInput
-	CPU       float64          `json:"cpu_cores"`
-	Memory    int              `json:"memory_mb"`
-	PIDs      int              `json:"pids_limit"`
-	Sites     []siteDeployment `json:"sites"`
-	KeepLower bool             `json:"keep_lower_limits"`
+	CPU           float64          `json:"cpu_cores"`
+	Memory        int              `json:"memory_mb"`
+	PIDs          int              `json:"pids_limit"`
+	Sites         []siteDeployment `json:"sites"`
+	SiteID        int64            `json:"site_id"`
+	HasPanelSites bool             `json:"has_panel_sites"`
+	KeepLower     bool             `json:"keep_lower_limits"`
 }
 
 type composeService struct {
