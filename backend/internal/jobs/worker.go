@@ -72,7 +72,11 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 		return w.finish(ctx, job, repository.JobFailed, "invalid job payload")
 	}
 
-	if job.TenantID != nil && (payload.Action == "mysql_grant" || payload.Action == "mysql_revoke" || payload.Action == "mysql_set_remote") {
+	switch payload.Action {
+	case "mysql_grant", "mysql_revoke", "mysql_set_remote", "postgres_grant", "postgres_revoke":
+		if job.TenantID == nil {
+			break
+		}
 		var notification *jobNotification
 		err := w.store.WithDatabaseTransaction(ctx, *job.TenantID, func(ctx context.Context) error {
 			var err error

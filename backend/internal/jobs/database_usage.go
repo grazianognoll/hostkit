@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
@@ -52,7 +53,7 @@ func (w *Worker) measureDatabases(ctx context.Context, resumePercent int) {
 		if ctx.Err() != nil {
 			return
 		}
-		if tenant.Status != "active" {
+		if tenant.Status != "active" && tenant.Status != "suspended" {
 			continue
 		}
 		client, err := agentclient.ForTenant(ctx, w.store, w.defaultAgent, tenant)
@@ -66,6 +67,9 @@ func (w *Worker) measureDatabases(ctx context.Context, resumePercent int) {
 			continue
 		}
 		for _, db := range dbs {
+			if tenant.Status == "suspended" && db.Engine != "postgres" {
+				continue
+			}
 			if db.Status != "active" && db.Status != "over_quota" {
 				continue
 			}
@@ -77,18 +81,8 @@ func (w *Worker) measureDatabases(ctx context.Context, resumePercent int) {
 }
 
 func (w *Worker) measureDatabase(ctx context.Context, client *agentclient.Client, tenant repository.Tenant, db repository.ManagedDatabase, resumePercent int) error {
-	measurement, err := executeDatabaseReconcile(ctx, client, tenant.SystemID, db.Engine+"_database_usage", map[string]any{"db_name": db.DBName})
-	if err != nil {
-		return err
-	}
-	var usage struct {
-		Bytes *int64 `json:"usage_bytes"`
-	}
-	if err := json.Unmarshal([]byte(measurement), &usage); err != nil || usage.Bytes == nil || *usage.Bytes < 0 {
-		return fmt.Errorf("invalid database size from agent")
-	}
 	var quotaErr error
-	err = w.store.WithDatabaseTransaction(ctx, tenant.ID, func(ctx context.Context) error {
+	err := w.store.WithDatabaseTransaction(ctx, tenant.ID, func(ctx context.Context) error {
 		current, err := w.store.ManagedDatabases().ByID(ctx, db.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -100,11 +94,20 @@ func (w *Worker) measureDatabase(ctx context.Context, client *agentclient.Client
 			(current.Status != "active" && current.Status != "over_quota") {
 			return nil
 		}
+		measurement, err := executeDatabaseReconcile(ctx, client, tenant.SystemID, db.Engine+"_database_usage", map[string]any{"db_name": db.DBName})
+		if err != nil {
+			return err
+		}
+		var usage struct {
+			Bytes *int64 `json:"usage_bytes"`
+		}
+		if err := json.Unmarshal([]byte(measurement), &usage); err != nil || usage.Bytes == nil || *usage.Bytes < 0 {
+			return fmt.Errorf("invalid database size from agent")
+		}
 		current.UsageBytes = *usage.Bytes
-		if current.Engine == "mysql" {
-			if err := w.reconcileMySQLQuota(ctx, client, tenant, &current, resumePercent); err != nil {
-				quotaErr = err
-			}
+		switch current.Engine {
+		case "mysql", "postgres":
+			quotaErr = w.reconcileDatabaseQuota(ctx, client, tenant, &current, resumePercent)
 		}
 		_, err = w.store.ManagedDatabases().Update(ctx, current)
 		return err
@@ -112,14 +115,17 @@ func (w *Worker) measureDatabase(ctx context.Context, client *agentclient.Client
 	return errors.Join(err, quotaErr)
 }
 
-func (w *Worker) reconcileMySQLQuota(ctx context.Context, client *agentclient.Client, tenant repository.Tenant, db *repository.ManagedDatabase, resumePercent int) error {
+func (w *Worker) reconcileDatabaseQuota(ctx context.Context, client *agentclient.Client, tenant repository.Tenant, db *repository.ManagedDatabase, resumePercent int) error {
 	if db.SizeLimitMB > (1<<63-1)/(1024*1024) {
 		return fmt.Errorf("database size limit exceeds representable range")
 	}
 	limit := int64(db.SizeLimitMB) * 1024 * 1024
 	wasLocked := db.Status == "over_quota"
 	locked := databaseOverQuota(db.UsageBytes, limit, wasLocked, resumePercent)
-	if !locked && !wasLocked {
+	if db.Engine == "postgres" && wasLocked && db.SizeLimitMB > db.QuotaBlockLimitMB && db.UsageBytes <= limit {
+		locked = false
+	}
+	if db.Engine == "mysql" && !locked && !wasLocked {
 		return nil
 	}
 	op, err := w.store.DatabaseOperation(ctx, "database", tenant.ID, db.ID)
@@ -127,32 +133,41 @@ func (w *Worker) reconcileMySQLQuota(ctx context.Context, client *agentclient.Cl
 		return err
 	}
 	var desired []mysqlQuotaGrant
+	var roles []string
 	if locked {
 		// Commit the lock intent even if SQL fails so new grants fail closed.
 		db.Status = "over_quota"
+		if db.Engine == "postgres" {
+			db.QuotaBlockLimitMB = db.SizeLimitMB
+		}
 	} else {
 		grants, err := w.store.ManagedDatabaseGrants().ListByDatabaseID(ctx, db.ID)
 		if err != nil {
 			return err
 		}
 		for _, grant := range grants {
-			op, err := w.store.DatabaseOperation(ctx, "grant", tenant.ID, grant.ID)
-			if err != nil {
-				return err
-			}
-			if op.Status != "active" {
+			if grant.Status != "active" {
 				continue
 			}
 			user, err := w.store.ManagedDatabaseUsers().ByID(ctx, grant.UserID)
-			if err != nil || user.TenantID != tenant.ID || user.Engine != "mysql" {
+			if err != nil || user.TenantID != tenant.ID || user.Engine != db.Engine {
 				return fmt.Errorf("quota grant outside database scope")
 			}
-			desired = append(desired, mysqlQuotaGrant{user.Username, grant.Privilege})
+			if db.Engine == "postgres" {
+				roles = append(roles, user.Username)
+			} else {
+				desired = append(desired, mysqlQuotaGrant{user.Username, grant.Privilege})
+			}
 		}
 	}
-	_, callErr := executeDatabaseReconcile(ctx, client, tenant.SystemID, "mysql_apply_quota", map[string]any{
-		"db_name": db.DBName, "over_quota": locked, "grants": desired, "disconnect": locked && (!wasLocked || op.LastError != ""),
-	})
+	input := map[string]any{"db_name": db.DBName, "over_quota": locked}
+	if db.Engine == "postgres" {
+		sort.Strings(roles)
+		input["roles"], input["restore"] = roles, wasLocked && !locked
+	} else {
+		input["grants"], input["disconnect"] = desired, locked && (!wasLocked || op.LastError != "")
+	}
+	_, callErr := executeDatabaseReconcile(ctx, client, tenant.SystemID, db.Engine+"_apply_quota", input)
 	op.LastError = ""
 	if callErr != nil {
 		op.LastError = "Database quota permissions have not been confirmed. HostKit will retry."
@@ -162,6 +177,7 @@ func (w *Worker) reconcileMySQLQuota(ctx context.Context, client *agentclient.Cl
 	}
 	if callErr == nil && !locked {
 		db.Status = "active"
+		db.QuotaBlockLimitMB = 0
 	}
 	return callErr
 }

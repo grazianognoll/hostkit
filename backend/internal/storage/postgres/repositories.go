@@ -860,12 +860,12 @@ func (r *managedDatabaseRepo) TenantIDByName(ctx context.Context, name string) (
 
 func (r *managedDatabaseRepo) ByID(ctx context.Context, id int64) (repository.ManagedDatabase, error) {
 	var d repository.ManagedDatabase
-	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `SELECT id,tenant_id,db_name,size_limit_mb,status,engine,usage_bytes,last_job_id,last_error,created_at,updated_at FROM managed_databases WHERE id=$1`, id)
-	err := row.Scan(&d.ID, &d.TenantID, &d.DBName, &d.SizeLimitMB, &d.Status, &d.Engine, &d.UsageBytes, &d.LastJobID, &d.LastError, &d.CreatedAt, &d.UpdatedAt)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `SELECT id,tenant_id,db_name,size_limit_mb,status,engine,usage_bytes,quota_block_limit_mb,last_job_id,last_error,created_at,updated_at FROM managed_databases WHERE id=$1`, id)
+	err := row.Scan(&d.ID, &d.TenantID, &d.DBName, &d.SizeLimitMB, &d.Status, &d.Engine, &d.UsageBytes, &d.QuotaBlockLimitMB, &d.LastJobID, &d.LastError, &d.CreatedAt, &d.UpdatedAt)
 	return d, err
 }
 func (r *managedDatabaseRepo) ListByTenantID(ctx context.Context, tid int64) ([]repository.ManagedDatabase, error) {
-	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,tenant_id,db_name,size_limit_mb,status,engine,usage_bytes,last_job_id,last_error,created_at,updated_at FROM managed_databases WHERE tenant_id=$1 ORDER BY db_name`, tid)
+	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,tenant_id,db_name,size_limit_mb,status,engine,usage_bytes,quota_block_limit_mb,last_job_id,last_error,created_at,updated_at FROM managed_databases WHERE tenant_id=$1 ORDER BY db_name`, tid)
 	if err != nil {
 		return nil, err
 	}
@@ -873,7 +873,7 @@ func (r *managedDatabaseRepo) ListByTenantID(ctx context.Context, tid int64) ([]
 	var out []repository.ManagedDatabase
 	for rows.Next() {
 		var d repository.ManagedDatabase
-		if err := rows.Scan(&d.ID, &d.TenantID, &d.DBName, &d.SizeLimitMB, &d.Status, &d.Engine, &d.UsageBytes, &d.LastJobID, &d.LastError, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.TenantID, &d.DBName, &d.SizeLimitMB, &d.Status, &d.Engine, &d.UsageBytes, &d.QuotaBlockLimitMB, &d.LastJobID, &d.LastError, &d.CreatedAt, &d.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -881,7 +881,7 @@ func (r *managedDatabaseRepo) ListByTenantID(ctx context.Context, tid int64) ([]
 	return out, rows.Err()
 }
 func (r *managedDatabaseRepo) Update(ctx context.Context, d repository.ManagedDatabase) (repository.ManagedDatabase, error) {
-	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `UPDATE managed_databases SET size_limit_mb=$1,status=$2,usage_bytes=$3,updated_at=NOW() WHERE id=$4`, d.SizeLimitMB, d.Status, d.UsageBytes, d.ID)
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `UPDATE managed_databases SET size_limit_mb=$1,status=$2,usage_bytes=$3,quota_block_limit_mb=$4,updated_at=NOW() WHERE id=$5`, d.SizeLimitMB, d.Status, d.UsageBytes, d.QuotaBlockLimitMB, d.ID)
 	if err != nil {
 		return repository.ManagedDatabase{}, err
 	}

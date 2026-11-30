@@ -156,6 +156,7 @@ type ManagedDatabaseRepository interface {
 	CreateWithinLimit(context.Context, ManagedDatabase, int) (ManagedDatabase, error)
 	ByID(context.Context, int64) (ManagedDatabase, error)
 	ListByTenantID(context.Context, int64) ([]ManagedDatabase, error)
+	// Update persists the size limit, measured usage, quota status and block limit.
 	Update(context.Context, ManagedDatabase) (ManagedDatabase, error)
 	DeleteByID(context.Context, int64) error
 }

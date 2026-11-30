@@ -40,4 +40,4 @@ Administrators must use MFA by default. On first sign-in, an administrator witho
 - New panel passwords use Argon2id. The API upgrades salted legacy SHA-256 hashes when it verifies the password during sign-in.
 - For a temporary migration of unsalted `dev-sha256:` hashes, set `AUTH_ALLOW_LEGACY_DEV_SHA256=1` on the API. Successful verification emits a warning and triggers an upgrade. Remove the flag after migration.
 
-See [Managed customer databases](docs/DATABASES.md) for private networking, agent credentials, and upgrade instructions.
+See [Managed customer databases](docs/DATABASES.md) for private networking, agent credentials, PostgreSQL quota recovery, and upgrade instructions.

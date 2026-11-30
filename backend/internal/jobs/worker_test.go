@@ -200,7 +200,7 @@ func TestScopeJobChecksTenantResources(t *testing.T) {
  );
  INSERT INTO mailcow_domains VALUES (1, 1, 'example.test', true, 10, 10, 100, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
  (2, 2, 'other.test', true, 10, 10, 100, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
- CREATE TABLE managed_databases (id INTEGER PRIMARY KEY, tenant_id INTEGER, db_name TEXT, engine TEXT DEFAULT 'mysql', size_limit_mb INTEGER DEFAULT 256, status TEXT DEFAULT 'active', usage_bytes INTEGER DEFAULT 0, last_job_id INTEGER DEFAULT 0, last_error TEXT DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+ CREATE TABLE managed_databases (id INTEGER PRIMARY KEY, tenant_id INTEGER, db_name TEXT, engine TEXT DEFAULT 'mysql', size_limit_mb INTEGER DEFAULT 256, status TEXT DEFAULT 'active', usage_bytes INTEGER DEFAULT 0, quota_block_limit_mb INTEGER NOT NULL DEFAULT 0, last_job_id INTEGER DEFAULT 0, last_error TEXT DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP);
  INSERT INTO managed_databases (tenant_id, db_name) VALUES (1, 't0000000000000001_db'), (2, 't0000000000000002_db');
  CREATE TABLE managed_database_users (tenant_id INTEGER, username TEXT);
  INSERT INTO managed_database_users VALUES (1, 't0000000000000001_user'), (2, 't0000000000000002_user');

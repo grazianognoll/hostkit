@@ -161,8 +161,12 @@ export default function DatabasesPage() {
             {resources.database.length === 0 && <TableEmpty cols={5} message="No databases" />}
             {resources.database.map((db) => <tr key={db.ID}>
               <td><code>{db.DBName}</code></td><td>{engineLabel[db.Engine]}</td>
-              <td>{(db.UsageBytes / 1048576).toFixed(1)} / {db.SizeLimitMB} MiB{db.Engine === "postgres" && <p className="status-text">Usage reporting only</p>}</td>
-              <td><State resource={db} /></td><td>{actions("database", db, "Drop")}</td>
+              <td>{(db.UsageBytes / 1048576).toFixed(1)} / {db.SizeLimitMB} MiB</td>
+              <td><State resource={db} />
+                {db.Engine === "postgres" && db.Status === "over_quota" && (
+                  <p className="status-text">Database connections are blocked by the size limit. Contact support for cleanup or a higher plan limit.</p>
+                )}
+              </td><td>{actions("database", db, "Drop")}</td>
             </tr>)}
           </tbody>
         </table>

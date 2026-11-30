@@ -39,7 +39,7 @@ Current state: ~85% to v1.0.0. Architecture, security model, and core flows are 
 
 - [ ] **Client API keys** — Currently only session-based auth. Clients who want CI/CD automation need API key auth.
 - [ ] **Multi-user per tenant** — One user per tenant currently. Real hosting panels let clients add team members with sub-roles.
-- [ ] **Database management** — MySQL and customer PostgreSQL 16 support agent-confirmed provisioning, tenant-scoped grants, usage reporting, and an atomic database count limit. MySQL supports opt-in TLS remote allowlists and quota enforcement. PostgreSQL write quotas, general managed credential rotation, and customer database backup and restore remain pending. See [Managed customer databases](docs/DATABASES.md).
+- [ ] **Database management** — MySQL and customer PostgreSQL 16 support agent-confirmed provisioning, tenant-scoped grants, usage reporting, and an atomic database count limit. MySQL supports opt-in TLS remote allowlists and quota enforcement. PostgreSQL enforces size limits by blocking tenant connections. Temporary customer cleanup access for blocked PostgreSQL databases, general managed credential rotation, and customer database backup and restore remain pending. See [Managed customer databases](docs/DATABASES.md).
 - [ ] **Web file manager** — Clients manage files via SFTP only. Web-based file manager would reduce support load.
 - [ ] **Log viewer** — No way for clients to see container/nginx access logs through the panel.
 - [ ] **Billing/metering** — Usage tracking + payment gateway hooks for commercial hosting.

@@ -41,6 +41,14 @@ func checkManagedDatabaseGrantScope(t *testing.T, store repository.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	db.Status, db.QuotaBlockLimitMB = "over_quota", db.SizeLimitMB
+	if _, err := store.ManagedDatabases().Update(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	dbs, err := store.ManagedDatabases().ListByTenantID(ctx, a.ID)
+	if err != nil || len(dbs) != 1 || dbs[0].Status != "over_quota" || dbs[0].QuotaBlockLimitMB != db.SizeLimitMB {
+		t.Fatalf("quota metadata did not round-trip: %+v, %v", dbs, err)
+	}
 	for _, tc := range []struct {
 		tenant repository.Tenant
 		engine string

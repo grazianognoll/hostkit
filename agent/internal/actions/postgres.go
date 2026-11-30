@@ -146,8 +146,12 @@ func postgresVerifier(password string) (string, error) {
 	return fmt.Sprintf("SCRAM-SHA-256$%d:%s$%s:%s", iterations, encode(salt), encode(stored[:]), encode(hmacSum("Server Key"))), nil
 }
 
-func (e *Executor) postgresAction(action string, payload json.RawMessage) (string, error) {
+func (e *Executor) postgresAction(ctx context.Context, action, tenant string, payload json.RawMessage) (string, error) {
+	if action == "postgres_apply_quota" {
+		return e.postgresQuota(ctx, tenant, payload)
+	}
 	var req struct {
+		OverQuota bool   `json:"over_quota"`
 		Database  string `json:"db_name"`
 		Username  string `json:"username"`
 		Password  string `json:"password"`
@@ -178,21 +182,21 @@ func (e *Executor) postgresAction(action string, payload json.RawMessage) (strin
 	if action == "postgres_grant" && privilege == "" {
 		return "", fmt.Errorf("invalid PostgreSQL privilege")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	admin, err := e.postgres.connect(ctx, postgresMaintenanceDB)
 	if err != nil {
 		return "", err
 	}
 	defer admin.close(ctx)
-	if err := e.applyPostgresAction(ctx, admin, action, db, user, req.Database, req.Username, req.Password, privilege); err != nil {
+	if err := e.applyPostgresAction(ctx, admin, action, db, user, req.Database, req.Username, req.Password, privilege, tenant, req.OverQuota); err != nil {
 		// PostgreSQL errors can contain statement fragments and credentials.
 		return "", fmt.Errorf("customer PostgreSQL operation failed")
 	}
 	return "customer PostgreSQL operation confirmed", nil
 }
 
-func (e *Executor) applyPostgresAction(ctx context.Context, admin postgresSession, action, db, user, dbName, username, password, privilege string) error {
+func (e *Executor) applyPostgresAction(ctx context.Context, admin postgresSession, action, db, user, dbName, username, password, privilege, tenant string, blocked bool) error {
 	digest := sha256.Sum256([]byte(dbName))
 	ownerName := "hk_owner_" + hex.EncodeToString(digest[:24])
 	owner := pgx.Identifier{ownerName}.Sanitize()
@@ -244,11 +248,28 @@ func (e *Executor) applyPostgresAction(ctx context.Context, admin postgresSessio
 	case "postgres_drop_user":
 		return admin.exec(ctx, "DROP ROLE IF EXISTS "+user)
 	case "postgres_grant", "postgres_revoke":
+		if action == "postgres_grant" {
+			if !blocked {
+				var err error
+				blocked, err = postgresQuotaBlocked(ctx, admin, dbName)
+				if err != nil {
+					return err
+				}
+			}
+			if blocked {
+				if err := blockPostgresDatabase(ctx, admin, tenant, dbName, db); err != nil {
+					return err
+				}
+			}
+		}
 		conn, err := e.postgres.connect(ctx, dbName)
 		if err != nil {
 			return err
 		}
 		defer conn.close(ctx)
+		if err := conn.exec(ctx, "SET default_transaction_read_only = off"); err != nil {
+			return err
+		}
 		if action == "postgres_revoke" {
 			if err := conn.exec(ctx, "BEGIN; REVOKE ALL ON DATABASE "+db+" FROM "+user+"; REVOKE ALL ON SCHEMA public FROM "+user+"; REVOKE ALL ON ALL TABLES IN SCHEMA public FROM "+user+"; COMMIT"); err != nil {
 				return err
@@ -259,7 +280,11 @@ func (e *Executor) applyPostgresAction(ctx context.Context, admin postgresSessio
 		if privilege == "SELECT, INSERT, UPDATE, DELETE" {
 			create = "GRANT CREATE ON SCHEMA public TO " + user + "; "
 		}
-		return conn.exec(ctx, "BEGIN; GRANT CONNECT ON DATABASE "+db+" TO "+user+"; GRANT USAGE ON SCHEMA public TO "+user+"; "+create+"GRANT "+privilege+" ON ALL TABLES IN SCHEMA public TO "+user+"; COMMIT")
+		connect := ""
+		if !blocked {
+			connect = "GRANT CONNECT ON DATABASE " + db + " TO " + user + "; "
+		}
+		return conn.exec(ctx, "BEGIN; "+connect+"GRANT USAGE ON SCHEMA public TO "+user+"; "+create+"GRANT "+privilege+" ON ALL TABLES IN SCHEMA public TO "+user+"; COMMIT")
 	default:
 		return fmt.Errorf("unsupported customer PostgreSQL operation")
 	}
