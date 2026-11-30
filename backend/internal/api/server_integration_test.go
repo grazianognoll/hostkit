@@ -1467,6 +1467,9 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		target TEXT NOT NULL,
 		result TEXT NOT NULL,
 		metadata TEXT NOT NULL DEFAULT '{}',
+        ip TEXT NOT NULL DEFAULT '',
+        user_agent TEXT NOT NULL DEFAULT '',
+        request_id TEXT NOT NULL DEFAULT '',
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
 	CREATE TABLE sftp_settings (
@@ -1536,6 +1539,9 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		payload TEXT NOT NULL DEFAULT '{}',
 		status TEXT NOT NULL DEFAULT 'pending',
 		next_run_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            lease_until DATETIME,
+            worker_id TEXT,
+            idempotency_key TEXT UNIQUE,
 		started_at DATETIME,
 		finished_at DATETIME,
 		error TEXT,

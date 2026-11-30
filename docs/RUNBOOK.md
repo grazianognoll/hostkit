@@ -63,7 +63,7 @@ See [Tenant backups](BACKUP.md) for restic targets, restore workflows, key escro
 ## Troubleshooting
 
 ### Job stuck in "running"
-The worker can reclaim regular jobs after ten minutes and backup jobs after 125 minutes. An interrupted backup restore is reported as failed on reclaim so an operator can verify the destination before retrying.
+Workers reclaim jobs after their five-minute lease expires. Healthy workers renew every minute. An interrupted restore ends in `failed` and requires destination verification. See [Operations core](OPERATIONS.md).
 
 ### Agent returns 401
 Verify the bearer token and signing key match between services. Check that both clocks are synchronized within the 60-second signature window. Deploy compatible backend and agent versions together.
@@ -79,10 +79,7 @@ After 5 failed attempts, accounts lock for 15 minutes. Wait or clear from DB:
 ```
 
 ### Audit log growth
-Audit logs are auto-cleaned daily (entries older than 30 days are deleted). To manually clean:
-```sql
-DELETE FROM audit_logs WHERE created_at < datetime('now', '-30 day');
-```
+The backend purges expired audit records daily. Set `HOSTKIT_AUDIT_RETENTION_DAYS` to control retention. The default is 365 days.
 
 ## Log Format
 

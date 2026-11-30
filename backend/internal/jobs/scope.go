@@ -73,6 +73,9 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 				setField("site_id", siteID)
 			}
 		}
+		if payload.Action == "site_deploy" {
+			setField("retry", job.Attempts > 1)
+		}
 		if payload.Action == "deploy_tenant_stack" || payload.Action == "set_container_limits" {
 			setField("site_id", 0)
 		}

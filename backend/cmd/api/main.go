@@ -106,10 +106,10 @@ func main() {
 	worker := jobs.NewWorker(store, agentClient, slog.Default(), secrets)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go worker.Start(ctx, 2*time.Second)
-	go worker.RunBackupWorker(ctx, backupsEnabled)
-	if backupsEnabled {
-		go worker.RunBackupScheduler(ctx)
+	reconcileInterval, err := time.ParseDuration(envOrDefault("HOSTKIT_RECONCILE_INTERVAL", "30m"))
+	if err != nil || reconcileInterval < 0 || (reconcileInterval > 0 && reconcileInterval < time.Minute) {
+		slog.Error("HOSTKIT_RECONCILE_INTERVAL must be 0 or a duration of at least one minute")
+		os.Exit(1)
 	}
 	quotaInterval, err := time.ParseDuration(envOrDefault("HOSTKIT_DB_USAGE_INTERVAL", "5m"))
 	if err != nil || quotaInterval < 0 {
@@ -121,6 +121,17 @@ func main() {
 		slog.Error("HOSTKIT_DB_QUOTA_RESUME_PERCENT must be between 1 and 99")
 		os.Exit(1)
 	}
+	worker.ConfigureQuotaResume(resumePercent)
+	if reconcileInterval > 0 {
+		go worker.RunReconciler(ctx, reconcileInterval)
+	}
+
+	go worker.Start(ctx, 2*time.Second)
+	go worker.RunBackupWorker(ctx, backupsEnabled)
+	if backupsEnabled {
+		go worker.RunBackupScheduler(ctx)
+	}
+
 	if quotaInterval > 0 {
 		go worker.RunDatabaseUsage(ctx, quotaInterval, resumePercent)
 	}
@@ -165,6 +176,12 @@ func main() {
 		}
 	}()
 
+	auditRetention, err := strconv.Atoi(envOrDefault("HOSTKIT_AUDIT_RETENTION_DAYS", "365"))
+	if err != nil || auditRetention < 1 {
+		slog.Error("HOSTKIT_AUDIT_RETENTION_DAYS must be a positive integer")
+		os.Exit(1)
+	}
+
 	// --- Daily maintenance goroutine ---
 	go func() {
 		ticker := time.NewTicker(24 * time.Hour)
@@ -175,7 +192,7 @@ func main() {
 				return
 			case <-ticker.C:
 				// Audit log retention
-				deleted, err := store.AuditLogs().DeleteOlderThanDays(ctx, 30)
+				deleted, err := store.AuditLogs().DeleteOlderThanDays(ctx, auditRetention)
 				if err != nil {
 					slog.Error("audit log cleanup", "error", err)
 				} else if deleted > 0 {

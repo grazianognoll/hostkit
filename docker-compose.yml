@@ -92,6 +92,8 @@ services:
              go run ./cmd/api"
     environment:
       API_ADDR: ":8080"
+      HOSTKIT_RECONCILE_INTERVAL: "${HOSTKIT_RECONCILE_INTERVAL:-30m}"
+      HOSTKIT_AUDIT_RETENTION_DAYS: "${HOSTKIT_AUDIT_RETENTION_DAYS:-365}"
       HOSTKIT_DB_USAGE_INTERVAL: "${HOSTKIT_DB_USAGE_INTERVAL:-5m}"
       HOSTKIT_DB_QUOTA_RESUME_PERCENT: "${HOSTKIT_DB_QUOTA_RESUME_PERCENT:-90}"
       DB_DSN: "postgresql://hostkit@postgres:5432/hostkit?sslmode=disable"

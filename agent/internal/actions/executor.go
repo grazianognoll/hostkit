@@ -189,7 +189,7 @@ func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate, 
 	if req.SiteID == 0 && len(req.Sites) == 0 && !req.HasPanelSites {
 		args = append(args, "--remove-orphans")
 	}
-	if recreate && len(req.Sites) > 0 {
+	if recreate && !req.Retry && len(req.Sites) > 0 {
 		args = append(args, "--force-recreate")
 	}
 	logPath := filepath.Join(".hostkit", "deploy.log")

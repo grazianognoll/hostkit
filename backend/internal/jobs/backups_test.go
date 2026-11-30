@@ -114,7 +114,7 @@ func TestBackupJobsAndCredentials(t *testing.T) {
 	}))
 	defer agent.Close()
 	worker := NewWorker(store, agentclient.New(agent.URL, "token"), slog.Default(), box)
-	if _, err := worker.processBackup(ctx, claimed); err != nil {
+	if _, err := worker.processBackup(repository.WithJobOwner(ctx, claimed), claimed); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := store.Jobs().ByID(ctx, job.ID)
@@ -183,7 +183,7 @@ func TestBackupJobsAndCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := restoreWorker.processBackup(ctx, restoreJob); err != nil {
+	if _, err := restoreWorker.processBackup(repository.WithJobOwner(ctx, restoreJob), restoreJob); err != nil {
 		t.Fatal(err)
 	}
 	completed, err := store.Jobs().ByID(ctx, restoreJob.ID)

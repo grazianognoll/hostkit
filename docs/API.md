@@ -193,10 +193,27 @@ List recent jobs. Query: `?limit=50`.
 Get job by ID.
 
 ### POST /api/admin/jobs
-Enqueue a job manually with the target `tenant_id`.
+Enqueue an agent action for the tenant selected by `tenant_id`. Host identity is loaded from storage. An optional `max_attempts` lowers that action's budget. An optional `Idempotency-Key` of 1–128 letters, digits, dots, underscores, colons, or hyphens returns the existing job for the same actor, tenant, and action.
 ```json
-{"action": "rotate_sftp_password", "input": {"tenant_linux_user": "acme"}, "tenant_id": 1}
+{"action":"collect_resource_usage","input":{},"tenant_id":1}
 ```
+
+### POST /api/admin/jobs/{id}/retry
+
+Retry an eligible standalone job from `dead`. Returns 204 after requeuing. Jobs whose secrets were scrubbed and resource lifecycle jobs require their dedicated workflow.
+
+### POST /api/admin/jobs/{id}/cancel
+
+Cancel an eligible standalone job in `pending`. Returns 204 after cancellation. Running jobs must finish or expire.
+
+### POST /api/admin/tenants/{id}/reconcile
+
+Queue a signed tenant inventory and drift comparison. Returns 202 with `job_id`. Accepts the same optional `Idempotency-Key` header.
+
+### GET /api/admin/tenants/{id}/reconcile
+
+List open and resolved drift, newest first. Optional `before_id` and `limit` parameters paginate the results. Each item has `kind`, `resource`, `expected`, `actual`, `detected_at`, and `resolved_at`.
+
 
 ### POST /api/admin/impersonation/start
 Start impersonating a client user. Body: `{"target_user_id": 1}`.
@@ -206,7 +223,8 @@ Returns new csrf_token. Creates audit marker.
 End impersonation session. Clears cookie. Creates audit marker.
 
 ### GET /api/admin/audit-logs
-List recent audit logs. Query: `?limit=100`.
+
+Get audit entries newest first. Filters are `tenant_id`, `actor_id`, exact `action`, RFC 3339 `since` and `until`, and exclusive `before_id`. `limit` defaults to 100 and allows up to 500. Mutating API responses include an `X-Request-ID` header for correlation with audit entries.
 
 ### GET /api/admin/mailcow/status
 Return the last Mailcow API, version, container and TCP checks from the default agent.

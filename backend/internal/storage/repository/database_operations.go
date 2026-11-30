@@ -3,10 +3,16 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 )
 
 type databaseTransactionKey struct{}
+
+type databaseTransaction struct {
+	db   *sql.DB
+	conn DatabaseConnection
+}
 
 type DatabaseConnection interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
@@ -15,8 +21,8 @@ type DatabaseConnection interface {
 }
 
 func DatabaseConn(ctx context.Context, db *sql.DB) DatabaseConnection {
-	if tx, ok := ctx.Value(databaseTransactionKey{}).(*sql.Tx); ok {
-		return tx
+	if tx, ok := ctx.Value(databaseTransactionKey{}).(databaseTransaction); ok && tx.db == db {
+		return tx.conn
 	}
 	return db
 }
@@ -27,32 +33,56 @@ func DatabaseTransaction(ctx context.Context, db *sql.DB, tenantID int64, postgr
 	if DatabaseConn(ctx, db) != db {
 		return fn(ctx)
 	}
+	if !postgres {
+		return sqliteTenantTransaction(ctx, db, tenantID, fn)
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if postgres {
-		var id int64
-		err = tx.QueryRowContext(ctx, "SELECT id FROM tenants WHERE id=$1 FOR NO KEY UPDATE", tenantID).Scan(&id)
-	} else {
-		var result sql.Result
-		result, err = tx.ExecContext(ctx, "UPDATE tenants SET id=id WHERE id=?", tenantID)
-		if err == nil {
-			var count int64
-			count, err = result.RowsAffected()
-			if err == nil && count != 1 {
-				err = sql.ErrNoRows
-			}
-		}
-	}
-	if err != nil {
+	var id int64
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM tenants WHERE id=$1 FOR UPDATE", tenantID).Scan(&id); err != nil {
 		return err
 	}
-	if err := fn(context.WithValue(ctx, databaseTransactionKey{}, tx)); err != nil {
+	txCtx := context.WithValue(ctx, databaseTransactionKey{}, databaseTransaction{db, tx})
+	if err := fn(txCtx); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func sqliteTenantTransaction(ctx context.Context, db *sql.DB, tenantID int64, fn func(context.Context) error) error {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			if _, err := conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK"); err != nil {
+				// A connection with unknown transaction state must leave the pool.
+				_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			}
+		}
+	}()
+	var id int64
+	if err := conn.QueryRowContext(ctx, "SELECT id FROM tenants WHERE id=?", tenantID).Scan(&id); err != nil {
+		return err
+	}
+	txCtx := context.WithValue(ctx, databaseTransactionKey{}, databaseTransaction{db, conn})
+	if err := fn(txCtx); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return err
+	}
+	committed = true
+	return nil
 }
 
 type DatabaseOperation struct {

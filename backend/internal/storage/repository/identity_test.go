@@ -108,6 +108,11 @@ func TestTenantIdentityMigrationAndAllocation(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer db.Close()
+		db.SetMaxOpenConns(1)
+		if _, err := db.Exec("CREATE SCHEMA hostkit_identity_test; SET search_path TO hostkit_identity_test"); err != nil {
+			t.Fatal(err)
+		}
+		defer db.Exec("DROP SCHEMA hostkit_identity_test CASCADE")
 		check(t, db, true, postgres.NewStore(db), "../../../migrations-pg", "0003_tenant_identity.sql")
 	})
 }

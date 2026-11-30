@@ -192,19 +192,23 @@ func (w *Worker) RunBackupWorker(ctx context.Context, enabled bool) {
 		case <-ticker.C:
 			job, err := w.store.Jobs().ClaimBackup(ctx)
 			if err == nil {
+				jobCtx, stop := w.heartbeat(ctx, job)
 				// An interrupted restore has an ambiguous result. Record its
 				// expiry instead of replaying a live filesystem exchange.
 				if !enabled {
-					err = w.finish(ctx, job, repository.JobFailed, `{"error":"tenant backups were disabled"}`)
+					err = w.finish(jobCtx, job, repository.JobFailed, `{"error":"tenant backups were disabled"}`)
 				} else if job.Type == repository.BackupRestoreJob && job.Attempts > 1 {
-					err = w.finish(ctx, job, repository.JobFailed, `{"error":"restore interrupted; verify the destination"}`)
+					err = w.finish(jobCtx, job, repository.JobFailed, `{"error":"restore interrupted; verify the destination"}`)
+				} else if job.Attempts > job.MaxAttempts {
+					err = w.finish(jobCtx, job, repository.JobDead, "backup worker lease expired on the final attempt")
 				} else {
 					var notification *jobNotification
-					notification, err = w.processBackup(ctx, job)
+					notification, err = w.processBackup(jobCtx, job)
 					if err == nil && notification != nil {
 						w.fireWebhooks(ctx, job, notification.event, notification.detail)
 					}
 				}
+				stop()
 			}
 			if err != nil && !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
 				w.logger.Error("backup worker error", "error", err)

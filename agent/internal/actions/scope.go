@@ -38,6 +38,9 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		lock.Lock()
 	}
 	defer lock.Unlock()
+	if action == ActionTenantInventory {
+		return e.tenantInventory(ctx, tenant, payload)
+	}
 	if action != ActionSetTenantSuspension {
 		files, err := e.openTenant(tenant, false)
 		if err != nil && !os.IsNotExist(err) {
@@ -112,7 +115,7 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		if err := validateMailScope(action, payload); err != nil {
 			return "", err
 		}
-		return e.executeMail(ctx, action, payload)
+		return e.executeMail(ctx, action, tenant, payload)
 	}
 	return e.execute(action, payload)
 }

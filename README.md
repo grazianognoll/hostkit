@@ -49,3 +49,5 @@ Administrators must use MFA by default. On first sign-in, an administrator witho
 - For a temporary migration of unsalted `dev-sha256:` hashes, set `AUTH_ALLOW_LEGACY_DEV_SHA256=1` on the API. Successful verification emits a warning and triggers an upgrade. Remove the flag after migration.
 
 See [Managed customer databases](docs/DATABASES.md) for private networking, agent credentials, PostgreSQL quota recovery, and upgrade instructions.
+
+See [Operations core](docs/OPERATIONS.md) for job recovery, tenant drift, atomic quotas, and audit retention.

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -208,7 +209,7 @@ func (s *Server) handleBackups(w http.ResponseWriter, r *http.Request) {
 		case err != nil:
 			errorResponse(http.StatusInternalServerError, "could not enqueue backup operation")
 		default:
-			_ = s.audit(ctx, &user, "backups."+request.Action, strconv.FormatInt(tenant.ID, 10), "success", strconv.FormatInt(job.ID, 10))
+			_ = s.audit(ctx, &user, "backups."+request.Action, strconv.FormatInt(tenant.ID, 10), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
 			writeJSON(w, http.StatusAccepted, map[string]any{"job_id": job.ID})
 		}
 	default:

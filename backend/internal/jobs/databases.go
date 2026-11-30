@@ -142,7 +142,7 @@ func (w *Worker) finishDatabase(ctx context.Context, job repository.Job, t Datab
 		if err != nil {
 			return err
 		}
-		if status == repository.JobFailed {
+		if status != repository.JobSucceeded {
 			op.Status, op.LastError = "failed", detail
 			err = w.store.SetDatabaseOperation(ctx, t.Kind, tenantID, t.ID, op)
 		} else if DatabaseDeleting(action) {

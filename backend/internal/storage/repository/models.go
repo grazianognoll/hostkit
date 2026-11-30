@@ -135,26 +135,34 @@ const (
 	JobRunning   JobStatus = "running"
 	JobSucceeded JobStatus = "succeeded"
 	JobFailed    JobStatus = "failed"
+	JobDead      JobStatus = "dead"
+	JobCanceled  JobStatus = "canceled"
 )
 
 type Job struct {
-	ID          int64
-	Type        string
-	Attempts    int
-	MaxAttempts int
-	ActorID     int64
-	TenantID    *int64
-	Payload     string
-	Status      JobStatus
-	NextRunAt   *time.Time
-	StartedAt   *time.Time
-	FinishedAt  *time.Time
-	Error       *string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	WorkerID       string `json:"-"`
+	LeaseUntil     *time.Time
+	IdempotencyKey *string `json:"-"`
+	ID             int64
+	Type           string
+	Attempts       int
+	MaxAttempts    int
+	ActorID        int64
+	TenantID       *int64
+	Payload        string
+	Status         JobStatus
+	NextRunAt      *time.Time
+	StartedAt      *time.Time
+	FinishedAt     *time.Time
+	Error          *string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 type AuditLog struct {
+	IP        string
+	UserAgent string
+	RequestID string
 	ID        int64
 	ActorID   int64
 	ActorRole Role

@@ -34,7 +34,7 @@ export default function SitesDomainsPage() {
   useEffect(() => { loadSites(); loadUsage(); }, []);
 
   useEffect(() => {
-    if (job.jobStatus === "succeeded" || job.jobStatus === "failed") {
+    if (job.isTerminal) {
       loadSites().then((items) => {
         const siteID = selectedSite.current;
         if (siteID && items?.some((site) => String(site.ID) === siteID)) loadDomains(siteID, { quiet: true });

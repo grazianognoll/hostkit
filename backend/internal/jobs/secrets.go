@@ -6,6 +6,7 @@ import (
 	"errors"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
@@ -69,7 +70,26 @@ func RedactJob(job repository.Job) repository.Job {
 	return job
 }
 
+var auditSensitiveKey = regexp.MustCompile("(?i)pass|secret|token|key|credential|authorization|cookie|recovery.?code|otp")
+
+func RedactAuditDetails(details string) string {
+	if !strings.HasPrefix(strings.TrimSpace(details), "{") {
+		return "{}"
+	}
+	raw, _, err := transformFields([]byte(details), auditSensitiveKey, func(any, string) (any, error) {
+		return redacted, nil
+	})
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
 func transformSecrets(raw json.RawMessage, replace func(any, string) (any, error)) (json.RawMessage, bool, error) {
+	return transformFields(raw, sensitiveKey, replace)
+}
+
+func transformFields(raw json.RawMessage, field *regexp.Regexp, replace func(any, string) (any, error)) (json.RawMessage, bool, error) {
 	if !json.Valid(raw) {
 		return nil, false, errors.New("invalid job JSON")
 	}
@@ -86,7 +106,7 @@ func transformSecrets(raw json.RawMessage, replace func(any, string) (any, error
 		case map[string]any:
 			for key, child := range node {
 				childPath := path + "[" + strconv.Quote(key) + "]"
-				if sensitiveKey.MatchString(key) {
+				if field.MatchString(key) {
 					found = true
 					replacement, err := replace(child, childPath)
 					if err != nil {

@@ -38,6 +38,10 @@ Current state: ~85% to v1.0.0. Architecture, security model, and core flows are 
 - [x] **Per-tenant API rate limiting** — Token bucket rate limiter (100 burst, 5 req/s refill) in auth middleware. Per-tenant key. Returns 429 when exceeded.
 - [x] **Startup config validation** — Backend pings agent `/healthz` at startup (warn if unreachable). Validates `WEBAUTHN_RPID` is non-empty. `db.Ping()` verifies database at boot.
 
+- [x] **Operations queue and audit** — Leased claims, bounded retries, dead-letter state, scoped submission keys, admin job controls, and filtered mutation audit. See [Operations core](docs/OPERATIONS.md).
+- [x] **Tenant drift and atomic panel quotas** — Scheduled and on-demand inventory record drift and queue limited safe repairs. Site, domain, database, database-user, mailbox, and alias admission checks serialize with writes.
+- [ ] **Broader drift repair** — Missing database, mail, and routing resources require operator review. PostgreSQL inventory covers database CONNECT and public-schema ACLs. Table-by-table ACL comparison remains pending.
+
 ## P3 — Growth Features
 
 - [ ] **Client API keys** — Currently only session-based auth. Clients who want CI/CD automation need API key auth.
@@ -50,6 +54,6 @@ Current state: ~85% to v1.0.0. Architecture, security model, and core flows are 
 ## Architecture Limitations (known, accepted for v1)
 
 - **SQLite single-writer** — Fine for small deployments, won't scale past ~50 concurrent tenants. Repository pattern enables future migration.
-- **No horizontal scaling** — Single backend, single agent, single worker goroutine. Job processing is sequential.
+- **Horizontal scaling is deployment-managed** — Queue claims are fenced in panel storage. The default deployment runs one backend with separate agent-action and backup workers.
 - **Agent assumes local filesystem** — All actions write to `$CLIENTS_ROOT` on the same machine. No multi-server support.
-- **SQLite-specific SQL** — `AUTOINCREMENT`, `datetime('now')` etc. Postgres migration would need SQL refactoring.
+- **Two storage dialects** — SQLite and PostgreSQL have separate migrations and locking semantics.

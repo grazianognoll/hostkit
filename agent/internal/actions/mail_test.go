@@ -20,7 +20,7 @@ func TestMailDomainQuotasAreDistinctAndRetryDoesNotAdoptForeign(t *testing.T) {
 			if added.Load() == 0 {
 				fmt.Fprint(w, `{}`)
 			} else {
-				fmt.Fprint(w, `{"domain_name":"owned.example.test","description":"HostKit domain 7"}`)
+				_ = json.NewEncoder(w).Encode(map[string]string{"domain_name": "owned.example.test", "description": inventoryDomainMarker(isolationTenant, 7)})
 			}
 		case "/get/domain/foreign.example.test":
 			fmt.Fprint(w, `{"domain_name":"foreign.example.test","description":"operator-managed"}`)
@@ -28,7 +28,7 @@ func TestMailDomainQuotasAreDistinctAndRetryDoesNotAdoptForeign(t *testing.T) {
 			added.Add(1)
 			var req mailcow.AddDomainRequest
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.MaxQuota != 70 || req.DefQuota != 70 ||
-				req.Quota != 125 || req.MaxAliases != 0 || req.Description != "HostKit domain 7" {
+				req.Quota != 125 || req.MaxAliases != 0 || req.Description != inventoryDomainMarker(isolationTenant, 7) {
 				t.Errorf("invalid Mailcow quota request: %+v %v", req, err)
 			}
 			fmt.Fprint(w, `[{"type":"success"}]`)

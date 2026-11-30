@@ -81,10 +81,10 @@ func (r *domainRepo) PendingChecks(ctx context.Context, cutoff int64) ([]reposit
 	return result, nil
 }
 func (r *siteRepo) ConfirmDeployment(ctx context.Context, tenantID, siteID int64, status string) error {
-	return r.db.QueryRowContext(ctx, `UPDATE sites SET deployment_status=$1, updated_at=CURRENT_TIMESTAMP WHERE tenant_id=$2 AND id=$3 RETURNING id`, status, tenantID, siteID).Scan(&siteID)
+	return repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `UPDATE sites SET deployment_status=$1, updated_at=CURRENT_TIMESTAMP WHERE tenant_id=$2 AND id=$3 RETURNING id`, status, tenantID, siteID).Scan(&siteID)
 }
 func (r *siteRepo) DeleteConfirmed(ctx context.Context, tenantID, siteID int64) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM sites WHERE tenant_id=$1 AND id=$2`, tenantID, siteID)
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `DELETE FROM sites WHERE tenant_id=$1 AND id=$2`, tenantID, siteID)
 	return err
 }
 
@@ -95,10 +95,10 @@ func (r *domainRepo) VerifiedApex(ctx context.Context, siteID int64, apex string
 }
 func (r *domainRepo) ConfirmRouting(ctx context.Context, id, revision int64) error {
 	// The revision guards against a DNS or routing edit racing with the agent.
-	if _, err := r.db.ExecContext(ctx, `DELETE FROM domains WHERE id=$1 AND routing_revision=$2 AND NOT active`, id, revision); err != nil {
+	if _, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `DELETE FROM domains WHERE id=$1 AND routing_revision=$2 AND NOT active`, id, revision); err != nil {
 		return err
 	}
-	_, err := r.db.ExecContext(ctx, `UPDATE domains SET routing_applied=routing_revision, verified=CASE WHEN verification_status='revoking' THEN FALSE ELSE verified END, verification_status=CASE WHEN verification_status='revoking' THEN 'failed' ELSE verification_status END WHERE id=$1 AND routing_revision=$2 AND active`, id, revision)
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `UPDATE domains SET routing_applied=routing_revision, verified=CASE WHEN verification_status='revoking' THEN FALSE ELSE verified END, verification_status=CASE WHEN verification_status='revoking' THEN 'failed' ELSE verification_status END WHERE id=$1 AND routing_revision=$2 AND active`, id, revision)
 	return err
 }
 func (r *siteRepo) DueRouting(ctx context.Context, now int64) ([]repository.Site, error) {

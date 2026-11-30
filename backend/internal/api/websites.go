@@ -166,6 +166,7 @@ func (s *Server) handleAdminDomainVerification(w http.ResponseWriter, r *http.Re
 		return
 	}
 	user := principalFromContext(ctx).User
+	setAuditTenant(ctx, &site.TenantID)
 	_ = s.audit(ctx, &user, "admin.domains.verification", fmt.Sprintf("domain:%d", domain.ID), "success", fmt.Sprintf(`{"verified":%t}`, *input.Verified))
 	s.queueSiteRouting(w, r, user, site)
 }
@@ -323,7 +324,7 @@ func (s *Server) handleMeSiteJob(w http.ResponseWriter, r *http.Request) {
 	}
 	// A job payload can contain secrets. Expose only the state needed by the panel.
 	result := map[string]any{"status": job.Status}
-	if job.Status == repository.JobFailed {
+	if job.Status == repository.JobFailed || job.Status == repository.JobDead {
 		result["error"] = "Operation failed. Contact your hosting administrator."
 	}
 	writeJSON(w, http.StatusOK, result)

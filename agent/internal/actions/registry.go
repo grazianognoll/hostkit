@@ -62,6 +62,7 @@ func NewRegistry() Registry {
 		ActionBackupList:           scopeBackup,
 		ActionBackupRestore:        scopeBackup,
 		ActionSetTenantSuspension:  scopeFilesystem,
+		ActionTenantInventory:      scopeFilesystem,
 		ActionDeleteLinuxUser:      scopeFilesystem,
 		ActionCreateLinuxUser:      scopeFilesystem,
 		ActionScaffoldTenantFiles:  scopeFilesystem,

@@ -28,10 +28,10 @@ type MailBackend interface {
 	MailboxUsage(context.Context, string) (mailcow.MailboxUsage, error)
 }
 
-func (e *Executor) executeMail(ctx context.Context, action string, payload json.RawMessage) (string, error) {
+func (e *Executor) executeMail(ctx context.Context, action, tenant string, payload json.RawMessage) (string, error) {
 	switch action {
 	case ActionMailcowAddDomain:
-		return e.mailcowAddDomain(ctx, payload)
+		return e.mailcowAddDomain(ctx, tenant, payload)
 	case ActionMailcowDeleteDomain:
 		return e.mailcowDeleteDomain(ctx, payload)
 	case ActionMailcowAddMailbox:
@@ -107,7 +107,7 @@ func (e *Executor) requireMailcow() error {
 	return nil
 }
 
-func (e *Executor) mailcowAddDomain(ctx context.Context, payload json.RawMessage) (string, error) {
+func (e *Executor) mailcowAddDomain(ctx context.Context, tenant string, payload json.RawMessage) (string, error) {
 	if err := e.requireMailcow(); err != nil {
 		return "", err
 	}
@@ -129,7 +129,8 @@ func (e *Executor) mailcowAddDomain(ctx context.Context, payload json.RawMessage
 		req.MailboxQuotaMB <= 0 || req.MailboxQuotaMB > req.QuotaMB {
 		return "", fmt.Errorf("invalid domain reservation or quota")
 	}
-	description := fmt.Sprintf("HostKit domain %d", req.DomainID)
+	description := inventoryDomainMarker(tenant, req.DomainID)
+	legacyDescription := fmt.Sprintf("HostKit domain %d", req.DomainID)
 	existing, err := e.mailcow.GetDomain(ctx, req.Domain)
 	if err != nil {
 		return "", err
@@ -138,7 +139,7 @@ func (e *Executor) mailcowAddDomain(ctx context.Context, payload json.RawMessage
 		return "", fmt.Errorf("invalid Mailcow domain response")
 	}
 	if len(existing) != 0 {
-		if existing["description"] == description && existing["domain_name"] == req.Domain {
+		if (existing["description"] == description || existing["description"] == legacyDescription) && existing["domain_name"] == req.Domain {
 			return "mailcow domain already provisioned", nil
 		}
 		return "", fmt.Errorf("domain already exists in Mailcow")
