@@ -101,7 +101,7 @@ type JobRepository interface {
 	Create(context.Context, Job) (Job, error)
 	ByID(context.Context, int64) (Job, error)
 	ClaimNextPending(context.Context) (Job, error)
-	UpdateStatus(context.Context, int64, JobStatus, *string) error
+	Finish(context.Context, int64, JobStatus, string, *string) error
 	MarkRetry(context.Context, int64, int, time.Duration, *string) error
 	ListRecent(context.Context, int) ([]Job, error)
 }

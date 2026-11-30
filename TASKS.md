@@ -138,6 +138,7 @@ Status legend:
 
 - [x] Validate MySQL identifiers, escape passwords, and pass credentials outside CLI arguments
 - [x] Validate customer hostnames at API and agent boundaries and marshal managed Compose settings as YAML
+- [x] Encrypt queued job credentials, redact job responses, and scrub terminal job payloads.
 
 ## Suggested First Sprint (Starter Set)
 

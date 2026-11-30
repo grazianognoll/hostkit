@@ -218,3 +218,11 @@ All mutating infrastructure actions must execute as async jobs through the agent
 - Keep a backup of previous managed config before apply/reload for fast rollback
 - Use structured logs (JSON) for API and agent
 - Prefer small, explicit agent commands over general-purpose script execution
+
+Job credentials are encrypted using `HOSTKIT_SECRET_KEY` before they are queued.
+Configure the same 32-byte hex or base64 key across API instances. Explicit
+`HOSTKIT_DEV_MODE=1` allows an ephemeral key for local runs. Pending credentials
+encrypted with that key cannot be recovered after restart. Stop older API and
+worker instances before upgrading so startup can encrypt legacy queued secrets
+and scrub historical terminal rows. Job responses redact sensitive payload fields,
+and terminal transitions scrub them from the stored payload.

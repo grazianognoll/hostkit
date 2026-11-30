@@ -442,8 +442,8 @@ func (r *jobRepo) ClaimNextPending(ctx context.Context) (repository.Job, error) 
 	j.StartedAt = &now
 	return j, nil
 }
-func (r *jobRepo) UpdateStatus(ctx context.Context, id int64, status repository.JobStatus, errMsg *string) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE jobs SET status=$1,error=$2,finished_at=CASE WHEN $1 IN ('succeeded','failed') THEN NOW() ELSE finished_at END,updated_at=NOW() WHERE id=$3`, status, errMsg, id)
+func (r *jobRepo) Finish(ctx context.Context, id int64, status repository.JobStatus, payload string, errMsg *string) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE jobs SET status=$1,payload=$2,error=$3,finished_at=NOW(),updated_at=NOW() WHERE id=$4`, status, payload, errMsg, id)
 	return err
 }
 func (r *jobRepo) MarkRetry(ctx context.Context, id int64, attempt int, delay time.Duration, errMsg *string) error {

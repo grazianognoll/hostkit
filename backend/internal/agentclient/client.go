@@ -85,17 +85,20 @@ func (c *Client) Execute(ctx context.Context, req ExecuteRequest) (ExecuteRespon
 
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
-		return ExecuteResponse{}, err
+		return ExecuteResponse{}, fmt.Errorf("agent request failed")
 	}
 	defer resp.Body.Close()
 
-	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
-		return ExecuteResponse{}, fmt.Errorf("agent error (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return ExecuteResponse{}, fmt.Errorf("agent error (%d)", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return ExecuteResponse{}, fmt.Errorf("read agent response failed")
 	}
 	var parsed ExecuteResponse
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return ExecuteResponse{}, err
+		return ExecuteResponse{}, fmt.Errorf("invalid agent response")
 	}
 	return parsed, nil
 }

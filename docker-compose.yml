@@ -62,6 +62,7 @@ services:
       DB_DSN: "postgresql://hostkit@postgres:5432/hostkit?sslmode=disable"
       PGPASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
       HOSTKIT_ADMIN_PASSWORD: "${HOSTKIT_ADMIN_PASSWORD:?Set HOSTKIT_ADMIN_PASSWORD in .env}"
+      HOSTKIT_SECRET_KEY: "${HOSTKIT_SECRET_KEY:?Set HOSTKIT_SECRET_KEY in .env}"
       COOKIE_INSECURE: "1"
       AGENT_URL: "http://agent:8081"
       AGENT_SHARED_TOKEN: "${AGENT_SHARED_TOKEN:?Set AGENT_SHARED_TOKEN in .env}"

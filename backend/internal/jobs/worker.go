@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
 
@@ -24,19 +25,22 @@ type Worker struct {
 	store        repository.Store
 	defaultAgent *agentclient.Client
 	logger       *slog.Logger
+	secrets      *secretbox.Box
 }
 
 type JobPayload struct {
 	Action             string          `json:"action"`
 	Input              json.RawMessage `json:"input"`
+	SealedSecrets      bool            `json:"encrypted_fields,omitempty"`
 	MailDomainToDelete string          `json:"mail_domain_to_delete,omitempty"`
 }
 
-func NewWorker(store repository.Store, defaultAgent *agentclient.Client, logger *slog.Logger) *Worker {
+func NewWorker(store repository.Store, defaultAgent *agentclient.Client, logger *slog.Logger, secrets *secretbox.Box) *Worker {
 	return &Worker{
 		store:        store,
 		defaultAgent: defaultAgent,
 		logger:       logger,
+		secrets:      secrets,
 	}
 }
 
@@ -73,11 +77,7 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	}
 	var payload JobPayload
 	if err := json.Unmarshal([]byte(job.Payload), &payload); err != nil {
-		msg := "invalid job payload"
-		if statusErr := w.store.Jobs().UpdateStatus(ctx, job.ID, repository.JobFailed, &msg); statusErr != nil {
-			w.logger.Error("failed to mark job as failed", "job_id", job.ID, "error", statusErr)
-		}
-		return nil
+		return w.finish(ctx, job, repository.JobFailed, "invalid job payload")
 	}
 
 	callCtx, cancel := context.WithTimeout(ctx, agentCallTimeout)
@@ -91,19 +91,26 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	if err != nil {
 		return w.handleFailure(ctx, job, err.Error())
 	}
+	input, sensitive, err := payload.openSecrets(w.secrets, job.TenantID)
+	if err != nil {
+		return w.finish(ctx, job, repository.JobFailed, "unable to decrypt job payload")
+	}
 	result, err := client.Execute(callCtx, agentclient.ExecuteRequest{
 		Action:  payload.Action,
 		Tenant:  identity,
 		JobID:   job.ID,
-		Payload: payload.Input,
+		Payload: input,
 	})
 	if err != nil {
 		return w.handleFailure(ctx, job, err.Error())
 	}
+	if sensitive {
+		result.Output = redacted
+	}
 
 	outputRaw, _ := json.Marshal(map[string]string{"result": result.Output})
 	output := string(outputRaw)
-	if err := w.store.Jobs().UpdateStatus(ctx, job.ID, repository.JobSucceeded, &output); err != nil {
+	if err := w.finish(ctx, job, repository.JobSucceeded, output); err != nil {
 		return err
 	}
 	w.fireWebhooks(ctx, job, "job.succeeded", result.Output)
@@ -117,12 +124,19 @@ func (w *Worker) handleFailure(ctx context.Context, job repository.Job, errMsg s
 		maxAttempts = 3
 	}
 	if nextAttempt >= maxAttempts {
-		err := w.store.Jobs().UpdateStatus(ctx, job.ID, repository.JobFailed, &errMsg)
+		if err := w.finish(ctx, job, repository.JobFailed, errMsg); err != nil {
+			return err
+		}
 		w.fireWebhooks(ctx, job, "job.failed", errMsg)
-		return err
+		return nil
 	}
 	delay := time.Duration(nextAttempt*5) * time.Second
 	return w.store.Jobs().MarkRetry(ctx, job.ID, nextAttempt, delay, &errMsg)
+}
+
+func (w *Worker) finish(ctx context.Context, job repository.Job, status repository.JobStatus, detail string) error {
+	payload, _, _ := redactPayload(job.Payload)
+	return w.store.Jobs().Finish(ctx, job.ID, status, payload, &detail)
 }
 
 func (w *Worker) fireWebhooks(ctx context.Context, job repository.Job, event, detail string) {

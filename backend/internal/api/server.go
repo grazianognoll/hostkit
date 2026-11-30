@@ -23,6 +23,7 @@ import (
 
 	"github.com/emanuele/hostkit/backend/internal/auth"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
+	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/go-webauthn/webauthn/protocol"
 	webauthnlib "github.com/go-webauthn/webauthn/webauthn"
@@ -34,6 +35,7 @@ const (
 )
 
 type Config struct {
+	JobSecrets   *secretbox.Box
 	SessionTTL   time.Duration
 	CookieSecure bool
 	CookieDomain string
@@ -1059,6 +1061,9 @@ func (s *Server) handleAdminJobs(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list jobs failed"})
 			return
 		}
+		for i := range items {
+			items[i] = jobs.RedactJob(items[i])
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"jobs": items})
 	case http.MethodPost:
 		p := principalFromContext(r.Context())
@@ -1084,7 +1089,9 @@ func (s *Server) handleAdminJobs(w http.ResponseWriter, r *http.Request) {
 			req.Input = json.RawMessage(`{}`)
 		}
 		payloadAny := map[string]any{}
-		if err := json.Unmarshal(req.Input, &payloadAny); err != nil || payloadAny == nil {
+		decoder := json.NewDecoder(bytes.NewReader(req.Input))
+		decoder.UseNumber()
+		if err := decoder.Decode(&payloadAny); err != nil || payloadAny == nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "input must be a JSON object"})
 			return
 		}
@@ -1101,8 +1108,9 @@ func (s *Server) handleAdminJobs(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create job failed"})
 			return
 		}
-		_ = s.audit(r.Context(), &p.User, "jobs.create", fmt.Sprintf("job:%d", item.ID), "success", fmt.Sprintf(`{"action":"%s"}`, req.Action))
-		writeJSON(w, http.StatusAccepted, item)
+		metadata, _ := json.Marshal(map[string]string{"action": req.Action})
+		_ = s.audit(r.Context(), &p.User, "jobs.create", fmt.Sprintf("job:%d", item.ID), "success", string(metadata))
+		writeJSON(w, http.StatusAccepted, jobs.RedactJob(item))
 	default:
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 	}
@@ -1128,7 +1136,7 @@ func (s *Server) handleAdminJobByID(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load job failed"})
 		return
 	}
-	writeJSON(w, http.StatusOK, item)
+	writeJSON(w, http.StatusOK, jobs.RedactJob(item))
 }
 
 func (s *Server) handleAdminTenants(w http.ResponseWriter, r *http.Request) {
@@ -2088,6 +2096,7 @@ func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request) {
 	var recentFailed []map[string]any
 	for _, j := range recentJobs {
 		if j.Status == repository.JobFailed && len(recentFailed) < 5 {
+			j = jobs.RedactJob(j)
 			errMsg := ""
 			if j.Error != nil {
 				errMsg = *j.Error
@@ -3253,6 +3262,9 @@ func (s *Server) enqueueAgentActionJob(ctx context.Context, user repository.User
 		return repository.Job{}, err
 	}
 	payload := jobs.JobPayload{Action: action, Input: inputRaw}
+	if err := payload.SealSecrets(s.cfg.JobSecrets, tenantID); err != nil {
+		return repository.Job{}, err
+	}
 	// Both callers verify ownership before queueing a domain deletion. The row
 	// can be gone by the time the job runs, so keep the assertion with the job.
 	if action == "mailcow_delete_domain" {

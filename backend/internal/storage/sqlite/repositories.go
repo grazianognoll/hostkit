@@ -530,11 +530,11 @@ func (r *jobRepository) ClaimNextPending(ctx context.Context) (repository.Job, e
 	return job, nil
 }
 
-func (r *jobRepository) UpdateStatus(ctx context.Context, id int64, status repository.JobStatus, errMsg *string) error {
+func (r *jobRepository) Finish(ctx context.Context, id int64, status repository.JobStatus, payload string, errMsg *string) error {
 	_, err := r.db.ExecContext(ctx, `
 	UPDATE jobs
-	SET status = ?, error = ?, finished_at = CASE WHEN ? IN ('succeeded', 'failed') THEN CURRENT_TIMESTAMP ELSE finished_at END, updated_at = CURRENT_TIMESTAMP
-	WHERE id = ?`, status, nullableString(errMsg), status, id)
+	SET status = ?, payload = ?, error = ?, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+	WHERE id = ?`, status, payload, nullableString(errMsg), id)
 	return err
 }
 
