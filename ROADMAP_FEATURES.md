@@ -35,7 +35,7 @@ Prioritized backlog of all planned features, improvements, and known gaps.
 |------|--------|---------|
 | SSL/TLS certificate management | Done | Handled by Traefik ACME resolver — no HostKit-side code needed. |
 | Resource usage tracking | Done | Agent action `collect_resource_usage` (du + docker ps). `resource_usage` table. `GET /api/me/resource-usage`. 90-day retention. |
-| Automated backups | Done | Daily DB backup to `$BACKUP_DIR` with 7-day retention. `backup_log` table. `GET /api/admin/backups`. |
+| Automated backups | Done | Managed website, database and Maildir backups with per-tenant restic repos, retention and restore. See [Tenant backups](docs/BACKUP.md). |
 | Webhook/event system | Done | `webhooks` table + CRUD via `/api/me/webhooks`. Worker fires `job.succeeded`/`job.failed` with HMAC-SHA256 signature. |
 | Per-tenant API rate limiting | Done | Token bucket (100 burst, 5/s refill) in auth middleware. 429 on exceed. |
 | Startup config validation | Done | Pings agent `/healthz`, validates `WEBAUTHN_RPID`, `db.Ping()` at boot. |

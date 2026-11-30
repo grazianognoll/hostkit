@@ -16,7 +16,9 @@ export function AppShell({ title, subtitle, children }) {
           <Link href="/mail/mailboxes">Mailboxes</Link>
           <Link href="/mail/domains">Mail Domains</Link>
           <Link href="/databases">Databases</Link>
+          <Link href="/backups">Backups</Link>
           <Link href="/admin/dashboard">Dashboard</Link>
+          <Link href="/admin/backups">Tenant Backups</Link>
           <Link href="/admin/jobs">Jobs</Link>
           <Link href="/admin/tenants">Tenants</Link>
           <Link href="/admin/features">Features</Link>

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -73,6 +74,8 @@ func configuredMailBackend() actions.MailBackend {
 	return mailcow.NewClient(endpoint.String(), key)
 }
 
+func (s *Server) CheckBackupTools(ctx context.Context) error { return s.executor.CheckBackupTools(ctx) }
+
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.handleHealth)
@@ -143,7 +146,7 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 	output, err := s.executor.ExecuteContext(r.Context(), req.Action, req.Tenant, req.Payload)
 	if err != nil {
 		switch req.Action {
-		case actions.ActionSetDiskQuota, actions.ActionSetContainerLimits, actions.ActionDeployTenantStack, actions.ActionSetTenantSuspension, actions.ActionCreateLinuxUser, actions.ActionDeleteLinuxUser, actions.ActionRotateSFTPPassword, actions.ActionSetSFTPPasswordAuth, actions.ActionSyncAuthorizedKeys:
+		case actions.ActionBackupRun, actions.ActionBackupRestore, actions.ActionSetDiskQuota, actions.ActionSetContainerLimits, actions.ActionDeployTenantStack, actions.ActionSetTenantSuspension, actions.ActionCreateLinuxUser, actions.ActionDeleteLinuxUser, actions.ActionRotateSFTPPassword, actions.ActionSetSFTPPasswordAuth, actions.ActionSyncAuthorizedKeys:
 			slog.Warn("tenant host action failed", "action", req.Action, "job_id", req.JobID, "error", err)
 		}
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})

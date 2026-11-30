@@ -227,3 +227,8 @@ encrypted with that key cannot be recovered after restart. Stop older API and
 worker instances before upgrading so startup can encrypt legacy queued secrets
 and scrub historical terminal rows. Job responses redact sensitive payload fields,
 and terminal transitions scrub them from the stored payload.
+
+
+## Tenant backups
+
+A dedicated worker schedules tenant-scoped restic jobs with plan-defined timing and retention. The Linux agent resolves local and S3-compatible repositories by immutable tenant ID. Encrypted per-tenant credentials, confirmed restores, run history and admin health are documented in [Tenant backups](docs/BACKUP.md).

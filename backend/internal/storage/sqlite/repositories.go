@@ -541,6 +541,15 @@ func (r *jobRepository) ByID(ctx context.Context, id int64) (repository.Job, err
 }
 
 func (r *jobRepository) ClaimNextPending(ctx context.Context) (repository.Job, error) {
+	return r.claim(ctx, false)
+}
+
+func (r *jobRepository) ClaimBackup(ctx context.Context) (repository.Job, error) {
+	return r.claim(ctx, true)
+}
+
+func (r *jobRepository) claim(ctx context.Context, backup bool) (repository.Job, error) {
+
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return repository.Job{}, err
@@ -550,14 +559,14 @@ func (r *jobRepository) ClaimNextPending(ctx context.Context) (repository.Job, e
 	row := tx.QueryRowContext(ctx, `
 	SELECT id, type, attempts, max_attempts, actor_id, tenant_id, payload, status, next_run_at, started_at, finished_at, error, created_at, updated_at
 	FROM jobs
-	WHERE ((status='pending' AND next_run_at<=CURRENT_TIMESTAMP)
-        OR (status='running' AND datetime(COALESCE(started_at,updated_at))<=datetime('now','-10 minutes')))
+	WHERE ((type IN ('backup_run','backup_restore')) = ?) AND ((status='pending' AND next_run_at<=CURRENT_TIMESTAMP)
+        OR (status='running' AND datetime(COALESCE(started_at,updated_at))<=datetime('now', CASE WHEN jobs.type IN ('backup_run','backup_restore') THEN '-125 minutes' ELSE '-10 minutes' END)))
     AND NOT EXISTS (SELECT 1 FROM jobs earlier WHERE earlier.tenant_id=jobs.tenant_id
         AND earlier.id<>jobs.id
-        AND ((earlier.status='running' AND (earlier.id<jobs.id OR datetime(COALESCE(earlier.started_at,earlier.updated_at))>datetime('now','-10 minutes')))
+        AND ((earlier.status='running' AND (earlier.id<jobs.id OR datetime(COALESCE(earlier.started_at,earlier.updated_at))>datetime('now', CASE WHEN earlier.type IN ('backup_run','backup_restore') THEN '-125 minutes' ELSE '-10 minutes' END)))
           OR (earlier.status='pending' AND earlier.id<jobs.id)))
 	ORDER BY id ASC
-	LIMIT 1`)
+	LIMIT 1`, backup)
 
 	job, err := scanJob(row)
 	if err != nil {
@@ -566,12 +575,15 @@ func (r *jobRepository) ClaimNextPending(ctx context.Context) (repository.Job, e
 
 	if _, err := tx.ExecContext(ctx, `
 	UPDATE jobs
-	SET status = ?, started_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-	WHERE id = ?`, repository.JobRunning, job.ID); err != nil {
+	SET status = ?, attempts = attempts + ?, started_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+	WHERE id = ?`, repository.JobRunning, backup, job.ID); err != nil {
 		return repository.Job{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return repository.Job{}, err
+	}
+	if backup {
+		job.Attempts++
 	}
 	job.Status = repository.JobRunning
 	now := time.Now().UTC()

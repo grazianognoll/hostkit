@@ -3,12 +3,10 @@ package main
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -36,7 +34,11 @@ func main() {
 
 	addr := envOrDefault("API_ADDR", ":8080")
 	dbPath := storage.DSN()
-	backupDir := envOrDefault("BACKUP_DIR", "/var/backups/hostkit")
+	backupsEnabled := os.Getenv("HOSTKIT_BACKUPS_ENABLED") == "1"
+	if backupsEnabled && os.Getenv("HOSTKIT_SECRET_KEY") == "" {
+		slog.Error("backups require a persistent HOSTKIT_SECRET_KEY")
+		os.Exit(1)
+	}
 	agentURL := envOrDefault("AGENT_URL", "http://localhost:8081")
 
 	// --- Startup config validation (P2.6) ---
@@ -86,6 +88,7 @@ func main() {
 
 	srv := api.NewServer(store, api.Config{
 		JobSecrets:          secrets,
+		BackupsEnabled:      backupsEnabled,
 		AgentClient:         agentClient,
 		SessionTTL:          24 * time.Hour,
 		CookieSecure:        os.Getenv("COOKIE_INSECURE") == "",
@@ -104,6 +107,10 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go worker.Start(ctx, 2*time.Second)
+	go worker.RunBackupWorker(ctx, backupsEnabled)
+	if backupsEnabled {
+		go worker.RunBackupScheduler(ctx)
+	}
 	quotaInterval, err := time.ParseDuration(envOrDefault("HOSTKIT_DB_USAGE_INTERVAL", "5m"))
 	if err != nil || quotaInterval < 0 {
 		slog.Error("invalid HOSTKIT_DB_USAGE_INTERVAL")
@@ -183,8 +190,6 @@ func main() {
 					slog.Info("resource usage cleanup", "deleted", rusageDel)
 				}
 
-				// Database backup
-				runDatabaseBackup(dbPath, backupDir, store)
 			}
 		}
 	}()
@@ -209,68 +214,6 @@ func main() {
 	if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		slog.Error("server stopped", "error", err)
 		os.Exit(1)
-	}
-}
-
-func runDatabaseBackup(dbPath, backupDir string, store repository.Store) {
-	if err := os.MkdirAll(backupDir, 0o700); err != nil {
-		slog.Error("create backup dir", "error", err)
-		return
-	}
-
-	timestamp := time.Now().UTC().Format("20060102-150405")
-	dest := filepath.Join(backupDir, fmt.Sprintf("hostkit-%s.db", timestamp))
-
-	// SQLite/Postgres backup via file copy (safe for single-writer SQLite)
-	data, err := os.ReadFile(dbPath)
-	if err != nil {
-		slog.Error("read db for backup", "error", err)
-		return
-	}
-	if err := os.WriteFile(dest, data, 0o600); err != nil {
-		slog.Error("write backup", "error", err)
-		return
-	}
-
-	info, _ := os.Stat(dest)
-	var size int64
-	if info != nil {
-		size = info.Size()
-	}
-
-	_, _ = store.BackupLogs().Create(context.Background(), repository.BackupLog{
-		Type:      "database",
-		Path:      dest,
-		SizeBytes: size,
-		Status:    "ok",
-	})
-
-	slog.Info("database backup completed", "path", dest, "size_bytes", size)
-
-	// Retention: keep 7 daily, delete older
-	cleanupBackups(backupDir, 7)
-}
-
-func cleanupBackups(dir string, keepDays int) {
-	cutoff := time.Now().AddDate(0, 0, -keepDays)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
-		if info.ModTime().Before(cutoff) {
-			path := filepath.Join(dir, entry.Name())
-			if err := os.Remove(path); err == nil {
-				slog.Info("removed old backup", "path", path)
-			}
-		}
 	}
 }
 

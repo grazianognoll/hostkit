@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/emanuele/hostkit/agent/internal/actions"
@@ -24,6 +26,13 @@ func main() {
 
 	registry := actions.NewRegistry()
 	srv := server.New(registry, sharedToken)
+	preflight, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	err := srv.CheckBackupTools(preflight)
+	cancel()
+	if err != nil {
+		slog.Error("backup tools unavailable", "error", err)
+		os.Exit(1)
+	}
 
 	slog.Info("hostkit-agent listening", "addr", addr)
 	if err := http.ListenAndServe(addr, srv.Handler()); err != nil {

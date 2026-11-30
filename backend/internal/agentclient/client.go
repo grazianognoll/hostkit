@@ -83,7 +83,11 @@ func (c *Client) Execute(ctx context.Context, req ExecuteRequest) (ExecuteRespon
 	httpReq.Header.Set("X-Agent-Request-ID", requestID)
 	httpReq.Header.Set("X-Agent-Signature", hex.EncodeToString(mac.Sum(nil)))
 
-	resp, err := c.httpClient.Do(httpReq)
+	client := *c.httpClient
+	if req.Action == "backup_run" || req.Action == "backup_restore" {
+		client.Timeout = 122 * time.Minute
+	}
+	resp, err := client.Do(httpReq)
 	if err != nil {
 		return ExecuteResponse{}, fmt.Errorf("agent request failed")
 	}
@@ -92,7 +96,7 @@ func (c *Client) Execute(ctx context.Context, req ExecuteRequest) (ExecuteRespon
 	if resp.StatusCode != http.StatusOK {
 		return ExecuteResponse{}, fmt.Errorf("agent error (%d)", resp.StatusCode)
 	}
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		return ExecuteResponse{}, fmt.Errorf("read agent response failed")
 	}

@@ -95,3 +95,7 @@ func (s *Store) DatabaseOperation(ctx context.Context, kind string, tenantID, id
 func (s *Store) SetDatabaseOperation(ctx context.Context, kind string, tenantID, id int64, op repository.DatabaseOperation) error {
 	return repository.WriteDatabaseOperation(ctx, s.db, kind, tenantID, id, op)
 }
+
+func (s *Store) Backups() repository.BackupRepository {
+	return repository.SQLBackups{DB: s.db}
+}

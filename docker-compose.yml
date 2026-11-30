@@ -106,7 +106,6 @@ services:
       WEBAUTHN_RPID: "localhost"
       WEBAUTHN_ORIGIN: "http://localhost:3000"
       WEBAUTHN_DISPLAY_NAME: "HostKit Local"
-      BACKUP_DIR: "/workspace/tmp/backups"
       HOSTKIT_DNS_RESOLVERS: "${HOSTKIT_DNS_RESOLVERS:-1.1.1.1,8.8.8.8}"
       HOSTKIT_PUBLIC_IPS: "${HOSTKIT_PUBLIC_IPS:-}"
       HOSTKIT_MAIL_HOST: "${HOSTKIT_MAIL_HOST:-}"

@@ -477,6 +477,15 @@ func (r *jobRepo) ByID(ctx context.Context, id int64) (repository.Job, error) {
 	return j, err
 }
 func (r *jobRepo) ClaimNextPending(ctx context.Context) (repository.Job, error) {
+	return r.claim(ctx, false)
+}
+
+func (r *jobRepo) ClaimBackup(ctx context.Context) (repository.Job, error) {
+	return r.claim(ctx, true)
+}
+
+func (r *jobRepo) claim(ctx context.Context, backup bool) (repository.Job, error) {
+
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return repository.Job{}, err
@@ -486,13 +495,13 @@ func (r *jobRepo) ClaimNextPending(ctx context.Context) (repository.Job, error) 
 	var tenantID sql.NullInt64
 	var nextRunAt, startedAt, finishedAt sql.NullTime
 	var errMsg sql.NullString
-	row := tx.QueryRowContext(ctx, `SELECT id,type,attempts,max_attempts,actor_id,tenant_id,payload,status,next_run_at,started_at,finished_at,error,created_at,updated_at FROM jobs WHERE ((status='pending' AND next_run_at<=NOW())
-        OR (status='running' AND COALESCE(started_at,updated_at)<=NOW()-INTERVAL '10 minutes'))
+	row := tx.QueryRowContext(ctx, `SELECT id,type,attempts,max_attempts,actor_id,tenant_id,payload,status,next_run_at,started_at,finished_at,error,created_at,updated_at FROM jobs WHERE ((type IN ('backup_run','backup_restore')) = $1) AND ((status='pending' AND next_run_at<=NOW())
+        OR (status='running' AND COALESCE(started_at,updated_at)<=NOW()-(CASE WHEN jobs.type IN ('backup_run','backup_restore') THEN INTERVAL '125 minutes' ELSE INTERVAL '10 minutes' END)))
     AND NOT EXISTS (SELECT 1 FROM jobs earlier WHERE earlier.tenant_id=jobs.tenant_id
         AND earlier.id<>jobs.id
-        AND ((earlier.status='running' AND (earlier.id<jobs.id OR COALESCE(earlier.started_at,earlier.updated_at)>NOW()-INTERVAL '10 minutes'))
+        AND ((earlier.status='running' AND (earlier.id<jobs.id OR COALESCE(earlier.started_at,earlier.updated_at)>NOW()-(CASE WHEN earlier.type IN ('backup_run','backup_restore') THEN INTERVAL '125 minutes' ELSE INTERVAL '10 minutes' END)))
           OR (earlier.status='pending' AND earlier.id<jobs.id)))
-    ORDER BY id ASC LIMIT 1 FOR UPDATE SKIP LOCKED`)
+    ORDER BY id ASC LIMIT 1 FOR UPDATE SKIP LOCKED`, backup)
 	if err := row.Scan(&j.ID, &j.Type, &j.Attempts, &j.MaxAttempts, &j.ActorID, &tenantID, &j.Payload, &j.Status, &nextRunAt, &startedAt, &finishedAt, &errMsg, &j.CreatedAt, &j.UpdatedAt); err != nil {
 		return repository.Job{}, err
 	}
@@ -511,11 +520,14 @@ func (r *jobRepo) ClaimNextPending(ctx context.Context) (repository.Job, error) 
 	if errMsg.Valid {
 		j.Error = &errMsg.String
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET status='running',started_at=NOW(),updated_at=NOW() WHERE id=$1`, j.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET status='running',attempts=attempts+CASE WHEN $2 THEN 1 ELSE 0 END,started_at=NOW(),updated_at=NOW() WHERE id=$1`, j.ID, backup); err != nil {
 		return repository.Job{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return repository.Job{}, err
+	}
+	if backup {
+		j.Attempts++
 	}
 	j.Status = repository.JobRunning
 	now := time.Now().UTC()
