@@ -4,7 +4,7 @@
 
 Build a multi-tenant hosting panel integrated with the current server stack:
 
-- Traefik reverse proxy (`/srv/traefik/compose.yml`)
+- Traefik reverse proxy (`deploy/compose.edge.yml`)
 - Per-client Docker Compose stacks (`/srv/clients/<system-id>/compose.yml`)
 - Chrooted SFTP users with a private primary group, an SFTP-only group policy, and per-user OpenSSH password controls
 
@@ -91,7 +91,8 @@ All mutating infrastructure actions must execute as async jobs through the agent
   - Add/remove hostname bindings
   - Trigger compose/Traefik label update and safe redeploy
   - Show DNS instructions and current verification checks
-  - DNS check failures are warning-only and do not block activation
+  - DNS resolution checks are advisory. Only active domains with recorded administrator approval get HTTPS routes.
+- Manage site runtimes and deploy tenant-owned webroots using static Nginx, PHP-FPM with Nginx, or Node.js 22.
 - Manage email forwarding rules for owned domains
 - Customer hostnames use ASCII DNS labels, including Punycode, with at least two labels and a maximum length of 253 bytes. The API normalizes case and rejects wildcards and trailing dots.
 

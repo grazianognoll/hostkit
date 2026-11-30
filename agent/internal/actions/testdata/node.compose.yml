@@ -1,0 +1,63 @@
+services:
+    site-42-web:
+        image: node:22-alpine
+        cpus: 0.5
+        mem_limit: 128m
+        memswap_limit: 128m
+        pids_limit: 64
+        user: 20000:20000
+        read_only: true
+        security_opt:
+            - no-new-privileges:true
+        cap_drop:
+            - ALL
+        tmpfs:
+            - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m
+            - /app:rw,nosuid,nodev,mode=0700,uid=20000,gid=20000,size=256m
+        logging:
+            driver: local
+            options:
+                max-file: "3"
+                max-size: 10m
+        restart: unless-stopped
+        entrypoint:
+            - node
+            - /etc/hostkit/bootstrap.js
+        networks:
+            - edge
+            - internal
+        volumes:
+            - type: bind
+              source: ./sites/42/public
+              target: /srv/site
+              read_only: true
+              bind:
+                create_host_path: false
+            - type: bind
+              source: ./.hostkit/site-42-195895d439d9362d1c11b03d588fb9ba9e054138b3ca239275858ce56bba03e3-bootstrap.js
+              target: /etc/hostkit/bootstrap.js
+              read_only: true
+              bind:
+                create_host_path: false
+        environment:
+            HOME: /tmp
+            HOST: 0.0.0.0
+            NODE_ENV: production
+            PORT: "8080"
+        init: true
+        healthcheck:
+            test:
+                - CMD
+                - node
+                - -e
+                - const socket = require("node:net").connect(8080, "127.0.0.1"); socket.once("connect", () => socket.end()); socket.once("error", () => process.exit(1));
+            interval: 3s
+            timeout: 2s
+            retries: 5
+            start_period: 75s
+networks:
+    edge:
+        name: hostkit-edge
+        external: true
+    internal:
+        internal: true

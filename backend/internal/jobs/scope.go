@@ -22,8 +22,15 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 		return repository.Tenant{}, "", fmt.Errorf("load job tenant: %w", err)
 	}
 
+	if payload.Action == "update_domain_routing" {
+		if err := w.scopeRoutingJob(ctx, tenant.ID, payload.Input); err != nil {
+			return repository.Tenant{}, "", err
+		}
+		// Older jobs carried a snapshot of domain names. Deploy current state.
+		payload.Input = json.RawMessage(`{}`)
+	}
 	switch payload.Action {
-	case "set_disk_quota", "scaffold_tenant_files", "deploy_tenant_stack", "set_container_limits", "collect_resource_usage", "create_linux_user", "delete_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys":
+	case "set_disk_quota", "scaffold_tenant_files", "deploy_tenant_stack", "update_domain_routing", "set_container_limits", "collect_resource_usage", "create_linux_user", "delete_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys":
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(payload.Input, &fields); err != nil || fields == nil {
 			return repository.Tenant{}, "", fmt.Errorf("invalid account job input")
@@ -45,22 +52,35 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 		setField("tenant_linux_user", tenant.SystemID)
 		setField("unix_uid", tenant.UnixUID)
 		switch payload.Action {
-		case "create_linux_user", "set_disk_quota", "scaffold_tenant_files", "deploy_tenant_stack", "set_container_limits", "collect_resource_usage":
+		case "create_linux_user", "set_disk_quota", "scaffold_tenant_files", "deploy_tenant_stack", "update_domain_routing", "set_container_limits", "collect_resource_usage":
 			limits, err := repository.TenantResourceLimits(ctx, w.store, tenant.ID)
 			if err != nil {
 				return repository.Tenant{}, "", err
 			}
 			setField("disk_limit_mb", limits.DiskMB)
-			if payload.Action == "deploy_tenant_stack" || payload.Action == "set_container_limits" {
+			if payload.Action == "deploy_tenant_stack" || payload.Action == "set_container_limits" || payload.Action == "update_domain_routing" {
 				sites, err := w.store.Sites().ListByTenantID(ctx, tenant.ID)
 				if err != nil {
 					return repository.Tenant{}, "", err
 				}
-				ids := make([]int64, 0, len(sites))
+				deployments := make([]siteDeployment, 0, len(sites))
 				for _, site := range sites {
-					ids = append(ids, site.ID)
+					if site.TenantID != tenant.ID {
+						return repository.Tenant{}, "", fmt.Errorf("site does not belong to job tenant")
+					}
+					domains, err := w.store.Domains().ListBySiteID(ctx, site.ID)
+					if err != nil {
+						return repository.Tenant{}, "", err
+					}
+					deployment := siteDeployment{ID: site.ID, Runtime: site.Runtime, Version: site.RuntimeVersion}
+					for _, domain := range domains {
+						if domain.SiteID == site.ID && domain.Active && domain.Verified {
+							deployment.Domains = append(deployment.Domains, domain.Hostname)
+						}
+					}
+					deployments = append(deployments, deployment)
 				}
-				setField("site_ids", ids)
+				setField("sites", deployments)
 				setField("keep_lower_limits", fields["cpu_cores"] == nil && fields["memory_mb"] == nil)
 				var cpu float64
 				var memory int
@@ -93,11 +113,6 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 			return repository.Tenant{}, "", err
 		}
 		return tenant, tenant.SystemID, nil
-	}
-	if payload.Action == "update_domain_routing" {
-		if err := w.scopeRoutingJob(ctx, tenant.ID, payload.Input); err != nil {
-			return repository.Tenant{}, "", err
-		}
 	}
 	if strings.HasPrefix(payload.Action, "mailcow_") {
 		if err := w.scopeMailJob(ctx, tenant.ID, payload); err != nil {
@@ -182,12 +197,22 @@ func (w *Worker) scopeMySQLJob(ctx context.Context, tenant repository.Tenant, pa
 	return nil
 }
 
+type siteDeployment struct {
+	ID      int64    `json:"id"`
+	Runtime string   `json:"runtime"`
+	Version string   `json:"version"`
+	Domains []string `json:"domains"`
+}
+
 func (w *Worker) scopeRoutingJob(ctx context.Context, tenantID int64, payload json.RawMessage) error {
 	var input struct {
 		Domains []string `json:"domains"`
 	}
 	if err := json.Unmarshal(payload, &input); err != nil {
 		return err
+	}
+	if len(input.Domains) == 0 {
+		return nil
 	}
 	owned, err := repository.ActiveTenantDomains(ctx, w.store, tenantID)
 	if err != nil {

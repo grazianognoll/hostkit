@@ -67,13 +67,16 @@ Status legend:
 - [x] Implement `sites` CRUD (tenant-scoped)
 - [x] Implement domain add/remove API per site
 - [x] Implement deterministic compose + Traefik label rendering
-- [x] Implement managed-section file update strategy
+- [x] Render root-controlled per-site manifests and mount tenant webroots read-only
 - [x] Implement safe redeploy job flow for client stack
-- [x] Implement last-good config backup before apply
+- [x] Ship Traefik ACME edge and allowlisted Docker discovery proxy
+- [x] Add runtime selection and deployment for static, PHP and Node.js sites
+- [x] Require recorded administrator approval before routing a website domain
+- [ ] Implement automatic domain ownership verification
 - [x] Build domain management UI
 - [x] Build DNS instruction UI (non-blocking)
 - [x] Implement DNS status checks (warning only)
-- [x] Add integration tests for domain lifecycle + rollback path
+- [x] Test domain lifecycle, tenant scoping and generated runtime manifests
 
 ## Milestone 5 - Self-Hosted Email Forwarding
 

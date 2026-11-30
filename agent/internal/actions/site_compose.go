@@ -1,0 +1,291 @@
+package actions
+
+import (
+	"cmp"
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"gopkg.in/yaml.v3"
+)
+
+const siteWebRoot = "/srv/site"
+const siteEdgeNetwork = "hostkit-edge"
+
+type siteDeployment struct {
+	ID      int64    `json:"id"`
+	Runtime string   `json:"runtime"`
+	Version string   `json:"version"`
+	Domains []string `json:"domains"`
+}
+
+type siteManifest struct {
+	Services map[string]siteService `yaml:"services"`
+	Networks map[string]siteNetwork `yaml:"networks"`
+}
+
+type siteService struct {
+	composeService `yaml:",inline"`
+	Restart        string            `yaml:"restart"`
+	Entrypoint     []string          `yaml:"entrypoint"`
+	Networks       []string          `yaml:"networks"`
+	Volumes        []siteBind        `yaml:"volumes"`
+	Labels         map[string]string `yaml:"labels,omitempty"`
+	DependsOn      []string          `yaml:"depends_on,omitempty"`
+	Environment    map[string]string `yaml:"environment,omitempty"`
+	Init           bool              `yaml:"init,omitempty"`
+	Healthcheck    *siteHealthcheck  `yaml:"healthcheck,omitempty"`
+}
+
+type siteHealthcheck struct {
+	Test        []string `yaml:"test"`
+	Interval    string   `yaml:"interval"`
+	Timeout     string   `yaml:"timeout"`
+	Retries     int      `yaml:"retries"`
+	StartPeriod string   `yaml:"start_period"`
+}
+
+type siteBind struct {
+	Type     string `yaml:"type"`
+	Source   string `yaml:"source"`
+	Target   string `yaml:"target"`
+	ReadOnly bool   `yaml:"read_only"`
+	Bind     struct {
+		CreateHostPath bool `yaml:"create_host_path"`
+	} `yaml:"bind"`
+}
+
+type siteNetwork struct {
+	Name     string `yaml:"name,omitempty"`
+	External bool   `yaml:"external,omitempty"`
+	Internal bool   `yaml:"internal,omitempty"`
+}
+
+func readOnlySiteBind(source, target string) siteBind {
+	return siteBind{Type: "bind", Source: "./" + filepath.ToSlash(source), Target: target, ReadOnly: true}
+}
+
+func renderSite(tenant string, site siteDeployment, uid string, cpu float64, memory, pids int) (siteManifest, map[string]string, error) {
+	if err := validateLinuxUser(tenant); err != nil {
+		return siteManifest{}, nil, err
+	}
+	if site.ID <= 0 || len(site.Domains) > 256 {
+		return siteManifest{}, nil, fmt.Errorf("invalid site ID or domain count")
+	}
+	prefix := fmt.Sprintf("site-%d", site.ID)
+	router := tenant + "-" + prefix
+	hostnames := slices.Clone(site.Domains)
+	slices.Sort(hostnames)
+	rules := make([]string, 0, len(hostnames))
+	for _, host := range slices.Compact(hostnames) {
+		if err := validateHostname(host); err != nil {
+			return siteManifest{}, nil, err
+		}
+		rules = append(rules, "Host(`"+host+"`)")
+	}
+	bind := readOnlySiteBind(sitePublicPath(site.ID), siteWebRoot)
+	web := siteService{
+		composeService: limitedService(siteNginxImage, uid, cpu, memory, pids),
+		Restart:        "unless-stopped",
+		Networks:       []string{"edge", "internal"}, Volumes: []siteBind{bind},
+	}
+	if len(rules) != 0 {
+		key := "traefik.http.routers." + router + "."
+		web.Labels = map[string]string{
+			"hostkit.edge":           siteEdgeNetwork,
+			"traefik.enable":         "true",
+			"traefik.docker.network": siteEdgeNetwork,
+			key + "rule":             strings.Join(rules, " || "),
+			key + "entrypoints":      "websecure",
+			key + "tls.certresolver": "hostkit",
+			key + "middlewares":      "hostkit-headers@file",
+			key + "service":          router,
+			"traefik.http.services." + router + ".loadbalancer.server.port": "8080",
+		}
+	}
+	manifest := siteManifest{
+		Services: make(map[string]siteService, 2),
+		Networks: map[string]siteNetwork{
+			"edge":     {Name: siteEdgeNetwork, External: true},
+			"internal": {Internal: true},
+		},
+	}
+	config := make(map[string]string, 3)
+	mountConfig := func(service *siteService, name, body string) string {
+		// A changed config must change the Compose service definition so
+		// Docker replaces the container and binds the new file.
+		filename := fmt.Sprintf("%s-%x-%s", prefix, sha256.Sum256([]byte(body)), name)
+		path := filepath.Join(".hostkit", filename)
+		target := "/etc/hostkit/" + name
+		config[path] = body
+		service.Volumes = append(service.Volumes, readOnlySiteBind(path, target))
+		return target
+	}
+	index, phpHandler := "index.html", siteStaticHandler
+	switch site.Runtime {
+	case "static":
+		if site.Version != "" {
+			return siteManifest{}, nil, fmt.Errorf("static runtime does not accept a version")
+		}
+	case "php":
+		image, ok := sitePHPImages[site.Version]
+		if !ok {
+			return siteManifest{}, nil, fmt.Errorf("unsupported PHP version")
+		}
+		fpmName := prefix + "-fpm"
+		fpm := siteService{
+			composeService: limitedService(image, uid, cpu, memory, pids),
+			Restart:        "unless-stopped",
+			Networks:       []string{"internal"}, Volumes: []siteBind{bind},
+		}
+		children := max(1, min(4, memory/64))
+		ini := mountConfig(&fpm, "php.ini", fmt.Sprintf(sitePHPIni, max(8, min(128, memory/children/2))))
+		pool := mountConfig(&fpm, "fpm.conf", fmt.Sprintf(siteFPMConfig, children))
+		fpm.Entrypoint = []string{"php-fpm", "-F", "-c", ini, "-y", pool}
+		manifest.Services[fpmName] = fpm
+		web.DependsOn = []string{fpmName}
+		index, phpHandler = "index.php index.html", fmt.Sprintf(sitePHPHandler, fpmName)
+	case "node":
+		if site.Version != "22" {
+			return siteManifest{}, nil, fmt.Errorf("unsupported Node version")
+		}
+		web.Image = siteNodeImage
+		web.Entrypoint = []string{"node", mountConfig(&web, "bootstrap.js", siteNodeBootstrap)}
+		web.Init = true
+		web.Environment = map[string]string{
+			"PORT": "8080", "HOST": "0.0.0.0", "HOME": "/tmp", "NODE_ENV": "production",
+		}
+		// npm may need to execute locally installed binaries. Keep the
+		// application scratch mount writable with nodev/nosuid.
+		web.Tmpfs = append(web.Tmpfs, "/app:rw,nosuid,nodev,mode=0700,uid="+uid+",gid="+uid+",size=256m")
+		web.Healthcheck = &siteHealthcheck{
+			Test:     []string{"CMD", "node", "-e", siteNodeHealth},
+			Interval: "3s", Timeout: "2s", Retries: 5, StartPeriod: "75s",
+		}
+	default:
+		return siteManifest{}, nil, fmt.Errorf("unsupported site runtime")
+	}
+	if site.Runtime != "node" {
+		web.Entrypoint = []string{"nginx", "-g", "daemon off;", "-c",
+			mountConfig(&web, "nginx.conf", fmt.Sprintf(siteNginxConfig, index, phpHandler))}
+	}
+	manifest.Services[prefix+"-web"] = web
+	return manifest, config, nil
+}
+
+func sitePublicPath(id int64) string {
+	return filepath.Join("sites", strconv.FormatInt(id, 10), "public")
+}
+
+func (e *Executor) prepareSiteRoot(id, uid int64) error {
+	public := sitePublicPath(id)
+	// Docker resolves bind sources outside os.Root. Only root-controlled
+	// parents may hold the directory entry Docker opens.
+	for _, dir := range []string{"sites", filepath.Dir(public)} {
+		if err := e.files.Mkdir(dir, 0755); err != nil && !os.IsExist(err) {
+			return err
+		}
+		info, err := e.files.Lstat(dir)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() || !trustedOwner(info) {
+			return fmt.Errorf("invalid agent-controlled site directory: %s", dir)
+		}
+		if err := e.files.Chmod(dir, 0755); err != nil {
+			return err
+		}
+	}
+	if err := e.files.Mkdir(public, 0750); err != nil && !os.IsExist(err) {
+		return err
+	}
+	info, err := e.files.Lstat(public)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("site webroot must be a real directory")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("cannot determine site webroot ownership")
+	}
+	if stat.Uid == uint32(uid) && stat.Gid == uint32(uid) {
+		return nil
+	}
+	if !trustedOwner(info) {
+		return fmt.Errorf("site webroot belongs to a different user")
+	}
+	if err := e.files.Chmod(public, 0750); err != nil {
+		return err
+	}
+	return e.host.chown(e.files, public, int(uid), int(uid))
+}
+
+func (e *Executor) siteComposeFiles(policy []byte, req containerInput) ([]string, error) {
+	if len(req.Sites) == 0 {
+		return []string{"compose.yml"}, nil
+	}
+	if len(req.Sites) > 256 {
+		return nil, fmt.Errorf("too many sites in tenant project")
+	}
+	uid, err := req.uid()
+	if err != nil {
+		return nil, err
+	}
+	var defaults composeManifest
+	if err := yaml.Unmarshal(policy, &defaults); err != nil {
+		return nil, err
+	}
+	cpu, memory, pids := req.CPU, req.Memory, req.PIDs
+	for _, service := range defaults.Services {
+		var mb int
+		if _, err := fmt.Sscanf(service.Memory, "%dm", &mb); err != nil {
+			return nil, err
+		}
+		cpu, memory, pids = min(cpu, service.CPU), min(memory, mb), min(pids, service.PIDs)
+	}
+	sites := slices.Clone(req.Sites)
+	slices.SortFunc(sites, func(a, b siteDeployment) int { return cmp.Compare(a.ID, b.ID) })
+	type renderedSite struct {
+		manifest []byte
+		config   map[string]string
+	}
+	rendered := make([]renderedSite, 0, len(sites))
+	for i, site := range sites {
+		if i > 0 && sites[i-1].ID == site.ID {
+			return nil, fmt.Errorf("duplicate tenant site ID")
+		}
+		manifest, config, err := renderSite(req.Tenant, site, uid, cpu, memory, pids)
+		if err != nil {
+			return nil, err
+		}
+		content, err := yaml.Marshal(manifest)
+		if err != nil {
+			return nil, err
+		}
+		rendered = append(rendered, renderedSite{content, config})
+	}
+	files := make([]string, 0, len(sites))
+	for i, site := range sites {
+		if err := e.prepareSiteRoot(site.ID, req.UID); err != nil {
+			return nil, err
+		}
+		for path, content := range rendered[i].config {
+			if err := atomicWrite(e.files, path, []byte(content), 0644); err != nil {
+				return nil, err
+			}
+		}
+		path := filepath.Join(".hostkit", fmt.Sprintf("site-%d.yml", site.ID))
+		if err := atomicWrite(e.files, path, rendered[i].manifest, 0600); err != nil {
+			return nil, err
+		}
+		files = append(files, path)
+	}
+	return files, nil
+}

@@ -1,0 +1,63 @@
+services:
+  traefik:
+    image: traefik:v3.6
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    command:
+      - --api.dashboard=false
+      - --api.insecure=false
+      - --accesslog=true
+      - --accesslog.format=json
+      - --providers.docker=true
+      - --providers.docker.endpoint=tcp://docker-api:2375
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=hostkit-edge
+      - '--providers.docker.constraints=Label(`hostkit.edge`, `hostkit-edge`)'
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      - "--certificatesresolvers.hostkit.acme.email=${HOSTKIT_ACME_EMAIL:?Set HOSTKIT_ACME_EMAIL in .env}"
+      - "--certificatesresolvers.hostkit.acme.caserver=${HOSTKIT_ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}"
+      - "--certificatesresolvers.hostkit.acme.storage=/acme/${HOSTKIT_ACME_FILE:-acme.json}"
+      - "--certificatesresolvers.hostkit.acme.${HOSTKIT_ACME_CHALLENGE:-httpchallenge.entrypoint=web}"
+    ports:
+      - "80:80"
+      - "443:443"
+    networks: [edge, docker-api]
+    volumes:
+      - acme:/acme
+      - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+    depends_on:
+      - docker-api
+    logging:
+      driver: local
+
+  docker-api:
+    image: haproxy:3.2-alpine
+    user: "0:0"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    command: ["haproxy", "-W", "-db", "-f", "/usr/local/etc/haproxy/haproxy.cfg"]
+    networks: [docker-api]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik/docker-api.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    logging:
+      driver: local
+
+networks:
+  edge:
+    name: hostkit-edge
+    external: true
+  docker-api:
+    internal: true
+
+volumes:
+  acme:

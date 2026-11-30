@@ -5,20 +5,18 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"path/filepath"
 	"regexp"
-	"slices"
 
 	"gopkg.in/yaml.v3"
 )
 
 type containerInput struct {
 	AccountInput
-	CPU       float64 `json:"cpu_cores"`
-	Memory    int     `json:"memory_mb"`
-	PIDs      int     `json:"pids_limit"`
-	SiteIDs   []int64 `json:"site_ids"`
-	KeepLower bool    `json:"keep_lower_limits"`
+	CPU       float64          `json:"cpu_cores"`
+	Memory    int              `json:"memory_mb"`
+	PIDs      int              `json:"pids_limit"`
+	Sites     []siteDeployment `json:"sites"`
+	KeepLower bool             `json:"keep_lower_limits"`
 }
 
 type composeService struct {
@@ -41,8 +39,8 @@ type composeLogging struct {
 }
 
 type composeManifest struct {
-	Services map[string]composeService `yaml:"services"`
-	Domains  struct {
+	Services      map[string]composeService `yaml:"services"`
+	LegacyDomains *struct {
 		Rules []string `yaml:"rules"`
 	} `yaml:"x-hostkit-domains,omitempty"`
 	Legacy struct {
@@ -94,61 +92,19 @@ func hardenedCompose(original []byte, req containerInput, update bool) ([]byte, 
 				pids = min(pids, service.PIDs)
 			}
 		}
-		memLimit := fmt.Sprintf("%dm", memory)
-		manifest.Services[name] = composeService{
-			Image: service.Image, CPU: cpu, Memory: memLimit, Swap: memLimit, PIDs: pids,
-			User: uid + ":" + uid, ReadOnly: true, Security: []string{"no-new-privileges:true"},
-			Drop: []string{"ALL"}, Tmpfs: []string{"/tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m"},
-			Logging: composeLogging{Driver: "local", Options: map[string]string{"max-size": "10m", "max-file": "3"}},
-		}
+		manifest.Services[name] = limitedService(service.Image, uid, cpu, memory, pids)
 	}
 	manifest.Legacy.CPU, manifest.Legacy.Memory = 0, 0
-	// Domain metadata is ignored by Compose, but prevent environment substitution.
-	for _, rule := range manifest.Domains.Rules {
-		if bytes.ContainsRune([]byte(rule), '$') {
-			return nil, fmt.Errorf("invalid Compose routing metadata")
-		}
-	}
+	manifest.LegacyDomains = nil
 	return yaml.Marshal(manifest)
 }
 
-// Site manifests share the tenant project so suspension and project ownership
-// checks continue to cover every site. Namespaces prevent Compose file merging
-// from replacing another site's service definitions.
-func (e *Executor) siteComposeFiles(content []byte, ids []int64) ([]string, error) {
-	if len(ids) > 256 {
-		return nil, fmt.Errorf("too many sites in tenant project")
+func limitedService(image, uid string, cpu float64, memory, pids int) composeService {
+	memLimit := fmt.Sprintf("%dm", memory)
+	return composeService{
+		Image: image, CPU: cpu, Memory: memLimit, Swap: memLimit, PIDs: pids,
+		User: uid + ":" + uid, ReadOnly: true, Security: []string{"no-new-privileges:true"},
+		Drop: []string{"ALL"}, Tmpfs: []string{"/tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m"},
+		Logging: composeLogging{Driver: "local", Options: map[string]string{"max-size": "10m", "max-file": "3"}},
 	}
-	if len(ids) == 0 {
-		return []string{"compose.yml"}, nil
-	}
-	ids = slices.Clone(ids)
-	slices.Sort(ids)
-	for i, id := range ids {
-		if id <= 0 || i > 0 && ids[i-1] == id {
-			return nil, fmt.Errorf("invalid tenant site IDs")
-		}
-	}
-	var manifest composeManifest
-	if err := yaml.Unmarshal(content, &manifest); err != nil {
-		return nil, err
-	}
-	files := make([]string, 0, len(ids))
-	for _, id := range ids {
-		site := manifest
-		site.Services = make(map[string]composeService, len(manifest.Services))
-		for name, service := range manifest.Services {
-			site.Services[fmt.Sprintf("site-%d-%s", id, name)] = service
-		}
-		rendered, err := yaml.Marshal(site)
-		if err != nil {
-			return nil, err
-		}
-		path := filepath.Join(".hostkit", fmt.Sprintf("site-%d.yml", id))
-		if err := atomicWrite(e.files, path, rendered, 0600); err != nil {
-			return nil, err
-		}
-		files = append(files, path)
-	}
-	return files, nil
 }

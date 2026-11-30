@@ -20,6 +20,9 @@ export default function SitesDomainsPage() {
   const [sites, setSites] = useState([]);
   const [sitesLoading, setSitesLoading] = useState(false);
   const [siteName, setSiteName] = useState("");
+  const [runtime, setRuntime] = useState("static");
+  const [version, setVersion] = useState("");
+  const [editingSiteID, setEditingSiteID] = useState(null);
   const [selectedSiteID, setSelectedSiteID] = useState("");
   const [domains, setDomains] = useState([]);
   const [domainsLoading, setDomainsLoading] = useState(false);
@@ -54,17 +57,53 @@ export default function SitesDomainsPage() {
     finally { setSitesLoading(false); }
   }
 
-  async function createSite() {
+  async function saveSite() {
     setStatus("");
-    const response = await fetch(`${API_BASE}/api/me/sites`, {
-      method: "POST", credentials: "include",
+    const response = await fetch(`${API_BASE}/api/me/sites${editingSiteID ? `/${editingSiteID}` : ""}`, {
+      method: editingSiteID ? "PATCH" : "POST", credentials: "include",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-      body: JSON.stringify({ name: siteName })
+      body: JSON.stringify({
+        ...(!editingSiteID && { name: siteName }),
+        runtime, runtime_version: version
+      })
     });
-    const payload = await response.json();
-    if (!response.ok) { setStatus(`Create site failed: ${payload.error}`); await loadUsage(); return; }
-    setSiteName("");
+    if (!response.ok) {
+      const payload = await response.json();
+      setStatus(`Save site failed: ${payload.error}`);
+      await loadUsage();
+      return;
+    }
+    resetSiteForm();
     await Promise.all([loadSites(), loadUsage()]);
+  }
+
+  function resetSiteForm() {
+    setEditingSiteID(null);
+    setSiteName("");
+    setRuntime("static");
+    setVersion("");
+  }
+
+  function editRuntime(site) {
+    setEditingSiteID(site.ID);
+    setSiteName(site.Name);
+    setRuntime(site.Runtime);
+    setVersion(site.RuntimeVersion);
+  }
+
+  async function deploySites() {
+    setStatus("");
+    try {
+      const response = await fetch(`${API_BASE}/api/me/sites/deploy`, {
+        method: "POST", credentials: "include",
+        headers: { "X-CSRF-Token": csrfToken }
+      });
+      const payload = await response.json();
+      if (!response.ok) { setStatus(`Deployment failed: ${payload.error}`); return; }
+      job.trackJob(payload.job_id);
+    } catch (err) {
+      setStatus(`Network error: ${err.message}`);
+    }
   }
 
   async function loadDomains(siteID) {
@@ -130,8 +169,30 @@ export default function SitesDomainsPage() {
           )}
           {usageUnavailable && <p role="status">Disk usage unavailable.</p>}
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-            <Input placeholder="Site name" value={siteName} onChange={(e) => setSiteName(e.target.value)} />
-            <Button disabled={usage?.over_quota} onClick={createSite}>Create Site</Button>
+            <Input aria-label="Site name" placeholder="Site name" value={siteName} disabled={!!editingSiteID} onChange={(e) => setSiteName(e.target.value)} />
+            <label>Runtime{" "}
+              <select value={runtime} onChange={(e) => {
+                const selected = e.target.value;
+                setRuntime(selected);
+                setVersion(selected === "php" ? "8.4" : selected === "node" ? "22" : "");
+              }}>
+                <option value="static">Static</option>
+                <option value="php">PHP</option>
+                <option value="node">Node.js</option>
+              </select>
+            </label>
+            {runtime !== "static" && (
+              <label>Version{" "}
+                <select value={version} onChange={(e) => setVersion(e.target.value)}>
+                  {(runtime === "php" ? ["8.4", "8.3", "8.2"] : ["22"]).map((option) => (
+                    <option key={option} value={option}>{option}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <Button disabled={!editingSiteID && usage?.over_quota} onClick={saveSite}>{editingSiteID ? "Save Runtime" : "Create Site"}</Button>
+            {editingSiteID && <Button variant="secondary" onClick={resetSiteForm}>Cancel</Button>}
+            <Button variant="secondary" disabled={sites.length === 0} onClick={deploySites}>Deploy Sites</Button>
             <Button variant="secondary" onClick={() => { loadSites(); loadUsage(); }}>Refresh Sites</Button>
           </div>
         </CardContent>
@@ -141,14 +202,18 @@ export default function SitesDomainsPage() {
         <CardHeader><CardTitle>Sites</CardTitle></CardHeader>
         <CardContent>
           <table className="table">
-            <thead><tr><th>ID</th><th>Name</th><th>Path</th><th /></tr></thead>
+            <thead><tr><th>ID</th><th>Name</th><th>Webroot (SFTP)</th><th>Runtime</th><th /></tr></thead>
             <tbody>
-              {sitesLoading ? <TableLoading cols={4} /> :
-               sites.length === 0 ? <TableEmpty cols={4} message="No sites yet — create one above" /> :
+              {sitesLoading ? <TableLoading cols={5} /> :
+               sites.length === 0 ? <TableEmpty cols={5} message="No sites yet — create one above" /> :
                sites.map((site) => (
                 <tr key={site.id || site.ID}>
-                  <td>{site.id || site.ID}</td><td>{site.name || site.Name}</td><td>{site.path || site.Path}</td>
-                  <td><Button variant="secondary" onClick={() => loadDomains(site.id || site.ID)}>Manage Domains</Button></td>
+                  <td>{site.id || site.ID}</td><td>{site.name || site.Name}</td><td>/sites/{site.id || site.ID}/public</td>
+                  <td>{site.Runtime} {site.RuntimeVersion}</td>
+                  <td>
+                    <Button variant="secondary" onClick={() => editRuntime(site)}>Edit Runtime</Button>{" "}
+                    <Button variant="secondary" onClick={() => loadDomains(site.id || site.ID)}>Manage Domains</Button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -172,7 +237,7 @@ export default function SitesDomainsPage() {
                domains.map((d) => (
                 <tr key={d.id || d.ID}>
                   <td>{d.id || d.ID}</td><td>{d.hostname || d.Hostname}</td>
-                  <td><Badge variant={(d.dns_status || d.DNSStatus) === "configured" ? "default" : "warning"}>{d.dns_status || d.DNSStatus}</Badge></td>
+                  <td><Badge variant={d.Verified ? "default" : "warning"}>{d.Verified ? "Verified" : "Awaiting verification"}</Badge></td>
                   <td>
                     <Button variant="secondary" onClick={() => checkDNS(d.id || d.ID)}>Check DNS</Button>
                     <Button variant="danger" onClick={() => removeDomain(d.id || d.ID)} style={{ marginLeft: "0.4rem" }}>Delete</Button>

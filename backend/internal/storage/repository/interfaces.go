@@ -79,12 +79,14 @@ type SSHKeyRepository interface {
 }
 
 type SiteRepository interface {
+	UpdateRuntime(ctx context.Context, tenantID, siteID int64, runtime, version string) error
 	Create(context.Context, Site) (Site, error)
 	ByID(context.Context, int64) (Site, error)
 	ListByTenantID(context.Context, int64) ([]Site, error)
 }
 
 type DomainRepository interface {
+	SetVerified(ctx context.Context, id int64, verified bool) error
 	Create(context.Context, Domain) (Domain, error)
 	ByID(context.Context, int64) (Domain, error)
 	ListBySiteID(context.Context, int64) ([]Domain, error)

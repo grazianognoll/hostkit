@@ -87,16 +87,19 @@ type SSHKey struct {
 }
 
 type Site struct {
-	ID        int64
-	TenantID  int64
-	Name      string
-	Path      string
-	Metadata  string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Runtime        string
+	RuntimeVersion string
+	ID             int64
+	TenantID       int64
+	Name           string
+	Path           string
+	Metadata       string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 type Domain struct {
+	Verified  bool
 	ID        int64
 	SiteID    int64
 	Hostname  string

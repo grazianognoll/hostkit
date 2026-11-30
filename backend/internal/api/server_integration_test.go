@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -453,6 +454,21 @@ func TestSitesAndDomainsLifecycle(t *testing.T) {
 		t.Fatalf("expected 1 domain, got %d", len(items))
 	}
 	domainID := mustMapInt64(t, items[0].(map[string]any), "id", "ID")
+
+	approve, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/admin/domains/verification",
+		strings.NewReader(fmt.Sprintf(`{"domain_id":%d,"verified":true}`, domainID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	approve.Header.Set("X-CSRF-Token", csrfToken)
+	approveResp, err := client.Do(approve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approveResp.Body.Close()
+	if approveResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("client could reach domain approval: %d", approveResp.StatusCode)
+	}
 
 	dnsResp := get(t, client, ts.URL+"/api/me/domains/"+strconv.FormatInt(domainID, 10)+"/dns-status")
 	if dnsResp.StatusCode != http.StatusOK {
@@ -1416,6 +1432,8 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		name TEXT NOT NULL,
 		path TEXT NOT NULL,
 		metadata TEXT NOT NULL DEFAULT '{}',
+		runtime TEXT NOT NULL DEFAULT 'static',
+		runtime_version TEXT NOT NULL DEFAULT '',
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
@@ -1425,6 +1443,7 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		hostname TEXT NOT NULL UNIQUE,
 		dns_status TEXT NOT NULL DEFAULT 'unknown',
 		active INTEGER NOT NULL DEFAULT 1,
+		verified BOOLEAN NOT NULL DEFAULT FALSE,
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);

@@ -177,13 +177,15 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/me/ssh-keys", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSSHKeys), repository.RoleClient))))
 	mux.Handle("/api/me/ssh-keys/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSSHKeyByID), repository.RoleClient))))
 	mux.Handle("/api/me/sites", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSites), repository.RoleClient))))
-	mux.Handle("/api/me/sites/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSiteDomains), repository.RoleClient))))
+	mux.Handle("/api/me/sites/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSiteSubpath), repository.RoleClient))))
 	mux.Handle("/api/me/domains/", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeDomainDNSStatus), repository.RoleClient)))
 	mux.Handle("/api/me/email-forwarding-rules", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeEmailForwardingRules), repository.RoleClient))))
 	mux.Handle("/api/me/audit-logs", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeAuditLogs), repository.RoleClient)))
 	mux.Handle("/api/me/profile", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeProfile), repository.RoleAdmin, repository.RoleClient)))
 	mux.Handle("/api/auth/mfa/passkeys", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyList))))
 	mux.Handle("/api/auth/mfa/passkeys/", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyDelete))))
+	mux.Handle("/api/me/sites/deploy", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDeploySites), repository.RoleClient))))
+	mux.Handle("/api/admin/domains/verification", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminDomainVerification), repository.RoleAdmin))))
 	mux.Handle("/api/admin/ping", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminPing), repository.RoleAdmin)))
 	mux.Handle("/api/admin/jobs", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminJobs), repository.RoleAdmin))))
 	mux.Handle("/api/admin/jobs/", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminJobByID), repository.RoleAdmin)))
@@ -701,14 +703,19 @@ func (s *Server) handleMeSites(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Name string `json:"name"`
 			Path string `json:"path"`
+			siteRuntimeInput
 		}
 		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		name := strings.TrimSpace(req.Name)
-		if name == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required"})
+		if !validSiteName(name) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid site name"})
+			return
+		}
+		if err := req.siteRuntimeInput.validate(); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		if s.cfg.AgentClient != nil {
@@ -723,9 +730,11 @@ func (s *Server) handleMeSites(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		item, err := s.store.Sites().Create(r.Context(), repository.Site{
-			TenantID: *p.User.TenantID,
-			Name:     name,
-			Path:     strings.TrimSpace(req.Path),
+			TenantID:       *p.User.TenantID,
+			Name:           name,
+			Runtime:        req.Runtime,
+			RuntimeVersion: req.Version,
+			Path:           strings.TrimSpace(req.Path),
 		})
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create site failed"})
@@ -3467,18 +3476,7 @@ func (s *Server) enqueueSyncAuthorizedKeysJob(ctx context.Context, user reposito
 }
 
 func (s *Server) enqueueDomainRoutingRefresh(ctx context.Context, user repository.User, tenantID int64) (int64, repository.JobStatus, error) {
-	tenant, err := s.store.Tenants().ByID(ctx, tenantID)
-	if err != nil {
-		return 0, "", err
-	}
-	domains, err := repository.ActiveTenantDomains(ctx, s.store, tenantID)
-	if err != nil {
-		return 0, "", err
-	}
-	job, err := s.enqueueAgentActionJob(ctx, user, "update_domain_routing", &tenantID, map[string]any{
-		"tenant_linux_user": tenant.LinuxUser,
-		"domains":           domains,
-	})
+	job, err := s.enqueueAgentActionJob(ctx, user, "update_domain_routing", &tenantID, map[string]any{})
 	if err != nil {
 		return 0, "", err
 	}

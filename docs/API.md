@@ -74,7 +74,15 @@ Delete SSH key. Auto-enables password auth if last key removed. Returns 202 + jo
 List sites for current tenant.
 
 ### POST /api/me/sites
-Create site. Body: `{"name": "main-site"}`. Returns 201.
+Create a site with `{"name":"main-site","runtime":"php","runtime_version":"8.4"}`. Returns 201. The default runtime is `static` with an empty version. PHP supports `8.2`, `8.3`, and `8.4` (default), and Node.js supports `22` (default). The webroot uses the numeric site ID, independent of the legacy `path` field.
+
+### PATCH /api/me/sites/{id}
+
+Update the runtime of a site owned by the authenticated tenant. Send `{"runtime":"node","runtime_version":"22"}`. Returns 204.
+
+### POST /api/me/sites/deploy
+
+Queue deployment of the authenticated tenant's site inventory. Returns 202 with `job_id` and `job_status`.
 
 ### GET /api/me/sites/{id}/domains
 List domains for a site.
@@ -86,7 +94,11 @@ Add domain. Body: `{"hostname": "example.com"}`. Returns 202 + job_id.
 Remove domain. Returns 202 + job_id.
 
 ### GET /api/me/domains/{id}/dns-status
-Check DNS resolution status for a domain.
+Check DNS resolution status for a domain. Routing approval is stored separately and appears as `Verified` in the domain list.
+
+### POST /api/admin/domains/verification
+
+An administrator records verified ownership or revokes approval using `{"domain_id":123,"verified":true}`. Requires the administrator session and CSRF token. The server derives the tenant from the domain's site and queues reconciliation. Returns 202 with `job_id` and `job_status`. See [Website hosting](WEBSITES.md) for the approval workflow.
 
 ---
 

@@ -15,7 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestComposeHardeningAndSiteManifests(t *testing.T) {
+func TestComposeHardening(t *testing.T) {
 	req := containerInput{AccountInput: AccountInput{Tenant: isolationTenant, UID: 20000}, CPU: .5, Memory: 128, PIDs: 64}
 	input := []byte("services:\n  web:\n    image: example/web:release\n    user: '0:0'\n    read_only: false\n    security_opt: [seccomp:unconfined]\n")
 	output, err := hardenedCompose(input, req, true)
@@ -59,36 +59,6 @@ func TestComposeHardeningAndSiteManifests(t *testing.T) {
 		}
 	}
 
-	dir := t.TempDir()
-	files, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer files.Close()
-	if err := ensureClientDir(files); err != nil {
-		t.Fatal(err)
-	}
-	executor := &Executor{files: files}
-	if _, err := executor.siteComposeFiles(output, []int64{5, 5}); err == nil {
-		t.Fatal("duplicate site IDs accepted")
-	}
-	if _, err := executor.siteComposeFiles(output, []int64{-1}); err == nil {
-		t.Fatal("negative site ID accepted")
-	}
-	paths, err := executor.siteComposeFiles(output, []int64{5, 2})
-	if err != nil || !reflect.DeepEqual(paths, []string{".hostkit/site-2.yml", ".hostkit/site-5.yml"}) {
-		t.Fatalf("site paths: %v %v", paths, err)
-	}
-	for i, site := range []string{"site-2-web", "site-5-web"} {
-		data, err := files.ReadFile(paths[i])
-		if err != nil {
-			t.Fatal(err)
-		}
-		var perSite composeManifest
-		if err := yaml.Unmarshal(data, &perSite); err != nil || !reflect.DeepEqual(perSite.Services[site], service) {
-			t.Fatalf("incorrect site policy: %s %v", data, err)
-		}
-	}
 }
 
 func TestQuotaLinuxCommands(t *testing.T) {

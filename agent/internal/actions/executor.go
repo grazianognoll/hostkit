@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,8 +15,6 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/emanuele/hostkit/agent/internal/mailcow"
 )
@@ -62,9 +59,9 @@ func (e *Executor) execute(action string, payload json.RawMessage) (string, erro
 	case ActionSyncAuthorizedKeys:
 		return e.syncAuthorizedKeys(payload)
 	case ActionUpdateDomainRouting:
-		return e.updateDomainRouting(payload)
+		return e.deployTenantStack(payload, true, false)
 	case ActionDeployTenantStack:
-		return e.deployTenantStack(payload, false)
+		return e.deployTenantStack(payload, false, true)
 	case ActionSetTenantSuspension:
 		return e.setSuspension(payload)
 	case ActionDeleteLinuxUser:
@@ -78,7 +75,7 @@ func (e *Executor) execute(action string, payload json.RawMessage) (string, erro
 	case ActionCollectResourceUsage:
 		return e.collectResourceUsage(payload)
 	case ActionSetContainerLimits:
-		return e.deployTenantStack(payload, true)
+		return e.deployTenantStack(payload, true, false)
 	case ActionCollectAccessStats:
 		return e.collectAccessStats(payload)
 	case ActionMysqlCreateDatabase:
@@ -110,44 +107,7 @@ func (e *Executor) execute(action string, payload json.RawMessage) (string, erro
 	}
 }
 
-func (e *Executor) updateDomainRouting(payload json.RawMessage) (string, error) {
-	var req struct {
-		TenantLinuxUser string   `json:"tenant_linux_user"`
-		Domains         []string `json:"domains"`
-	}
-	if err := json.Unmarshal(payload, &req); err != nil {
-		return "", err
-	}
-	if err := validateLinuxUser(req.TenantLinuxUser); err != nil {
-		return "", err
-	}
-	composePath := "compose.yml"
-	backupPath := composePath + ".bak"
-	original, err := e.files.ReadFile(composePath)
-	if err != nil && !os.IsNotExist(err) {
-		return "", err
-	}
-	if len(original) == 0 {
-		original = []byte(defaultComposeTemplate())
-	}
-	updated, err := renderComposeWithDomains(string(original), req.Domains)
-	if err != nil {
-		return "", err
-	}
-	if err := ensureClientDir(e.files); err != nil {
-		return "", err
-	}
-	if err := e.files.WriteFile(backupPath, original, 0o600); err != nil {
-		return "", err
-	}
-	if err := e.files.WriteFile(composePath, []byte(updated), 0o600); err != nil {
-		_ = e.files.WriteFile(composePath, original, 0o600)
-		return "", err
-	}
-	return fmt.Sprintf("routing updated for %d domains", len(req.Domains)), nil
-}
-
-func (e *Executor) deployTenantStack(payload json.RawMessage, update bool) (string, error) {
+func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate bool) (string, error) {
 	var req containerInput
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
@@ -156,7 +116,7 @@ func (e *Executor) deployTenantStack(payload json.RawMessage, update bool) (stri
 	if err != nil {
 		return "", err
 	}
-	if err := e.checkComposeFile(); err != nil {
+	if err := e.checkComposeFile(); err != nil && !(os.IsNotExist(err) && len(req.Sites) > 0) {
 		return "", err
 	}
 	if err := e.host.checkChroot(tenantDir); err != nil {
@@ -178,7 +138,9 @@ func (e *Executor) deployTenantStack(payload json.RawMessage, update bool) (stri
 	}
 	const composePath = "compose.yml"
 	original, err := e.files.ReadFile(composePath)
-	if err != nil {
+	if os.IsNotExist(err) && len(req.Sites) > 0 {
+		original = []byte(defaultComposeTemplate())
+	} else if err != nil {
 		return "", err
 	}
 	content, err := hardenedCompose(original, req, update && !req.KeepLower)
@@ -188,7 +150,7 @@ func (e *Executor) deployTenantStack(payload json.RawMessage, update bool) (stri
 	if err := ensureClientDir(e.files); err != nil {
 		return "", err
 	}
-	files, err := e.siteComposeFiles(content, req.SiteIDs)
+	files, err := e.siteComposeFiles(content, req)
 	if err != nil {
 		return "", err
 	}
@@ -199,7 +161,10 @@ func (e *Executor) deployTenantStack(payload json.RawMessage, update bool) (stri
 	for _, file := range files {
 		args = append(args, "-f", file)
 	}
-	args = append(args, "--project-directory", tenantDir, "up", "-d", "--wait", "--remove-orphans")
+	args = append(args, "--project-directory", tenantDir, "up", "-d", "--wait", "--wait-timeout", "100", "--remove-orphans")
+	if recreate && len(req.Sites) > 0 {
+		args = append(args, "--force-recreate")
+	}
 	logPath := filepath.Join(".hostkit", "deploy.log")
 	statusPath := filepath.Join(".hostkit", "stack_status")
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -236,74 +201,8 @@ func (e *Executor) writeStatus(path, status, timestamp string) {
 	_ = e.files.WriteFile(path, []byte(content), 0o600)
 }
 
-func renderComposeWithDomains(compose string, domains []string) (string, error) {
-	unique := make(map[string]struct{}, len(domains))
-	for _, domain := range domains {
-		if err := validateHostname(domain); err != nil {
-			return "", err
-		}
-		unique[domain] = struct{}{}
-	}
-	rules := make([]string, 0, len(unique))
-	for host := range unique {
-		rules = append(rules, fmt.Sprintf("Host(`%s`)", host))
-	}
-	sort.Strings(rules)
-	return renderComposeExtension(compose, "x-hostkit-domains", map[string][]string{"rules": rules})
-}
-
-func renderComposeExtension(compose, key string, value any) (string, error) {
-	decoder := yaml.NewDecoder(strings.NewReader(compose))
-	var document yaml.Node
-	if err := decoder.Decode(&document); err != nil {
-		return "", fmt.Errorf("decode compose: %w", err)
-	}
-	if len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
-		return "", fmt.Errorf("compose must contain a top-level mapping")
-	}
-	if err := decoder.Decode(&yaml.Node{}); err != io.EOF {
-		return "", fmt.Errorf("compose must contain a single YAML document")
-	}
-
-	root := document.Content[0]
-	var replacement yaml.Node
-	if err := replacement.Encode(value); err != nil {
-		return "", err
-	}
-	found := false
-	for i := 0; i < len(root.Content); i += 2 {
-		if root.Content[i].Value != key {
-			continue
-		}
-		if found {
-			return "", fmt.Errorf("duplicate compose key %q", key)
-		}
-		existing := root.Content[i+1]
-		replacement.Anchor = existing.Anchor
-		replacement.HeadComment = existing.HeadComment
-		replacement.LineComment = existing.LineComment
-		replacement.FootComment = existing.FootComment
-		*existing = replacement
-		found = true
-	}
-	if !found {
-		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, &replacement)
-	}
-
-	var result bytes.Buffer
-	encoder := yaml.NewEncoder(&result)
-	encoder.SetIndent(2)
-	if err := encoder.Encode(&document); err != nil {
-		return "", err
-	}
-	if err := encoder.Close(); err != nil {
-		return "", err
-	}
-	return result.String(), nil
-}
-
 func defaultComposeTemplate() string {
-	return "services:\n  web:\n    image: nginxinc/nginx-unprivileged:alpine\n"
+	return "services:\n  web:\n    image: " + siteNginxImage + "\n"
 }
 
 func (e *Executor) scaffoldTenantFiles(payload json.RawMessage) (string, error) {
