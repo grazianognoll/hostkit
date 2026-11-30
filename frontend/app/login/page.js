@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { AppShell } from "../../components/layout/app-shell";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
@@ -10,6 +11,7 @@ import { publicKeyForGet, serializeAssertionCredential } from "../../lib/webauth
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
 
 export default function LoginPage() {
+  const router = useRouter();
   const [form, setForm] = useState({
     username: "",
     password: "",
@@ -29,6 +31,11 @@ export default function LoginPage() {
       body: JSON.stringify(form)
     });
     const payload = await response.json();
+    if (response.status === 403 && payload.code === "mfa_enrollment_required") {
+      sessionStorage.setItem("hostkit_enrollment_csrf", payload.csrf_token);
+      router.replace("/mfa/totp");
+      return;
+    }
     if (!response.ok) {
       setResult(`Login failed: ${payload.error || "unknown error"}`);
       return;
@@ -39,6 +46,7 @@ export default function LoginPage() {
       return;
     }
 
+    sessionStorage.removeItem("hostkit_enrollment_csrf");
     setCsrfToken(payload.csrf_token || "");
     setResult(`Login success for ${payload.user.username}`);
   }
@@ -66,6 +74,7 @@ export default function LoginPage() {
         setResult(`Passkey login failed: ${finishPayload.error || "unknown error"}`);
         return;
       }
+      sessionStorage.removeItem("hostkit_enrollment_csrf");
       setCsrfToken(finishPayload.csrf_token || "");
       setResult(`Login success for ${finishPayload.user.username} via passkey`);
     } catch (error) {

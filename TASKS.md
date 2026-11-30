@@ -24,6 +24,8 @@ Status legend:
 ## Milestone 1 - Auth + Roles
 
 - [x] Implement password auth endpoints (`login`, `logout`)
+- [x] Use Argon2id for passwords and upgrade verified legacy hashes
+- [x] Require admin MFA by default, with restricted sessions for initial enrollment
 - [x] Implement secure session cookie handling
 - [x] Add CSRF protection for mutating routes
 - [x] Implement RBAC middleware (`admin`, `client`)

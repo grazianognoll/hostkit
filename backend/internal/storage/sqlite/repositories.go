@@ -38,6 +38,16 @@ func (r *userRepository) Update(ctx context.Context, user repository.User) (repo
 	return r.ByID(ctx, user.ID)
 }
 
+func (r *userRepository) UpdatePasswordHash(ctx context.Context, userID int64, previousHash, newHash string) (bool, error) {
+	result, err := r.db.ExecContext(ctx, `UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP
+ WHERE id = ? AND password_hash = ?`, newHash, userID, previousHash)
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count == 1, err
+}
+
 func (r *userRepository) ByID(ctx context.Context, id int64) (repository.User, error) {
 	row := r.db.QueryRowContext(ctx, `
 	SELECT id, tenant_id, role, username, password_hash, status, created_at, updated_at
@@ -222,6 +232,18 @@ func (r *authFactorRepository) ListByUserID(ctx context.Context, userID int64) (
 		out = append(out, factor)
 	}
 	return out, rows.Err()
+}
+
+func (r *authFactorRepository) EnableFirstTOTP(ctx context.Context, userID, factorID int64) (bool, error) {
+	result, err := r.db.ExecContext(ctx, `UPDATE auth_factors SET enabled = 1, updated_at = CURRENT_TIMESTAMP
+ WHERE id = ? AND user_id = ? AND type = 'totp'
+ AND NOT EXISTS (SELECT 1 FROM auth_factors WHERE user_id = ? AND enabled = 1 AND type IN ('totp', 'webauthn'))`,
+		factorID, userID, userID)
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count == 1, err
 }
 
 func (r *authFactorRepository) SetEnabled(ctx context.Context, id int64, enabled bool) error {
@@ -1501,7 +1523,14 @@ func (r *recoveryCodeRepository) ListUnusedByUserID(ctx context.Context, userID 
 }
 
 func (r *recoveryCodeRepository) MarkUsed(ctx context.Context, id int64) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE recovery_codes SET used = 1 WHERE id = ?`, id)
+	result, err := r.db.ExecContext(ctx, `UPDATE recovery_codes SET used = 1 WHERE id = ? AND used = 0`, id)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err == nil && count == 0 {
+		return sql.ErrNoRows
+	}
 	return err
 }
 

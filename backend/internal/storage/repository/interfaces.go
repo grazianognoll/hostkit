@@ -35,6 +35,7 @@ type Store interface {
 type UserRepository interface {
 	Create(context.Context, User) (User, error)
 	Update(context.Context, User) (User, error)
+	UpdatePasswordHash(ctx context.Context, userID int64, previousHash, newHash string) (bool, error)
 	ByID(context.Context, int64) (User, error)
 	ByUsername(context.Context, string) (User, error)
 	ListByTenantID(context.Context, int64) ([]User, error)
@@ -61,6 +62,7 @@ type AuthFactorRepository interface {
 	ByID(context.Context, int64) (AuthFactor, error)
 	ListByUserID(context.Context, int64) ([]AuthFactor, error)
 	SetEnabled(context.Context, int64, bool) error
+	EnableFirstTOTP(ctx context.Context, userID, factorID int64) (bool, error)
 }
 
 type SFTPSettingRepository interface {

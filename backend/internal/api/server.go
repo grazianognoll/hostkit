@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/mail"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -30,19 +31,23 @@ import (
 )
 
 const (
-	sessionCookieName = "hostkit_session"
-	csrfHeaderName    = "X-CSRF-Token"
+	sessionCookieName       = "hostkit_session"
+	csrfHeaderName          = "X-CSRF-Token"
+	enrollmentSessionPrefix = "enroll."
+	mfaSessionPrefix        = "mfa."
+	mfaEnrollmentRequired   = "mfa_enrollment_required"
 )
 
 type Config struct {
-	JobSecrets   *secretbox.Box
-	SessionTTL   time.Duration
-	CookieSecure bool
-	CookieDomain string
-	TOTPIssuer   string
-	MaxBodyBytes int64
-	LockWindow   time.Duration
-	MaxBadLogins int
+	JobSecrets      *secretbox.Box
+	SessionTTL      time.Duration
+	CookieSecure    bool
+	CookieDomain    string
+	TOTPIssuer      string
+	MaxBodyBytes    int64
+	LockWindow      time.Duration
+	MaxBadLogins    int
+	DisableAdminMFA bool
 
 	WebAuthnRPID        string
 	WebAuthnOrigin      string
@@ -106,6 +111,10 @@ func (u webAuthnUser) WebAuthnIcon() string {
 }
 
 func NewServer(store repository.Store, cfg Config) *Server {
+	switch os.Getenv("AUTH_REQUIRE_ADMIN_MFA") {
+	case "0", "false":
+		cfg.DisableAdminMFA = true
+	}
 	if cfg.SessionTTL == 0 {
 		cfg.SessionTTL = 24 * time.Hour
 	}
@@ -154,9 +163,9 @@ func NewServer(store repository.Store, cfg Config) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.handleHealth)
-	mux.HandleFunc("/api/auth/login", s.handleLogin)
-	mux.HandleFunc("/api/auth/login/passkey/finish", s.handlePasskeyLoginFinish)
-	mux.Handle("/api/auth/logout", s.withAuth(s.withCSRF(http.HandlerFunc(s.handleLogout))))
+	mux.Handle("/api/auth/login", s.withAuthBrowserOrigin(http.HandlerFunc(s.handleLogin)))
+	mux.Handle("/api/auth/login/passkey/finish", s.withAuthBrowserOrigin(http.HandlerFunc(s.handlePasskeyLoginFinish)))
+	mux.Handle("/api/auth/logout", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleLogout)))))
 	mux.Handle("/api/me", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMe), repository.RoleAdmin, repository.RoleClient)))
 	mux.Handle("/api/me/password", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMePassword), repository.RoleAdmin, repository.RoleClient))))
 	mux.Handle("/api/me/sftp/password", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSFTPPassword), repository.RoleClient))))
@@ -201,8 +210,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/me/mailcow/domains", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeMailcowDomains), repository.RoleClient))))
 	mux.Handle("/api/me/mailcow/mailboxes", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeMailcowMailboxes), repository.RoleClient))))
 	mux.Handle("/api/tenants/", s.withAuth(http.HandlerFunc(s.handleTenantProfile)))
-	mux.Handle("/api/auth/mfa/totp/enroll", s.withAuth(s.withCSRF(http.HandlerFunc(s.handleTOTPEnroll))))
-	mux.Handle("/api/auth/mfa/totp/verify", s.withAuth(s.withCSRF(http.HandlerFunc(s.handleTOTPVerify))))
+	mux.Handle("/api/auth/mfa/totp/enroll", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleTOTPEnroll)))))
+	mux.Handle("/api/auth/mfa/totp/verify", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleTOTPVerify)))))
 	mux.Handle("/api/auth/mfa/passkey/register/begin", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyRegisterBegin))))
 	mux.Handle("/api/auth/mfa/passkey/register/finish", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyRegisterFinish))))
 	return mux
@@ -260,11 +269,29 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 		return
 	}
-	if !auth.VerifyPassword(user.PasswordHash, req.Password) {
+	ok, needsRehash := auth.VerifyPassword(user.PasswordHash, req.Password)
+	if !ok {
 		s.limiter.RecordFailure(key, time.Now())
 		_ = s.audit(ctx, &user, "auth.login", "user:"+user.Username, "denied", `{"reason":"bad_password"}`)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 		return
+	}
+
+	if needsRehash {
+		hash, err := auth.HashPassword(req.Password)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "hash password failed"})
+			return
+		}
+		updated, err := s.store.Users().UpdatePasswordHash(ctx, user.ID, user.PasswordHash, hash)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update password hash failed"})
+			return
+		}
+		if !updated {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "password changed, retry login"})
+			return
+		}
 	}
 
 	factors, err := s.store.AuthFactors().ListByUserID(ctx, user.ID)
@@ -278,24 +305,38 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		passkeyEnabled = false
 	}
 	if !totpEnabled && !passkeyEnabled {
-		s.createSessionAndRespond(w, r, user, `{"mfa":false}`)
+		if user.Role == repository.RoleAdmin && !s.cfg.DisableAdminMFA {
+			s.createSessionAndRespond(w, r, user, enrollmentSessionPrefix, `{"mfa_enrollment_required":true}`)
+		} else {
+			s.createSessionAndRespond(w, r, user, "", `{"mfa":false}`)
+		}
 		s.limiter.RecordSuccess(key)
 		return
 	}
 
 	if totpEnabled && strings.TrimSpace(req.TOTPCode) != "" && hasValidTOTP(factors, req.TOTPCode) {
-		s.createSessionAndRespond(w, r, user, `{"mfa":"totp"}`)
+		s.createSessionAndRespond(w, r, user, mfaSessionPrefix, `{"mfa":"totp"}`)
 		s.limiter.RecordSuccess(key)
 		return
 	}
 
 	// Recovery code fallback for MFA
 	if (totpEnabled || passkeyEnabled) && strings.TrimSpace(req.RecoveryCode) != "" {
-		codes, _ := s.store.RecoveryCodes().ListUnusedByUserID(ctx, user.ID)
+		codes, err := s.store.RecoveryCodes().ListUnusedByUserID(ctx, user.ID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load recovery codes failed"})
+			return
+		}
 		for _, rc := range codes {
-			if auth.VerifyPassword(rc.CodeHash, req.RecoveryCode) {
-				_ = s.store.RecoveryCodes().MarkUsed(ctx, rc.ID)
-				s.createSessionAndRespond(w, r, user, `{"mfa":"recovery_code"}`)
+			if ok, _ := auth.VerifyPassword(rc.CodeHash, req.RecoveryCode); ok {
+				if err := s.store.RecoveryCodes().MarkUsed(ctx, rc.ID); err != nil {
+					if errors.Is(err, sql.ErrNoRows) {
+						continue
+					}
+					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "consume recovery code failed"})
+					return
+				}
+				s.createSessionAndRespond(w, r, user, mfaSessionPrefix, `{"mfa":"recovery_code"}`)
 				s.limiter.RecordSuccess(key)
 				return
 			}
@@ -376,7 +417,7 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	s.createSessionAndRespond(w, r, user, `{"mfa":"passkey"}`)
+	s.createSessionAndRespond(w, r, user, mfaSessionPrefix, `{"mfa":"passkey"}`)
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -1527,7 +1568,7 @@ func (s *Server) handleMePassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "new password must be at least 8 characters"})
 		return
 	}
-	if !auth.VerifyPassword(p.User.PasswordHash, req.CurrentPassword) {
+	if ok, _ := auth.VerifyPassword(p.User.PasswordHash, req.CurrentPassword); !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "current password is incorrect"})
 		return
 	}
@@ -1536,9 +1577,13 @@ func (s *Server) handleMePassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "hash password failed"})
 		return
 	}
-	p.User.PasswordHash = hash
-	if _, err := s.store.Users().Update(r.Context(), p.User); err != nil {
+	updated, err := s.store.Users().UpdatePasswordHash(r.Context(), p.User.ID, p.User.PasswordHash, hash)
+	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update password failed"})
+		return
+	}
+	if !updated {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "password changed, retry"})
 		return
 	}
 	_ = s.audit(r.Context(), &p.User, "me.password.change", "user:"+p.User.Username, "success", "{}")
@@ -1692,7 +1737,11 @@ func (s *Server) handleRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			codes = append(codes, code)
-			h, _ := auth.HashPassword(code)
+			h, err := auth.HashPassword(code)
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "hash recovery code failed"})
+				return
+			}
 			hashes = append(hashes, h)
 		}
 		if err := s.store.RecoveryCodes().CreateBatch(r.Context(), p.User.ID, hashes); err != nil {
@@ -2999,7 +3048,18 @@ func (s *Server) handleTOTPVerify(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid code"})
 		return
 	}
-	if err := s.store.AuthFactors().SetEnabled(r.Context(), factor.ID, true); err != nil {
+	if strings.HasPrefix(p.Session.TokenID, enrollmentSessionPrefix) {
+		enabled, err := s.store.AuthFactors().EnableFirstTOTP(r.Context(), p.User.ID, factor.ID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update factor"})
+			return
+		}
+		if !enabled {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "MFA already enrolled, sign in again"})
+			return
+		}
+		s.clearSessionCookie(w)
+	} else if err := s.store.AuthFactors().SetEnabled(r.Context(), factor.ID, true); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update factor"})
 		return
 	}
@@ -3093,6 +3153,25 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]string{"status": "enabled"})
 }
 
+// The frontend can be served on a different origin from the auth API.
+func (s *Server) withAuthBrowserOrigin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Origin")
+		w.Header().Set("Cache-Control", "no-store")
+		if r.Header.Get("Origin") == s.cfg.WebAuthnOrigin {
+			w.Header().Set("Access-Control-Allow-Origin", s.cfg.WebAuthnOrigin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") == http.MethodPost {
+				w.Header().Set("Access-Control-Allow-Methods", http.MethodPost)
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, "+csrfHeaderName)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *Server) withAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie(sessionCookieName)
@@ -3113,6 +3192,17 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 		user, err := s.store.Users().ByID(r.Context(), session.UserID)
 		if err != nil {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "session user not found"})
+			return
+		}
+		if strings.HasPrefix(session.TokenID, enrollmentSessionPrefix) {
+			switch r.URL.Path {
+			case "/api/auth/mfa/totp/enroll", "/api/auth/mfa/totp/verify", "/api/auth/logout":
+			default:
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "MFA enrollment required", "code": mfaEnrollmentRequired})
+				return
+			}
+		} else if user.Role == repository.RoleAdmin && !s.cfg.DisableAdminMFA && !strings.HasPrefix(session.TokenID, mfaSessionPrefix) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "sign in again to complete MFA"})
 			return
 		}
 		// Block suspended tenants
@@ -3216,7 +3306,7 @@ func (s *Server) audit(ctx context.Context, user *repository.User, action, targe
 	return err
 }
 
-func (s *Server) createSessionAndRespond(w http.ResponseWriter, r *http.Request, user repository.User, auditMetadata string) {
+func (s *Server) createSessionAndRespond(w http.ResponseWriter, r *http.Request, user repository.User, tokenPrefix, auditMetadata string) {
 	sessionToken, err := auth.NewToken(32)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "session token"})
@@ -3228,11 +3318,18 @@ func (s *Server) createSessionAndRespond(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
+	// Persist the authentication state as part of the opaque token ID.
+	sessionToken = tokenPrefix + sessionToken
+	ttl := s.cfg.SessionTTL
+	if tokenPrefix == enrollmentSessionPrefix {
+		ttl = min(ttl, 10*time.Minute)
+	}
+
 	session := repository.Session{
 		UserID:      user.ID,
 		TokenID:     sessionToken,
 		CSRFToken:   csrfToken,
-		ExpiresAt:   time.Now().UTC().Add(s.cfg.SessionTTL),
+		ExpiresAt:   time.Now().UTC().Add(ttl),
 		LastSeenAt:  time.Now().UTC(),
 		RemoteAddr:  clientIP(r),
 		UserAgent:   r.UserAgent(),
@@ -3245,6 +3342,12 @@ func (s *Server) createSessionAndRespond(w http.ResponseWriter, r *http.Request,
 
 	s.setSessionCookie(w, sessionToken, session.ExpiresAt)
 	_ = s.audit(r.Context(), &user, "auth.login", "user:"+user.Username, "success", auditMetadata)
+	if tokenPrefix == enrollmentSessionPrefix {
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": "MFA enrollment required", "code": mfaEnrollmentRequired, "csrf_token": csrfToken,
+		})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user": map[string]any{
 			"id":        user.ID,

@@ -69,8 +69,9 @@ All mutating infrastructure actions must execute as async jobs through the agent
 
 ### 6.1 Authentication and Sessions
 
-- Login with username + password
-- Optional MFA enrollment and verification:
+- Login with username and password using Argon2id. Upgrade verified legacy password hashes during sign-in.
+- Require MFA for admins by default. Admins without an enrolled factor receive a short-lived TOTP enrollment session and must sign in again after enrollment.
+- Support both MFA methods. Enrollment is optional for clients:
   - TOTP (Google Authenticator compatible)
   - WebAuthn passkeys
 - Logout and session invalidation

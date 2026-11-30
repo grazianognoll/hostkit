@@ -12,7 +12,7 @@ func TestSeedAdminFromEnvironment(t *testing.T) {
 	const password = "s3cret with ' quotes"
 	t.Setenv("HOSTKIT_TEST_ADMIN_PASSWORD", password)
 	hash, err := resolvePasswordHash("", "HOSTKIT_TEST_ADMIN_PASSWORD")
-	if err != nil || !auth.VerifyPassword(hash, password) {
+	if ok, needsRehash := auth.VerifyPassword(hash, password); err != nil || !ok || needsRehash {
 		t.Fatal("password hash does not verify", err)
 	}
 	for _, tc := range [][2]string{{"", ""}, {"", "HOSTKIT_TEST_UNSET"}, {"hash", "HOSTKIT_TEST_ADMIN_PASSWORD"}} {

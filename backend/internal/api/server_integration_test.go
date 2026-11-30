@@ -177,7 +177,7 @@ func TestAdminJobsCreateAndList(t *testing.T) {
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
 
-	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false, JobSecrets: jobTestKey(t)})
+	server := NewServer(store, Config{DisableAdminMFA: true, SessionTTL: time.Hour, CookieSecure: false, JobSecrets: jobTestKey(t)})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
 
@@ -566,7 +566,7 @@ func TestAdminCreateTenant(t *testing.T) {
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
 
-	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	server := NewServer(store, Config{DisableAdminMFA: true, SessionTTL: time.Hour, CookieSecure: false})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
 
@@ -646,7 +646,7 @@ func TestFeatureToggleCRUD(t *testing.T) {
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
 
-	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	server := NewServer(store, Config{DisableAdminMFA: true, SessionTTL: time.Hour, CookieSecure: false})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
 
@@ -696,7 +696,7 @@ func TestImpersonationStartStop(t *testing.T) {
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
 
-	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	server := NewServer(store, Config{DisableAdminMFA: true, SessionTTL: time.Hour, CookieSecure: false})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
 
@@ -776,7 +776,7 @@ func TestAdminAuditLogs(t *testing.T) {
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
 
-	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	server := NewServer(store, Config{DisableAdminMFA: true, SessionTTL: time.Hour, CookieSecure: false})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
 
@@ -1019,6 +1019,20 @@ func TestClientPasswordChange(t *testing.T) {
 	decodeBody(t, loginResp, &loginBody)
 	csrfToken, _ := loginBody["csrf_token"].(string)
 
+	// An authenticated client may still have a legacy hash when changing passwords.
+	execSQL(t, db, "UPDATE users SET password_hash = ? WHERE username = 'client1'", testLegacyClientHash)
+	badRequest := httptest.NewRequest(http.MethodPost, "/api/me/password", strings.NewReader(
+		`{"current_password":"wrong","new_password":"new-secure-pass-123"}`))
+	badRequest.Header.Set("X-CSRF-Token", csrfToken)
+	for _, cookie := range loginResp.Cookies() {
+		badRequest.AddCookie(cookie)
+	}
+	denied := httptest.NewRecorder()
+	server.Handler().ServeHTTP(denied, badRequest)
+	if denied.Code != http.StatusUnauthorized {
+		t.Fatalf("password change accepted wrong current password: %d", denied.Code)
+	}
+
 	// Change password
 	changeReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/password", bytes.NewReader([]byte(`{"current_password":"secret-client1","new_password":"new-secure-pass-123"}`)))
 	changeReq.Header.Set("Content-Type", "application/json")
@@ -1031,6 +1045,14 @@ func TestClientPasswordChange(t *testing.T) {
 	if changeResp.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(changeResp.Body)
 		t.Fatalf("expected 200, got %d body=%s", changeResp.StatusCode, string(raw))
+	}
+
+	user, err := store.Users().ByUsername(t.Context(), "client1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, rehash := auth.VerifyPassword(user.PasswordHash, "new-secure-pass-123"); !ok || rehash {
+		t.Fatalf("changed password verification = %t, %t", ok, rehash)
 	}
 
 	// Verify new password works
@@ -1051,7 +1073,7 @@ func TestAdminPasswordResetFlow(t *testing.T) {
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
 
-	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	server := NewServer(store, Config{DisableAdminMFA: true, SessionTTL: time.Hour, CookieSecure: false})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
 
@@ -1117,7 +1139,7 @@ func TestTenantSuspension(t *testing.T) {
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
 
-	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	server := NewServer(store, Config{DisableAdminMFA: true, SessionTTL: time.Hour, CookieSecure: false})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
 

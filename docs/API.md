@@ -22,10 +22,21 @@ Login with username/password, optional TOTP.
 {"user": {"id": 1, "role": "admin", "username": "admin"}, "csrf_token": "..."}
 ```
 
-**Response (200, MFA required):**
+**Response (401, TOTP or recovery code required)**
+
 ```json
-{"mfa_required": true, "methods": ["totp"]}
+{"mfa_required": true, "methods": ["totp", "recovery_code"]}
 ```
+
+Passkey challenges return 200 with `mfa_required`, `methods: ["passkey"]`, `mfa_ticket`, and `passkey_options`.
+
+**Response (403, admin enrollment required)**
+
+```json
+{"error": "MFA enrollment required", "code": "mfa_enrollment_required", "csrf_token": "..."}
+```
+
+The response sets a session cookie valid for up to 10 minutes. Use it with the returned `X-CSRF-Token` for TOTP enrollment, TOTP verification, or logout. After confirming enrollment, make a fresh login request with the password and a TOTP code.
 
 ### POST /api/auth/login/passkey/finish
 Complete WebAuthn login assertion.
