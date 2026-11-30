@@ -881,7 +881,16 @@ func TestMailcowDomainAndMailboxCRUD(t *testing.T) {
 	// Enable mailcow feature for tenant 1
 	execSQL(t, db, `INSERT INTO feature_toggles (tenant_id, feature_name, enabled) VALUES (1, 'mailcow', 1)`)
 
-	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false, JobSecrets: jobTestKey(t)})
+	execSQL(t, db, `INSERT INTO sites (id, tenant_id, name, path) VALUES (21, 1, 'Mail', '/mail'), (22, 2, 'Foreign', '/foreign')`)
+	execSQL(t, db, `INSERT INTO domains (site_id, hostname, verified, verification_status) VALUES (21, 'test.example.com', TRUE, 'verified'), (22, 'foreign.example.com', TRUE, 'verified')`)
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Agent-Signature") == "" {
+			t.Error("missing agent signature")
+		}
+		_, _ = io.WriteString(w, `{"status":"ok","output":"confirmed"}`)
+	}))
+	t.Cleanup(agent.Close)
+	server := NewServer(store, Config{AgentClient: agentclient.New(agent.URL, "key"), SessionTTL: time.Hour, CookieSecure: false, JobSecrets: jobTestKey(t)})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
 
@@ -896,6 +905,43 @@ func TestMailcowDomainAndMailboxCRUD(t *testing.T) {
 	var loginBody map[string]any
 	decodeBody(t, loginResp, &loginBody)
 	csrfToken, _ := loginBody["csrf_token"].(string)
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{"domain_name":"unverified.example.com"}`, http.StatusForbidden},
+		{`{"domain_name":"foreign.example.com"}`, http.StatusForbidden},
+		{`{"domain_name":"unverified.example.com","ownership_override":true}`, http.StatusBadRequest},
+	} {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/me/mailcow/domains", strings.NewReader(tc.body))
+		req.Header.Set("X-CSRF-Token", csrfToken)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Fatalf("%s got %d want %d", tc.body, resp.StatusCode, tc.want)
+		}
+	}
+	execSQL(t, db, `INSERT INTO mailcow_domains (id, tenant_id, domain_name) VALUES (42, 2, 'foreign.example.com');
+		INSERT INTO mailcow_mailboxes (id, tenant_id, mailcow_domain_id, local_part) VALUES (42, 2, 42, 'foreign');`)
+	for _, tc := range []struct{ method, path, body string }{
+		{"POST", "/api/me/mailcow/dns?domain_id=42", `{"publish":true}`},
+		{"PATCH", "/api/me/mailcow/domains?domain_id=42", `{"dns_provider":"manual"}`},
+		{"GET", "/api/me/mailcow/usage?mailbox_id=42", ""},
+	} {
+		req, _ := http.NewRequest(tc.method, ts.URL+tc.path, strings.NewReader(tc.body))
+		req.Header.Set("X-CSRF-Token", csrfToken)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s returned %d", tc.path, resp.StatusCode)
+		}
+	}
 
 	// Create mailcow domain
 	invalidDomainReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/mailcow/domains", bytes.NewReader([]byte(`{"domain_name":"example.test\ninvalid"}`)))
@@ -913,7 +959,7 @@ func TestMailcowDomainAndMailboxCRUD(t *testing.T) {
 		t.Fatalf("expected 400 for invalid domain, got %d", invalidDomainResp.StatusCode)
 	}
 
-	createDomainReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/mailcow/domains", bytes.NewReader([]byte(`{"domain_name":"Test.Example.COM"}`)))
+	createDomainReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/mailcow/domains", bytes.NewReader([]byte(`{"domain_name":"Test.Example.COM","quota_mb":99999}`)))
 	createDomainReq.Header.Set("Content-Type", "application/json")
 	createDomainReq.Header.Set("X-CSRF-Token", csrfToken)
 	createDomainResp, err := client.Do(createDomainReq)
@@ -943,9 +989,21 @@ func TestMailcowDomainAndMailboxCRUD(t *testing.T) {
 		t.Fatalf("expected 1 domain, got %d", len(domains))
 	}
 
+	if domains[0].(map[string]any)["MailcowActive"] != false || domains[0].(map[string]any)["QuotaMB"] != float64(1024) {
+		t.Fatalf("domain activated before confirmation or quota bypassed: %#v", domains[0])
+	}
+	worker := jobs.NewWorker(store, server.cfg.AgentClient, slog.Default(), server.cfg.JobSecrets)
+	if err := worker.ProcessOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	confirmed, err := store.MailcowDomains().ByID(context.Background(), domainID)
+	if err != nil || !confirmed.MailcowActive {
+		t.Fatalf("not confirmed: %+v %v", confirmed, err)
+	}
+
 	// Create mailbox
 	createMbReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/mailcow/mailboxes", bytes.NewReader([]byte(
-		`{"mailcow_domain_id":`+strconv.FormatInt(domainID, 10)+`,"local_part":"admin","display_name":"Admin","password":"securepass123"}`,
+		`{"mailcow_domain_id":`+strconv.FormatInt(domainID, 10)+`,"local_part":"admin","display_name":"Admin","password":"securepass123","quota_mb":99999}`,
 	)))
 	createMbReq.Header.Set("Content-Type", "application/json")
 	createMbReq.Header.Set("X-CSRF-Token", csrfToken)
@@ -967,7 +1025,7 @@ func TestMailcowDomainAndMailboxCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(queued.Payload, "securepass123") || !strings.Contains(queued.Payload, `"password":"enc:v1:`) {
+	if !strings.Contains(queued.Payload, `"quota_mb":256`) || strings.Contains(queued.Payload, "securepass123") || !strings.Contains(queued.Payload, `"password":"enc:v1:`) {
 		t.Fatal("mailbox job did not persist an encrypted password")
 	}
 
@@ -1499,13 +1557,17 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		tenant_id INTEGER NOT NULL,
 		domain_name TEXT NOT NULL UNIQUE,
 		mailcow_active INTEGER NOT NULL DEFAULT 1,
+ dns_provider TEXT NOT NULL DEFAULT 'manual',
+ dns_token TEXT NOT NULL DEFAULT '',
+ ownership_override INTEGER NOT NULL DEFAULT 0,
 		max_mailboxes INTEGER NOT NULL DEFAULT 10,
 		max_aliases INTEGER NOT NULL DEFAULT 50,
 		quota_mb INTEGER NOT NULL DEFAULT 1024,
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
-	CREATE TABLE password_reset_tokens (
+	CREATE TABLE mailcow_managed_aliases (domain_id INTEGER, source TEXT, mailcow_id INTEGER);
+ CREATE TABLE password_reset_tokens (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		user_id INTEGER NOT NULL,
 		token TEXT NOT NULL UNIQUE,

@@ -42,6 +42,10 @@ func (w *Worker) suspensionInput(ctx context.Context, tenant repository.Tenant, 
 	inventory := make([]serviceDomain, 0, len(domains))
 	byID := make(map[int64]int, len(domains))
 	for _, domain := range domains {
+		if !domain.MailcowActive {
+			byID[domain.ID] = -1
+			continue
+		}
 		byID[domain.ID] = len(inventory)
 		inventory = append(inventory, serviceDomain{Name: domain.DomainName, Active: domain.MailcowActive})
 	}
@@ -49,6 +53,9 @@ func (w *Worker) suspensionInput(ctx context.Context, tenant repository.Tenant, 
 		i, ok := byID[box.MailcowDomainID]
 		if !ok || box.TenantID != tenant.ID {
 			return nil, "", fmt.Errorf("mailbox has inconsistent tenant ownership")
+		}
+		if i < 0 {
+			continue
 		}
 		domain := &inventory[i]
 		domain.Mailboxes = append(domain.Mailboxes, serviceMailbox{Address: box.LocalPart + "@" + domain.Name, Active: box.Active})

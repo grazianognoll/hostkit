@@ -30,12 +30,11 @@ type Worker struct {
 type routeConfirmation struct{ id, revision int64 }
 
 type JobPayload struct {
-	routing            []routeConfirmation
-	Database           *DatabaseTarget `json:"managed_database,omitempty"`
-	Action             string          `json:"action"`
-	Input              json.RawMessage `json:"input"`
-	SealedSecrets      bool            `json:"encrypted_fields,omitempty"`
-	MailDomainToDelete string          `json:"mail_domain_to_delete,omitempty"`
+	routing       []routeConfirmation
+	Database      *DatabaseTarget `json:"managed_database,omitempty"`
+	Action        string          `json:"action"`
+	Input         json.RawMessage `json:"input"`
+	SealedSecrets bool            `json:"encrypted_fields,omitempty"`
 }
 
 func NewWorker(store repository.Store, defaultAgent *agentclient.Client, logger *slog.Logger, secrets *secretbox.Box) *Worker {
@@ -73,7 +72,7 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	}
 
 	switch payload.Action {
-	case "mysql_grant", "mysql_revoke", "mysql_set_remote", "postgres_grant", "postgres_revoke":
+	case "mailcow_add_domain", "mailcow_delete_domain", "mailcow_sync_aliases", "mailcow_add_mailbox", "mailcow_edit_mailbox", "mailcow_delete_mailbox", "mysql_grant", "mysql_revoke", "mysql_set_remote", "postgres_grant", "postgres_revoke":
 		if job.TenantID == nil {
 			break
 		}
@@ -113,6 +112,17 @@ func (w *Worker) process(ctx context.Context, job repository.Job, payload JobPay
 	if err != nil {
 		return nil, w.finish(ctx, job, repository.JobFailed, "unable to decrypt job payload")
 	}
+	if payload.Action == "mailcow_add_domain" {
+		var domainInput struct {
+			Domain string `json:"domain"`
+		}
+		if json.Unmarshal(input, &domainInput) == nil {
+			domain, loadErr := w.store.MailcowDomains().ByDomainName(callCtx, domainInput.Domain)
+			if loadErr == nil && domain.TenantID == tenant.ID && domain.MailcowActive {
+				return nil, w.finish(ctx, job, repository.JobSucceeded, "mail domain already provisioned")
+			}
+		}
+	}
 	var serviceStatus string
 	if payload.Action == "set_tenant_suspension" {
 		if tenant.ServiceStatusJobID > job.ID {
@@ -143,6 +153,15 @@ func (w *Worker) process(ctx context.Context, job repository.Job, payload JobPay
 			return w.handleFailure(ctx, job, "agent did not confirm the site operation")
 		}
 		if err := w.confirmSiteOperation(ctx, tenant.ID, payload); err != nil {
+			return w.handleFailure(ctx, job, err.Error())
+		}
+	}
+	switch payload.Action {
+	case "mailcow_add_domain", "mailcow_delete_domain", "mailcow_sync_aliases", "mailcow_delete_mailbox":
+		if result.Status != "ok" {
+			return w.handleFailure(ctx, job, "agent did not confirm the mail operation")
+		}
+		if err := w.confirmMailOperation(ctx, tenant.ID, payload, result.Output); err != nil {
 			return w.handleFailure(ctx, job, err.Error())
 		}
 	}

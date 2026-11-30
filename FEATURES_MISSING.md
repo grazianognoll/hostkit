@@ -21,6 +21,9 @@ Current state: ~85% to v1.0.0. Architecture, security model, and core flows are 
 
 ## P2 — Operational
 
+- [x] **Mailcow operations** — Verified domains, agent-confirmed provisioning, alias ownership tracking, quota caps and live usage, DNS publishing through Cloudflare, manual DNS instructions and verification, and admin mail health. See [Email hosting](docs/EMAIL.md).
+- [ ] **Mail delivery probes and managed recovery** — The health check covers Mailcow status and SMTP/IMAP TCP reachability. Live delivery tests and backup/restore are operator-run.
+
 - [x] **SSL/TLS certificate management** — Traefik issues and renews certificates for active, verified site domains. See [Website hosting](docs/WEBSITES.md).
 - [x] **Website runtimes** — The panel deploys static, PHP-FPM, and Node.js sites from tenant SFTP webroots.
 - [x] **Website domain ownership** — Per-claim DNS TXT tokens, scheduled and on-demand verification, administrator approvals, and separate public DNS pointing status.

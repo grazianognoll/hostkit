@@ -175,9 +175,11 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 
 func (w *Worker) scopeMailJob(ctx context.Context, tenantID int64, payload *JobPayload) error {
 	var input struct {
-		Domain  string            `json:"domain"`
-		Mailbox string            `json:"mailbox"`
-		Aliases []json.RawMessage `json:"aliases"`
+		Domain    string            `json:"domain"`
+		DomainID  int64             `json:"domain_id"`
+		MailboxID int64             `json:"mailbox_id"`
+		Mailbox   string            `json:"mailbox"`
+		Aliases   []json.RawMessage `json:"aliases"`
 	}
 	if err := json.Unmarshal(payload.Input, &input); err != nil {
 		return err
@@ -187,20 +189,87 @@ func (w *Worker) scopeMailJob(ctx context.Context, tenantID int64, payload *JobP
 	}
 	legacyMailbox := input.Domain == "" && (payload.Action == "mailcow_edit_mailbox" || payload.Action == "mailcow_delete_mailbox")
 	if legacyMailbox {
-		_, domain, ok := strings.Cut(input.Mailbox, "@")
-		if !ok || domain == "" {
-			return fmt.Errorf("mailcow mailbox domain is required")
-		}
-		input.Domain = domain
+		_, input.Domain, _ = strings.Cut(input.Mailbox, "@")
 	}
-
-	domain, err := w.store.MailcowDomains().ByDomainName(ctx, input.Domain)
-	// The API checks ownership before deleting the row and enqueuing the job.
-	if payload.Action == "mailcow_delete_domain" && input.Domain != "" && input.Domain == payload.MailDomainToDelete && errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil || domain.TenantID != tenantID {
+	repo := w.store.MailcowDomains()
+	domain, err := repo.ByDomainName(ctx, input.Domain)
+	if err != nil || domain.TenantID != tenantID || (input.DomainID != 0 && input.DomainID != domain.ID) {
 		return fmt.Errorf("mailcow domain does not belong to job tenant")
+	}
+	switch payload.Action {
+	case "mailcow_add_domain":
+		if !domain.OwnershipOverride && !domain.MailcowActive {
+			verified, err := repo.VerifiedOwnership(ctx, tenantID, domain.DomainName)
+			if err != nil || !verified {
+				return fmt.Errorf("mail domain ownership was not verified")
+			}
+		}
+		toggles, err := w.store.FeatureToggles().ListByTenantID(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		quota := 256
+		for _, toggle := range toggles {
+			if toggle.FeatureName == "mailcow_mailbox_quota_mb" && toggle.Enabled && toggle.LimitValue != nil {
+				quota = int(*toggle.LimitValue)
+			}
+		}
+		if quota <= 0 || domain.QuotaMB <= 0 {
+			return fmt.Errorf("mail quota is disabled")
+		}
+		payload.Input, err = json.Marshal(map[string]any{
+			"domain": domain.DomainName, "domain_id": domain.ID, "quota_mb": domain.QuotaMB,
+			"mailbox_quota_mb": min(quota, domain.QuotaMB), "max_mailboxes": domain.MaxMailboxes, "max_aliases": domain.MaxAliases,
+		})
+		return err
+	case "mailcow_delete_domain":
+		if !domain.MailcowActive || input.DomainID != domain.ID {
+			return fmt.Errorf("mail domain is not an active deletion target")
+		}
+		managed, err := repo.ManagedAliases(ctx, domain.ID)
+		if err != nil {
+			return err
+		}
+		payload.Input, err = json.Marshal(map[string]any{"domain": domain.DomainName, "managed_aliases": managed})
+		return err
+	case "mailcow_sync_aliases":
+		if !domain.MailcowActive {
+			return fmt.Errorf("mail domain provisioning is pending")
+		}
+		payload.Input, err = w.scopeAliasSync(ctx, domain)
+		return err
+	case "mailcow_add_mailbox", "mailcow_edit_mailbox", "mailcow_delete_mailbox":
+		if !domain.MailcowActive {
+			return fmt.Errorf("mail domain provisioning is pending")
+		}
+		if input.MailboxID > 0 {
+			box, err := w.store.MailcowMailboxes().ByID(ctx, input.MailboxID)
+			if err != nil || box.TenantID != tenantID || box.MailcowDomainID != domain.ID {
+				return fmt.Errorf("mailbox does not belong to job tenant")
+			}
+			fields := map[string]json.RawMessage{}
+			if err := json.Unmarshal(payload.Input, &fields); err != nil {
+				return err
+			}
+			set := func(key string, value any) {
+				for supplied := range fields {
+					if strings.EqualFold(supplied, key) {
+						delete(fields, supplied)
+					}
+				}
+				fields[key], _ = json.Marshal(value)
+			}
+			set("domain", domain.DomainName)
+			set("mailbox", box.LocalPart+"@"+domain.DomainName)
+			set("local_part", box.LocalPart)
+			set("name", box.DisplayName)
+			set("active", box.Active)
+			set("quota_mb", box.QuotaMB)
+			payload.Input, err = json.Marshal(fields)
+			return err
+		}
+	default:
+		return fmt.Errorf("unsupported mail job")
 	}
 	if legacyMailbox {
 		var fields map[string]json.RawMessage
@@ -209,9 +278,8 @@ func (w *Worker) scopeMailJob(ctx context.Context, tenantID int64, payload *JobP
 		}
 		fields["domain"], _ = json.Marshal(domain.DomainName)
 		payload.Input, err = json.Marshal(fields)
-		return err
 	}
-	return nil
+	return err
 }
 
 // Require managed ownership where the action operates on stored resources.

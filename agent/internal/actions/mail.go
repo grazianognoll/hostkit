@@ -1,0 +1,377 @@
+package actions
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/emanuele/hostkit/agent/internal/mailcow"
+)
+
+type MailBackend interface {
+	AddDomain(context.Context, mailcow.AddDomainRequest) error
+	GetDomain(context.Context, string) (map[string]any, error)
+	EditDomain(context.Context, mailcow.EditDomainRequest) error
+	DeleteDomain(context.Context, string) error
+	AddMailbox(context.Context, mailcow.AddMailboxRequest) error
+	EditMailbox(context.Context, mailcow.EditMailboxRequest) error
+	DeleteMailbox(context.Context, string) error
+	GetAliases(context.Context, string) ([]mailcow.Alias, error)
+	AddAlias(context.Context, mailcow.AddAliasRequest) (int, error)
+	EditAlias(context.Context, mailcow.EditAliasRequest) error
+	DeleteAlias(context.Context, []string) error
+	Health(context.Context, string) mailcow.Health
+	EnsureDKIM(context.Context, string) (mailcow.DKIM, error)
+	MailboxUsage(context.Context, string) (mailcow.MailboxUsage, error)
+}
+
+func (e *Executor) executeMail(ctx context.Context, action string, payload json.RawMessage) (string, error) {
+	switch action {
+	case ActionMailcowAddDomain:
+		return e.mailcowAddDomain(ctx, payload)
+	case ActionMailcowDeleteDomain:
+		return e.mailcowDeleteDomain(ctx, payload)
+	case ActionMailcowAddMailbox:
+		return e.mailcowAddMailbox(ctx, payload)
+	case ActionMailcowEditMailbox:
+		return e.mailcowEditMailbox(ctx, payload)
+	case ActionMailcowDeleteMailbox:
+		return e.mailcowDeleteMailbox(ctx, payload)
+	case ActionMailcowSyncAliases:
+		return e.mailcowSyncAliases(ctx, payload)
+	default:
+		return e.inspectMail(ctx, action, payload)
+	}
+}
+
+func (e *Executor) inspectMail(ctx context.Context, action string, payload json.RawMessage) (string, error) {
+	if err := e.requireMailcow(); err != nil {
+		if action == ActionMailcowHealth {
+			raw, _ := json.Marshal(mailcow.Health{Checks: map[string]string{"configuration": err.Error()}})
+			return string(raw), nil
+		}
+		return "", err
+	}
+	var input struct {
+		Domain  string `json:"domain"`
+		Mailbox string `json:"mailbox"`
+	}
+	var result any
+	var err error
+	switch action {
+	case ActionMailcowHealth:
+		host := os.Getenv("HOSTKIT_MAIL_HOST")
+		if validateHostname(host) != nil {
+			raw, _ := json.Marshal(mailcow.Health{Checks: map[string]string{"configuration": "invalid HOSTKIT_MAIL_HOST"}})
+			return string(raw), nil
+		}
+		result = e.mailcow.Health(ctx, host)
+	case ActionMailcowDKIM:
+		if err := json.Unmarshal(payload, &input); err != nil {
+			return "", err
+		}
+		remote, err := e.mailcow.GetDomain(ctx, input.Domain)
+		if err != nil {
+			return "", err
+		}
+		if remote["domain_name"] != input.Domain {
+			return "", fmt.Errorf("DKIM requires an existing Mailcow domain")
+		}
+		result, err = e.mailcow.EnsureDKIM(ctx, input.Domain)
+		if err != nil {
+			return "", err
+		}
+	case ActionMailcowUsage:
+		if err := json.Unmarshal(payload, &input); err != nil {
+			return "", err
+		}
+		if err := validateMailboxAddress(input.Mailbox); err != nil {
+			return "", err
+		}
+		result, err = e.mailcow.MailboxUsage(ctx, input.Mailbox)
+	}
+	if err != nil {
+		return "", err
+	}
+	output, err := json.Marshal(result)
+	return string(output), err
+}
+
+func (e *Executor) requireMailcow() error {
+	if e.mailcow == nil {
+		return fmt.Errorf("Mailcow requires an HTTPS MAILCOW_URL and MAILCOW_API_KEY")
+	}
+	return nil
+}
+
+func (e *Executor) mailcowAddDomain(ctx context.Context, payload json.RawMessage) (string, error) {
+	if err := e.requireMailcow(); err != nil {
+		return "", err
+	}
+	var req struct {
+		Domain         string `json:"domain"`
+		MaxMailboxes   int    `json:"max_mailboxes"`
+		MaxAliases     int    `json:"max_aliases"`
+		QuotaMB        int    `json:"quota_mb"`
+		MailboxQuotaMB int    `json:"mailbox_quota_mb"`
+		DomainID       int64  `json:"domain_id"`
+	}
+	if err := json.Unmarshal(payload, &req); err != nil {
+		return "", err
+	}
+	if err := validateHostname(req.Domain); err != nil {
+		return "", err
+	}
+	if req.DomainID <= 0 || req.MaxMailboxes <= 0 || req.MaxAliases < 0 || req.QuotaMB <= 0 ||
+		req.MailboxQuotaMB <= 0 || req.MailboxQuotaMB > req.QuotaMB {
+		return "", fmt.Errorf("invalid domain reservation or quota")
+	}
+	description := fmt.Sprintf("HostKit domain %d", req.DomainID)
+	existing, err := e.mailcow.GetDomain(ctx, req.Domain)
+	if err != nil {
+		return "", err
+	}
+	if existing == nil {
+		return "", fmt.Errorf("invalid Mailcow domain response")
+	}
+	if len(existing) != 0 {
+		if existing["description"] == description && existing["domain_name"] == req.Domain {
+			return "mailcow domain already provisioned", nil
+		}
+		return "", fmt.Errorf("domain already exists in Mailcow")
+	}
+	err = e.mailcow.AddDomain(ctx, mailcow.AddDomainRequest{
+		Domain: req.Domain, Description: description, MaxMailboxes: req.MaxMailboxes, MaxAliases: req.MaxAliases,
+		DefQuota: min(256, req.MailboxQuotaMB), MaxQuota: req.MailboxQuotaMB, Quota: req.QuotaMB, Active: 1,
+	})
+	if err != nil {
+		return "", fmt.Errorf("mailcow add domain: %w", err)
+	}
+	return fmt.Sprintf("mailcow domain %s added", req.Domain), nil
+}
+
+func (e *Executor) mailcowDeleteDomain(ctx context.Context, payload json.RawMessage) (string, error) {
+	if err := e.requireMailcow(); err != nil {
+		return "", err
+	}
+	var req struct {
+		Domain  string         `json:"domain"`
+		Managed map[string]int `json:"managed_aliases"`
+	}
+	if err := json.Unmarshal(payload, &req); err != nil {
+		return "", err
+	}
+	if err := validateHostname(req.Domain); err != nil {
+		return "", err
+	}
+	remote, err := e.mailcow.GetDomain(ctx, req.Domain)
+	if err != nil {
+		return "", err
+	}
+	if remote != nil && len(remote) == 0 {
+		return "mailcow domain already removed", nil
+	}
+	if remote["domain_name"] != req.Domain {
+		return "", fmt.Errorf("Mailcow returned an unexpected domain")
+	}
+	aliases, err := e.mailcow.GetAliases(ctx, req.Domain)
+	if err != nil {
+		return "", err
+	}
+	for _, alias := range aliases {
+		if addressInDomain(alias.Address, req.Domain, true) && (alias.ID <= 0 || req.Managed[strings.ToLower(alias.Address)] != alias.ID) {
+			return "", fmt.Errorf("mail domain has aliases managed outside HostKit")
+		}
+	}
+	if err := e.mailcow.DeleteDomain(ctx, req.Domain); err != nil {
+		return "", fmt.Errorf("mailcow delete domain: %w", err)
+	}
+	return fmt.Sprintf("mailcow domain %s deleted", req.Domain), nil
+}
+
+func (e *Executor) mailcowAddMailbox(ctx context.Context, payload json.RawMessage) (string, error) {
+	if err := e.requireMailcow(); err != nil {
+		return "", err
+	}
+	var req struct {
+		LocalPart string `json:"local_part"`
+		Domain    string `json:"domain"`
+		Name      string `json:"name"`
+		Password  string `json:"password"`
+		QuotaMB   int    `json:"quota_mb"`
+		Active    *bool  `json:"active"`
+	}
+	if err := json.Unmarshal(payload, &req); err != nil {
+		return "", err
+	}
+	if validateMailboxAddress(req.LocalPart+"@"+req.Domain) != nil || req.Password == "" || req.QuotaMB <= 0 {
+		return "", fmt.Errorf("valid local part, password and quota are required")
+	}
+	active := 1
+	if req.Active != nil && !*req.Active {
+		active = 0
+	}
+	if err := e.mailcow.AddMailbox(ctx, mailcow.AddMailboxRequest{
+		LocalPart: req.LocalPart, Domain: req.Domain, Name: req.Name, Password: req.Password, Quota: req.QuotaMB, Active: active,
+	}); err != nil {
+		return "", fmt.Errorf("mailcow add mailbox: %w", err)
+	}
+	return fmt.Sprintf("mailcow mailbox %s@%s created", req.LocalPart, req.Domain), nil
+}
+
+func (e *Executor) mailcowEditMailbox(ctx context.Context, payload json.RawMessage) (string, error) {
+	if err := e.requireMailcow(); err != nil {
+		return "", err
+	}
+	var req struct {
+		Mailbox string `json:"mailbox"`
+		Name    string `json:"name"`
+		QuotaMB *int   `json:"quota_mb"`
+		Active  *bool  `json:"active"`
+	}
+	if err := json.Unmarshal(payload, &req); err != nil {
+		return "", err
+	}
+	if err := validateMailboxAddress(req.Mailbox); err != nil {
+		return "", err
+	}
+	attr := map[string]any{}
+	if req.Name != "" {
+		attr["name"] = req.Name
+	}
+	if req.QuotaMB != nil {
+		if *req.QuotaMB <= 0 {
+			return "", fmt.Errorf("invalid mailbox quota")
+		}
+		attr["quota"] = *req.QuotaMB
+	}
+	if req.Active != nil {
+		attr["active"] = 0
+		if *req.Active {
+			attr["active"] = 1
+		}
+	}
+	if len(attr) == 0 {
+		return "no changes", nil
+	}
+	if err := e.mailcow.EditMailbox(ctx, mailcow.EditMailboxRequest{Items: []string{req.Mailbox}, Attr: attr}); err != nil {
+		return "", fmt.Errorf("mailcow edit mailbox: %w", err)
+	}
+	return fmt.Sprintf("mailcow mailbox %s updated", req.Mailbox), nil
+}
+
+func (e *Executor) mailcowDeleteMailbox(ctx context.Context, payload json.RawMessage) (string, error) {
+	if err := e.requireMailcow(); err != nil {
+		return "", err
+	}
+	var req struct {
+		Mailbox string `json:"mailbox"`
+	}
+	if err := json.Unmarshal(payload, &req); err != nil {
+		return "", err
+	}
+	if err := validateMailboxAddress(req.Mailbox); err != nil {
+		return "", err
+	}
+	if err := e.mailcow.DeleteMailbox(ctx, req.Mailbox); err != nil {
+		return "", fmt.Errorf("mailcow delete mailbox: %w", err)
+	}
+	return fmt.Sprintf("mailcow mailbox %s deleted", req.Mailbox), nil
+}
+
+func (e *Executor) mailcowSyncAliases(ctx context.Context, payload json.RawMessage) (string, error) {
+	var req struct {
+		Domain  string         `json:"domain"`
+		Managed map[string]int `json:"managed_aliases"`
+		Aliases []struct {
+			Source      string `json:"source"`
+			Destination string `json:"destination"`
+			Active      bool   `json:"active"`
+		} `json:"aliases"`
+	}
+	if err := json.Unmarshal(payload, &req); err != nil {
+		return "", err
+	}
+	if req.Domain == "none" && len(req.Aliases) == 0 {
+		return `{"managed_aliases":{}}`, nil
+	}
+	if err := e.requireMailcow(); err != nil {
+		return "", err
+	}
+	desired := make(map[string]mailcow.AddAliasRequest)
+	for _, alias := range req.Aliases {
+		for _, destination := range strings.Split(alias.Destination, ",") {
+			if err := validateMailHostname(destination); err != nil {
+				return "", err
+			}
+		}
+		active := 0
+		if alias.Active {
+			active = 1
+		}
+		source := strings.ToLower(alias.Source)
+		if _, duplicate := desired[source]; duplicate {
+			return "", fmt.Errorf("duplicate alias source")
+		}
+		desired[source] = mailcow.AddAliasRequest{Address: source, GoTo: alias.Destination, Active: active}
+	}
+	current, err := e.mailcow.GetAliases(ctx, req.Domain)
+	if err != nil {
+		return "", err
+	}
+	existing := make(map[string]mailcow.Alias)
+	owned := make(map[string]int)
+	var failures []string
+	for _, alias := range current {
+		if !addressInDomain(alias.Address, req.Domain, true) || alias.ID <= 0 {
+			continue
+		}
+		source := strings.ToLower(alias.Address)
+		if other, duplicate := existing[source]; duplicate && other.ID != alias.ID {
+			return "", fmt.Errorf("ambiguous alias source in Mailcow")
+		}
+		existing[source] = alias
+		if req.Managed[source] == alias.ID {
+			owned[source] = alias.ID
+		}
+	}
+	for source, id := range owned {
+		if _, keep := desired[source]; keep {
+			continue
+		}
+		if err := e.mailcow.DeleteAlias(ctx, []string{strconv.Itoa(id)}); err != nil {
+			failures = append(failures, fmt.Sprintf("delete %s: %v", source, err))
+		} else {
+			delete(owned, source)
+		}
+	}
+	for source, want := range desired {
+		if alias, found := existing[source]; found {
+			if owned[source] != alias.ID {
+				failures = append(failures, "alias already exists outside HostKit: "+source)
+				continue
+			}
+			if alias.GoTo != want.GoTo || alias.Active != want.Active {
+				err := e.mailcow.EditAlias(ctx, mailcow.EditAliasRequest{
+					Items: []string{strconv.Itoa(alias.ID)},
+					Attr:  map[string]any{"goto": want.GoTo, "active": want.Active},
+				})
+				if err != nil {
+					failures = append(failures, fmt.Sprintf("edit %s: %v", source, err))
+				}
+			}
+			continue
+		}
+		id, err := e.mailcow.AddAlias(ctx, want)
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("add %s: %v", source, err))
+		} else {
+			owned[source] = id
+		}
+	}
+	output, err := json.Marshal(map[string]any{"managed_aliases": owned, "errors": failures})
+	return string(output), err
+}

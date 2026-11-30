@@ -28,3 +28,13 @@ func validateMailHostname(address string) error {
 	}
 	return validateHostname(address[at+1:])
 }
+
+var mailboxLocalPart = regexp.MustCompile(`^[a-z0-9_+%-]+(?:\.[a-z0-9_+%-]+)*$`)
+
+func validateMailboxAddress(address string) error {
+	local, host, ok := strings.Cut(address, "@")
+	if !ok || len(local) > 64 || !mailboxLocalPart.MatchString(local) {
+		return fmt.Errorf("invalid mailbox local part")
+	}
+	return validateHostname(host)
+}

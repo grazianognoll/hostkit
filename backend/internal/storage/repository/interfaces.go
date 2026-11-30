@@ -214,6 +214,10 @@ type RecoveryCodeRepository interface {
 }
 
 type MailcowDomainRepository interface {
+	SetDNSSettings(ctx context.Context, domainID, tenantID int64, provider, token string) error
+	VerifiedOwnership(ctx context.Context, tenantID int64, hostname string) (bool, error)
+	ManagedAliases(ctx context.Context, domainID int64) (map[string]int, error)
+	SaveManagedAliases(ctx context.Context, tenantID, domainID int64, aliases map[string]int) error
 	Create(context.Context, MailcowDomain) (MailcowDomain, error)
 	Update(context.Context, MailcowDomain) (MailcowDomain, error)
 	ByID(context.Context, int64) (MailcowDomain, error)

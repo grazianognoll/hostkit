@@ -32,6 +32,9 @@ const (
 	ActionMysqlGrant           = "mysql_grant"
 	ActionMysqlRevoke          = "mysql_revoke"
 
+	ActionMailcowHealth        = "mailcow_health"
+	ActionMailcowDKIM          = "mailcow_dkim"
+	ActionMailcowUsage         = "mailcow_usage"
 	ActionMailcowAddDomain     = "mailcow_add_domain"
 	ActionMailcowDeleteDomain  = "mailcow_delete_domain"
 	ActionMailcowAddMailbox    = "mailcow_add_mailbox"
@@ -91,6 +94,9 @@ func NewRegistry() Registry {
 		ActionMysqlDropUser:        scopeDatabase,
 		ActionMysqlGrant:           scopeDatabase,
 		ActionMysqlRevoke:          scopeDatabase,
+		ActionMailcowHealth:        scopeMail,
+		ActionMailcowDKIM:          scopeMail,
+		ActionMailcowUsage:         scopeMail,
 		ActionMailcowAddDomain:     scopeMail,
 		ActionMailcowDeleteDomain:  scopeMail,
 		ActionMailcowAddMailbox:    scopeMail,

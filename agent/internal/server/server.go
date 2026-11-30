@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -39,13 +40,7 @@ func New(registry actions.Registry, sharedToken string) *Server {
 	if clientsRoot == "" {
 		clientsRoot = "./tmp/clients"
 	}
-	var mc *mailcow.Client
-	if mcURL := os.Getenv("MAILCOW_API_URL"); mcURL != "" {
-		mcKey := os.Getenv("MAILCOW_API_KEY")
-		if mcKey != "" {
-			mc = mailcow.NewClient(mcURL, mcKey)
-		}
-	}
+	mc := configuredMailBackend()
 	return &Server{
 		registry:        registry,
 		executor:        actions.NewExecutor(registry, clientsRoot, mc),
@@ -53,6 +48,29 @@ func New(registry actions.Registry, sharedToken string) *Server {
 		tokenConfigured: sharedToken != "",
 		signatures:      newRequestVerifier(sharedToken),
 	}
+}
+
+func configuredMailBackend() actions.MailBackend {
+	raw := os.Getenv("MAILCOW_URL")
+	legacy := raw == ""
+	if legacy {
+		raw = os.Getenv("MAILCOW_API_URL")
+	}
+	key := os.Getenv("MAILCOW_API_KEY")
+	if raw == "" || key == "" {
+		return nil
+	}
+	endpoint, err := url.Parse(raw)
+	if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" ||
+		endpoint.User != nil || endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" {
+		slog.Warn("Mailcow API requires an HTTPS URL without credentials, query or fragment")
+		return nil
+	}
+	endpoint.Path = strings.TrimRight(endpoint.Path, "/")
+	if !legacy && !strings.HasSuffix(endpoint.Path, "/api/v1") {
+		endpoint.Path += "/api/v1"
+	}
+	return mailcow.NewClient(endpoint.String(), key)
 }
 
 func (s *Server) Handler() http.Handler {

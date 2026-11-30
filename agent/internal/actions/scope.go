@@ -19,6 +19,12 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 	if scope == 0 {
 		return "", fmt.Errorf("action not allowed: %s", action)
 	}
+	if action == ActionMailcowHealth {
+		if tenant != "hostkit-mail-health" {
+			return "", fmt.Errorf("mail health requires the service identity")
+		}
+		return e.inspectMail(ctx, action, payload)
+	}
 	if err := validateLinuxUser(tenant); err != nil {
 		return "", fmt.Errorf("invalid tenant")
 	}
@@ -104,13 +110,14 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		if err := validateMailScope(action, payload); err != nil {
 			return "", err
 		}
+		return e.executeMail(ctx, action, payload)
 	}
 	return e.execute(action, payload)
 }
 
 func allowedDuringSuspension(action string) bool {
 	switch action {
-	case "postgres_database_usage", "postgres_apply_quota", ActionSiteStatus, ActionSetDiskQuota, ActionCollectResourceUsage, ActionCollectAccessStats, ActionMysqlDropDatabase, ActionMysqlDropUser, "postgres_drop_database", "postgres_drop_user", ActionMailcowDeleteMailbox, ActionMailcowDeleteDomain:
+	case ActionMailcowUsage, "postgres_database_usage", "postgres_apply_quota", ActionSiteStatus, ActionSetDiskQuota, ActionCollectResourceUsage, ActionCollectAccessStats, ActionMysqlDropDatabase, ActionMysqlDropUser, "postgres_drop_database", "postgres_drop_user", ActionMailcowDeleteMailbox, ActionMailcowDeleteDomain:
 		return true
 	default:
 		return false
@@ -218,7 +225,7 @@ func validateMailScope(action string, payload json.RawMessage) error {
 		return err
 	}
 	switch action {
-	case ActionMailcowEditMailbox, ActionMailcowDeleteMailbox:
+	case ActionMailcowEditMailbox, ActionMailcowDeleteMailbox, ActionMailcowUsage:
 		if !addressInDomain(input.Mailbox, input.Domain, false) {
 			return fmt.Errorf("mailbox does not match tenant domain")
 		}

@@ -403,7 +403,7 @@ func (r *emailForwardRuleRepo) DeleteByID(ctx context.Context, id int64) error {
 	return err
 }
 func (r *emailForwardRuleRepo) ListByTenantID(ctx context.Context, tenantID int64) ([]repository.EmailForwardRule, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id,tenant_id,domain_id,source,destination,enabled,created_at,updated_at FROM email_forward_rules WHERE tenant_id=$1 ORDER BY id DESC`, tenantID)
+	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,tenant_id,domain_id,source,destination,enabled,created_at,updated_at FROM email_forward_rules WHERE tenant_id=$1 ORDER BY id DESC`, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -613,7 +613,7 @@ func (r *auditLogRepo) DeleteOlderThanDays(ctx context.Context, days int) (int64
 // --- FeatureToggle ---
 
 func (r *featureToggleRepo) ListByTenantID(ctx context.Context, tenantID int64) ([]repository.FeatureToggle, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id,tenant_id,feature_name,enabled,limit_value,created_at,updated_at FROM feature_toggles WHERE tenant_id=$1 ORDER BY feature_name`, tenantID)
+	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,tenant_id,feature_name,enabled,limit_value,created_at,updated_at FROM feature_toggles WHERE tenant_id=$1 ORDER BY feature_name`, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -650,13 +650,16 @@ func (r *featureToggleRepo) DeleteByTenantIDAndFeature(ctx context.Context, tena
 // Stubs for compilation — full implementations follow the patterns above.
 
 func (r *mailcowDomainRepo) Create(ctx context.Context, d repository.MailcowDomain) (repository.MailcowDomain, error) {
+	if d.DNSProvider == "" {
+		d.DNSProvider = "manual"
+	}
 	var out repository.MailcowDomain
-	row := r.db.QueryRowContext(ctx, `INSERT INTO mailcow_domains (tenant_id,domain_name,mailcow_active,max_mailboxes,max_aliases,quota_mb) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,tenant_id,domain_name,mailcow_active,max_mailboxes,max_aliases,quota_mb,created_at,updated_at`, d.TenantID, d.DomainName, d.MailcowActive, d.MaxMailboxes, d.MaxAliases, d.QuotaMB)
-	err := row.Scan(&out.ID, &out.TenantID, &out.DomainName, &out.MailcowActive, &out.MaxMailboxes, &out.MaxAliases, &out.QuotaMB, &out.CreatedAt, &out.UpdatedAt)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `INSERT INTO mailcow_domains (tenant_id,domain_name,mailcow_active,max_mailboxes,max_aliases,quota_mb,dns_provider,dns_token,ownership_override) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,tenant_id,domain_name,mailcow_active,max_mailboxes,max_aliases,quota_mb,dns_provider,dns_token,ownership_override,created_at,updated_at`, d.TenantID, d.DomainName, d.MailcowActive, d.MaxMailboxes, d.MaxAliases, d.QuotaMB, d.DNSProvider, d.DNSToken, d.OwnershipOverride)
+	err := row.Scan(&out.ID, &out.TenantID, &out.DomainName, &out.MailcowActive, &out.MaxMailboxes, &out.MaxAliases, &out.QuotaMB, &out.DNSProvider, &out.DNSToken, &out.OwnershipOverride, &out.CreatedAt, &out.UpdatedAt)
 	return out, err
 }
 func (r *mailcowDomainRepo) Update(ctx context.Context, d repository.MailcowDomain) (repository.MailcowDomain, error) {
-	_, err := r.db.ExecContext(ctx, `UPDATE mailcow_domains SET domain_name=$1,mailcow_active=$2,max_mailboxes=$3,max_aliases=$4,quota_mb=$5,updated_at=NOW() WHERE id=$6`, d.DomainName, d.MailcowActive, d.MaxMailboxes, d.MaxAliases, d.QuotaMB, d.ID)
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `UPDATE mailcow_domains SET domain_name=$1,mailcow_active=$2,max_mailboxes=$3,max_aliases=$4,quota_mb=$5,updated_at=NOW() WHERE id=$6`, d.DomainName, d.MailcowActive, d.MaxMailboxes, d.MaxAliases, d.QuotaMB, d.ID)
 	if err != nil {
 		return repository.MailcowDomain{}, err
 	}
@@ -664,18 +667,18 @@ func (r *mailcowDomainRepo) Update(ctx context.Context, d repository.MailcowDoma
 }
 func (r *mailcowDomainRepo) ByID(ctx context.Context, id int64) (repository.MailcowDomain, error) {
 	var d repository.MailcowDomain
-	row := r.db.QueryRowContext(ctx, `SELECT id,tenant_id,domain_name,mailcow_active,max_mailboxes,max_aliases,quota_mb,created_at,updated_at FROM mailcow_domains WHERE id=$1`, id)
-	err := row.Scan(&d.ID, &d.TenantID, &d.DomainName, &d.MailcowActive, &d.MaxMailboxes, &d.MaxAliases, &d.QuotaMB, &d.CreatedAt, &d.UpdatedAt)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `SELECT id,tenant_id,domain_name,mailcow_active,max_mailboxes,max_aliases,quota_mb,dns_provider,dns_token,ownership_override,created_at,updated_at FROM mailcow_domains WHERE id=$1`, id)
+	err := row.Scan(&d.ID, &d.TenantID, &d.DomainName, &d.MailcowActive, &d.MaxMailboxes, &d.MaxAliases, &d.QuotaMB, &d.DNSProvider, &d.DNSToken, &d.OwnershipOverride, &d.CreatedAt, &d.UpdatedAt)
 	return d, err
 }
 func (r *mailcowDomainRepo) ByDomainName(ctx context.Context, name string) (repository.MailcowDomain, error) {
 	var d repository.MailcowDomain
-	row := r.db.QueryRowContext(ctx, `SELECT id,tenant_id,domain_name,mailcow_active,max_mailboxes,max_aliases,quota_mb,created_at,updated_at FROM mailcow_domains WHERE domain_name=$1`, name)
-	err := row.Scan(&d.ID, &d.TenantID, &d.DomainName, &d.MailcowActive, &d.MaxMailboxes, &d.MaxAliases, &d.QuotaMB, &d.CreatedAt, &d.UpdatedAt)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `SELECT id,tenant_id,domain_name,mailcow_active,max_mailboxes,max_aliases,quota_mb,dns_provider,dns_token,ownership_override,created_at,updated_at FROM mailcow_domains WHERE domain_name=$1`, name)
+	err := row.Scan(&d.ID, &d.TenantID, &d.DomainName, &d.MailcowActive, &d.MaxMailboxes, &d.MaxAliases, &d.QuotaMB, &d.DNSProvider, &d.DNSToken, &d.OwnershipOverride, &d.CreatedAt, &d.UpdatedAt)
 	return d, err
 }
 func (r *mailcowDomainRepo) ListByTenantID(ctx context.Context, tid int64) ([]repository.MailcowDomain, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id,tenant_id,domain_name,mailcow_active,max_mailboxes,max_aliases,quota_mb,created_at,updated_at FROM mailcow_domains WHERE tenant_id=$1 ORDER BY domain_name`, tid)
+	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,tenant_id,domain_name,mailcow_active,max_mailboxes,max_aliases,quota_mb,dns_provider,dns_token,ownership_override,created_at,updated_at FROM mailcow_domains WHERE tenant_id=$1 ORDER BY domain_name`, tid)
 	if err != nil {
 		return nil, err
 	}
@@ -683,7 +686,7 @@ func (r *mailcowDomainRepo) ListByTenantID(ctx context.Context, tid int64) ([]re
 	var out []repository.MailcowDomain
 	for rows.Next() {
 		var d repository.MailcowDomain
-		if err := rows.Scan(&d.ID, &d.TenantID, &d.DomainName, &d.MailcowActive, &d.MaxMailboxes, &d.MaxAliases, &d.QuotaMB, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.TenantID, &d.DomainName, &d.MailcowActive, &d.MaxMailboxes, &d.MaxAliases, &d.QuotaMB, &d.DNSProvider, &d.DNSToken, &d.OwnershipOverride, &d.CreatedAt, &d.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -691,17 +694,17 @@ func (r *mailcowDomainRepo) ListByTenantID(ctx context.Context, tid int64) ([]re
 	return out, rows.Err()
 }
 func (r *mailcowDomainRepo) DeleteByID(ctx context.Context, id int64) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM mailcow_domains WHERE id=$1`, id)
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `DELETE FROM mailcow_domains WHERE id=$1`, id)
 	return err
 }
 func (r *mailcowMailboxRepo) Create(ctx context.Context, m repository.MailcowMailbox) (repository.MailcowMailbox, error) {
 	var out repository.MailcowMailbox
-	row := r.db.QueryRowContext(ctx, `INSERT INTO mailcow_mailboxes (tenant_id,mailcow_domain_id,local_part,display_name,quota_mb,active) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,tenant_id,mailcow_domain_id,local_part,display_name,quota_mb,active,created_at,updated_at`, m.TenantID, m.MailcowDomainID, m.LocalPart, m.DisplayName, m.QuotaMB, m.Active)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `INSERT INTO mailcow_mailboxes (tenant_id,mailcow_domain_id,local_part,display_name,quota_mb,active) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,tenant_id,mailcow_domain_id,local_part,display_name,quota_mb,active,created_at,updated_at`, m.TenantID, m.MailcowDomainID, m.LocalPart, m.DisplayName, m.QuotaMB, m.Active)
 	err := row.Scan(&out.ID, &out.TenantID, &out.MailcowDomainID, &out.LocalPart, &out.DisplayName, &out.QuotaMB, &out.Active, &out.CreatedAt, &out.UpdatedAt)
 	return out, err
 }
 func (r *mailcowMailboxRepo) Update(ctx context.Context, m repository.MailcowMailbox) (repository.MailcowMailbox, error) {
-	_, err := r.db.ExecContext(ctx, `UPDATE mailcow_mailboxes SET display_name=$1,quota_mb=$2,active=$3,updated_at=NOW() WHERE id=$4`, m.DisplayName, m.QuotaMB, m.Active, m.ID)
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `UPDATE mailcow_mailboxes SET display_name=$1,quota_mb=$2,active=$3,updated_at=NOW() WHERE id=$4`, m.DisplayName, m.QuotaMB, m.Active, m.ID)
 	if err != nil {
 		return repository.MailcowMailbox{}, err
 	}
@@ -709,12 +712,12 @@ func (r *mailcowMailboxRepo) Update(ctx context.Context, m repository.MailcowMai
 }
 func (r *mailcowMailboxRepo) ByID(ctx context.Context, id int64) (repository.MailcowMailbox, error) {
 	var m repository.MailcowMailbox
-	row := r.db.QueryRowContext(ctx, `SELECT id,tenant_id,mailcow_domain_id,local_part,display_name,quota_mb,active,created_at,updated_at FROM mailcow_mailboxes WHERE id=$1`, id)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `SELECT id,tenant_id,mailcow_domain_id,local_part,display_name,quota_mb,active,created_at,updated_at FROM mailcow_mailboxes WHERE id=$1`, id)
 	err := row.Scan(&m.ID, &m.TenantID, &m.MailcowDomainID, &m.LocalPart, &m.DisplayName, &m.QuotaMB, &m.Active, &m.CreatedAt, &m.UpdatedAt)
 	return m, err
 }
 func (r *mailcowMailboxRepo) ListByDomainID(ctx context.Context, did int64) ([]repository.MailcowMailbox, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id,tenant_id,mailcow_domain_id,local_part,display_name,quota_mb,active,created_at,updated_at FROM mailcow_mailboxes WHERE mailcow_domain_id=$1 ORDER BY local_part`, did)
+	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,tenant_id,mailcow_domain_id,local_part,display_name,quota_mb,active,created_at,updated_at FROM mailcow_mailboxes WHERE mailcow_domain_id=$1 ORDER BY local_part`, did)
 	if err != nil {
 		return nil, err
 	}
@@ -730,7 +733,7 @@ func (r *mailcowMailboxRepo) ListByDomainID(ctx context.Context, did int64) ([]r
 	return out, rows.Err()
 }
 func (r *mailcowMailboxRepo) ListByTenantID(ctx context.Context, tid int64) ([]repository.MailcowMailbox, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id,tenant_id,mailcow_domain_id,local_part,display_name,quota_mb,active,created_at,updated_at FROM mailcow_mailboxes WHERE tenant_id=$1 ORDER BY local_part`, tid)
+	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,tenant_id,mailcow_domain_id,local_part,display_name,quota_mb,active,created_at,updated_at FROM mailcow_mailboxes WHERE tenant_id=$1 ORDER BY local_part`, tid)
 	if err != nil {
 		return nil, err
 	}
@@ -746,7 +749,7 @@ func (r *mailcowMailboxRepo) ListByTenantID(ctx context.Context, tid int64) ([]r
 	return out, rows.Err()
 }
 func (r *mailcowMailboxRepo) DeleteByID(ctx context.Context, id int64) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM mailcow_mailboxes WHERE id=$1`, id)
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `DELETE FROM mailcow_mailboxes WHERE id=$1`, id)
 	return err
 }
 

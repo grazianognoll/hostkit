@@ -1,0 +1,163 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/storage/repository"
+)
+
+type mailHealth struct {
+	Status    string            `json:"status"`
+	Version   string            `json:"version,omitempty"`
+	CheckedAt time.Time         `json:"checked_at"`
+	Checks    map[string]string `json:"checks,omitempty"`
+}
+
+func (s *Server) RunMailChecks(ctx context.Context) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		s.checkMailHealth(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Server) checkMailHealth(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	report := mailHealth{Status: "unhealthy", CheckedAt: time.Now().UTC()}
+	var err error
+	if s.cfg.AgentClient == nil {
+		err = errors.New("default agent is not configured")
+	} else {
+		err = callMailAgent(ctx, s.cfg.AgentClient, "hostkit-mail-health", "mailcow_health", nil, &report)
+	}
+	if err != nil {
+		report.Checks = map[string]string{"agent": err.Error()}
+	} else if len(report.Checks) > 0 {
+		report.Status = "ok"
+		for _, key := range []string{"containers", "version", "tcp:25", "tcp:587", "tcp:993"} {
+			if report.Checks[key] != "ok" {
+				report.Status = "unhealthy"
+			}
+		}
+		for _, status := range report.Checks {
+			if status != "ok" {
+				report.Status = "unhealthy"
+			}
+		}
+	}
+	s.mailHealth.Store(&report)
+}
+
+func (s *Server) currentMailHealth() mailHealth {
+	if report := s.mailHealth.Load(); report != nil {
+		if time.Since(report.CheckedAt) < 2*time.Minute {
+			return *report
+		}
+		return mailHealth{Status: "stale", CheckedAt: report.CheckedAt}
+	}
+	return mailHealth{Status: "pending"}
+}
+
+func (s *Server) handleMailHealth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	report := s.currentMailHealth()
+	status := http.StatusOK
+	if report.Status != "ok" {
+		status = http.StatusServiceUnavailable
+	}
+	writeJSON(w, status, map[string]any{"status": report.Status, "checked_at": report.CheckedAt})
+}
+
+func mailQueryID(r *http.Request, key string) (int64, error) {
+	id, err := strconv.ParseInt(r.URL.Query().Get(key), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, fmt.Errorf("%s is required", key)
+	}
+	return id, nil
+}
+
+func callMailAgent(ctx context.Context, client *agentclient.Client, identity, action string, input map[string]string, out any) error {
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return err
+	}
+	result, err := client.Execute(ctx, agentclient.ExecuteRequest{Action: action, Tenant: identity, Payload: raw})
+	if err != nil {
+		return err
+	}
+	if result.Status != "ok" || json.Unmarshal([]byte(result.Output), out) != nil {
+		return fmt.Errorf("invalid response from mail agent")
+	}
+	return nil
+}
+
+func (s *Server) tenantMailAgent(ctx context.Context, tenantID int64) (*agentclient.Client, repository.Tenant, error) {
+	tenant, err := s.store.Tenants().ByID(ctx, tenantID)
+	if err != nil {
+		return nil, tenant, err
+	}
+	client, err := agentclient.ForTenant(ctx, s.store, s.cfg.AgentClient, tenant)
+	return client, tenant, err
+}
+
+func (s *Server) handleMailUsage(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := s.requireMailcowFeature(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	id, err := mailQueryID(r, "mailbox_id")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	box, err := s.store.MailcowMailboxes().ByID(r.Context(), id)
+	if err != nil || box.TenantID != *tenantID {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "mailbox not found"})
+		return
+	}
+	domain, err := s.store.MailcowDomains().ByID(r.Context(), box.MailcowDomainID)
+	if err != nil || domain.TenantID != *tenantID || !domain.MailcowActive {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "active mail domain not found"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	client, tenant, err := s.tenantMailAgent(ctx, domain.TenantID)
+	var usage struct {
+		Username string `json:"username"`
+		Bytes    *int64 `json:"bytes"`
+	}
+	if err == nil {
+		err = callMailAgent(ctx, client, tenant.SystemID, "mailcow_usage", map[string]string{
+			"domain": domain.DomainName, "mailbox": box.LocalPart + "@" + domain.DomainName,
+		}, &usage)
+	}
+	if err == nil && (usage.Username != box.LocalPart+"@"+domain.DomainName || usage.Bytes == nil || *usage.Bytes < 0) {
+		err = fmt.Errorf("invalid mailbox usage response")
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Mailcow usage unavailable: " + err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"bytes": *usage.Bytes})
+}
