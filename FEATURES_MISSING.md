@@ -7,7 +7,7 @@ Current state: ~85% to v1.0.0. Architecture, security model, and core flows are 
 - [x] **Password reset flow** — Admin generates reset token via `POST /api/admin/password-reset`, client consumes it via `POST /api/auth/reset-password`. Frontend page at `/auth/reset-password`.
 - [x] **Feature limit enforcement** — Site creation checks `max_sites` toggle, domain creation checks `max_domains` toggle, mailbox creation checks `max_mailboxes` per domain. Returns 403 when limit reached.
 - [x] **Client password change** — `POST /api/me/password` endpoint with current password verification. Frontend page at `/settings/password`.
-- [x] **Managed service suspension** — `POST /api/admin/tenants/status` queues a change and updates panel access after agent confirmation. On a configured host it stops tenant Compose containers, locks Unix and MySQL access, and disables managed Mailcow domains and mailboxes. See [Tenant isolation](docs/ISOLATION.md).
+- [x] **Managed service suspension** — `POST /api/admin/tenants/status` queues a change and updates panel access after agent confirmation. On a configured host it stops tenant Compose containers, locks Unix, MySQL, and configured customer PostgreSQL access, and disables managed Mailcow domains and mailboxes. See [Tenant isolation](docs/ISOLATION.md).
 - [x] **TOTP recovery codes** — `POST /api/auth/mfa/recovery-codes` generates 8 one-time codes. Login accepts `recovery_code` field as MFA fallback. Codes are hashed, single-use.
 
 ## P1 — Release Quality
@@ -39,7 +39,7 @@ Current state: ~85% to v1.0.0. Architecture, security model, and core flows are 
 
 - [ ] **Client API keys** — Currently only session-based auth. Clients who want CI/CD automation need API key auth.
 - [ ] **Multi-user per tenant** — One user per tenant currently. Real hosting panels let clients add team members with sub-roles.
-- [ ] **Database management** — MySQL provisioning uses private networking and an atomic database count limit. Managed customer PostgreSQL, size enforcement, confirmed provisioning state, remote allowlists, and credential rotation are pending. See [Managed MySQL databases](docs/DATABASES.md).
+- [ ] **Database management** — MySQL and customer PostgreSQL 16 support agent-confirmed provisioning, tenant-scoped grants, usage reporting, and an atomic database count limit. MySQL supports opt-in TLS remote allowlists and quota enforcement. PostgreSQL write quotas, general managed credential rotation, and customer database backup and restore remain pending. See [Managed customer databases](docs/DATABASES.md).
 - [ ] **Web file manager** — Clients manage files via SFTP only. Web-based file manager would reduce support load.
 - [ ] **Log viewer** — No way for clients to see container/nginx access logs through the panel.
 - [ ] **Billing/metering** — Usage tracking + payment gateway hooks for commercial hosting.

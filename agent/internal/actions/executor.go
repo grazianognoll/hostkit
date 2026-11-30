@@ -25,6 +25,7 @@ type Executor struct {
 	files           *os.Root
 	mailcow         *mailcow.Client
 	host            hostCommand
+	postgres        postgresHost
 	operations      *[64]sync.Mutex
 	deleteSiteFiles bool
 }
@@ -35,6 +36,7 @@ func NewExecutor(registry Registry, clientsRoot string, mc *mailcow.Client) *Exe
 		clientsRoot:     clientsRoot,
 		mailcow:         mc,
 		host:            linuxHost{},
+		postgres:        pgxHost{},
 		operations:      &[64]sync.Mutex{},
 		deleteSiteFiles: os.Getenv("HOSTKIT_DELETE_SITE_FILES") == "1",
 	}
@@ -807,7 +809,9 @@ func mysqlAccountAtHost(username, host string) (string, error) {
 		return "", fmt.Errorf("username must contain 1–32 lowercase letters, digits, or underscores")
 	}
 	if host != "localhost" && host != "%" && !validMySQLNetworkHost(host) {
-		return "", fmt.Errorf("invalid MySQL account host")
+		if _, err := mysqlRemotePrefix(host); err != nil {
+			return "", fmt.Errorf("invalid MySQL account host")
+		}
 	}
 	return "`" + username + "`@`" + host + "`", nil
 }
@@ -821,28 +825,50 @@ var mysqlEscapes = strings.NewReplacer(
 	"\x1a", `\Z`,
 )
 
-func mysqlCreateUserSQL(username, password string) (string, error) {
+func validMySQLPassword(password string) bool {
+	if len(password) < 8 || !utf8.ValidString(password) {
+		return false
+	}
+	for _, r := range password {
+		if unicode.IsControl(r) && !strings.ContainsRune("\x00\n\r\x1a", r) {
+			return false
+		}
+	}
+	return true
+}
+
+func mysqlCreateUserSQL(username, password string, remoteHosts ...string) (string, error) {
 	account, err := mysqlAccount(username)
 	if err != nil {
 		return "", err
 	}
-	if len(password) < 8 {
-		return "", fmt.Errorf("password must be at least 8 characters")
-	}
-	if !utf8.ValidString(password) {
-		return "", fmt.Errorf("password must be valid UTF-8")
-	}
-	for _, r := range password {
-		if unicode.IsControl(r) && !strings.ContainsRune("\x00\n\r\x1a", r) {
-			return "", fmt.Errorf("password contains an unsupported control character")
-		}
+	if !validMySQLPassword(password) {
+		return "", fmt.Errorf("invalid MySQL password")
 	}
 	// Set the escaping mode on this connection before interpreting the password.
 	accounts := strings.Split(account, ", ")
 	for i := range accounts {
 		accounts[i] += " IDENTIFIED BY '" + mysqlEscapes.Replace(password) + "'"
 	}
-	return "SET SESSION sql_mode = '';\nCREATE USER IF NOT EXISTS " + strings.Join(accounts, ", ") + ";\n", nil
+	sql := "SET SESSION sql_mode = '';\nCREATE USER IF NOT EXISTS " + strings.Join(accounts, ", ") + ";\n"
+	remote := make([]string, 0, len(remoteHosts))
+	remoteLogin := make([]string, 0, len(remoteHosts))
+	for _, host := range remoteHosts {
+		if _, err := mysqlRemotePrefix(host); err != nil {
+			return "", err
+		}
+		account, err := mysqlAccountAtHost(username, host)
+		if err != nil {
+			return "", err
+		}
+		remote = append(remote, account)
+		remoteLogin = append(remoteLogin, account+" IDENTIFIED BY '"+mysqlEscapes.Replace(password)+"'")
+	}
+	if len(remote) != 0 {
+		sql += "CREATE USER IF NOT EXISTS " + strings.Join(remoteLogin, ", ") + " REQUIRE SSL;\n"
+		sql += "ALTER USER " + strings.Join(remote, ", ") + " REQUIRE SSL;\n"
+	}
+	return sql, nil
 }
 
 func (e *Executor) mysqlCreateDatabase(payload json.RawMessage) (string, error) {
@@ -882,13 +908,18 @@ func (e *Executor) mysqlDropDatabase(payload json.RawMessage) (string, error) {
 
 func (e *Executor) mysqlCreateUser(payload json.RawMessage) (string, error) {
 	var req struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
+		Username    string   `json:"username"`
+		Password    string   `json:"password"`
+		RemoteCIDRs []string `json:"remote_cidrs"`
 	}
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	sql, err := mysqlCreateUserSQL(req.Username, req.Password)
+	hosts, err := mysqlRemoteHosts(req.RemoteCIDRs)
+	if err != nil {
+		return "", err
+	}
+	sql, err := mysqlCreateUserSQL(req.Username, req.Password, hosts...)
 	if err != nil {
 		return "", err
 	}
@@ -905,7 +936,7 @@ func (e *Executor) mysqlDropUser(payload json.RawMessage) (string, error) {
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	account, err := mysqlAccount(req.Username)
+	account, err := e.mysqlManagedAccounts(req.Username)
 	if err != nil {
 		return "", err
 	}
@@ -926,6 +957,7 @@ func (e *Executor) mysqlGrant(payload json.RawMessage) (string, error) {
 		DBName    string `json:"db_name"`
 		Username  string `json:"username"`
 		Privilege string `json:"privilege"`
+		OverQuota bool   `json:"over_quota"`
 	}
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
@@ -933,14 +965,20 @@ func (e *Executor) mysqlGrant(payload json.RawMessage) (string, error) {
 	if err := validateDBName(req.DBName); err != nil {
 		return "", err
 	}
-	account, err := mysqlAccount(req.Username)
-	if err != nil {
-		return "", err
-	}
 	priv := strings.ToUpper(strings.TrimSpace(req.Privilege))
 	allowed := map[string]bool{"ALL": true, "SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true, "CREATE": true, "DROP": true, "ALTER": true}
 	if !allowed[priv] {
 		return "", fmt.Errorf("privilege must be one of: ALL, SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER")
+	}
+	if req.OverQuota {
+		priv = mysqlQuotaPrivilege(priv)
+		if priv == "" {
+			return "grant recorded while database is over quota", nil
+		}
+	}
+	account, err := e.mysqlManagedAccounts(req.Username)
+	if err != nil {
+		return "", err
 	}
 	_, err = e.mysqlExec(fmt.Sprintf("GRANT %s ON `%s`.* TO %s;", priv, mysqlGrantDatabase(req.DBName), account))
 	if err != nil {
@@ -961,10 +999,6 @@ func (e *Executor) mysqlRevoke(payload json.RawMessage) (string, error) {
 	if err := validateDBName(req.DBName); err != nil {
 		return "", err
 	}
-	account, err := mysqlAccount(req.Username)
-	if err != nil {
-		return "", err
-	}
 	priv := strings.ToUpper(strings.TrimSpace(req.Privilege))
 	if priv == "" {
 		priv = "ALL"
@@ -972,6 +1006,10 @@ func (e *Executor) mysqlRevoke(payload json.RawMessage) (string, error) {
 	allowed := map[string]bool{"ALL": true, "SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true, "CREATE": true, "DROP": true, "ALTER": true}
 	if !allowed[priv] {
 		return "", fmt.Errorf("privilege must be one of: ALL, SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER")
+	}
+	account, err := e.mysqlManagedAccounts(req.Username)
+	if err != nil {
+		return "", err
 	}
 	_, err = e.mysqlExec(fmt.Sprintf("REVOKE IF EXISTS %s ON `%s`.* FROM %s IGNORE UNKNOWN USER;", priv, mysqlGrantDatabase(req.DBName), account))
 	if err != nil {

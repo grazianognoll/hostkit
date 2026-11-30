@@ -16,6 +16,7 @@ import (
 	"net/mail"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -212,9 +213,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/admin/tenants/assign-agent", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantAssignAgent), repository.RoleAdmin))))
 	mux.Handle("/api/me/container-limits", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeContainerLimits), repository.RoleClient))))
 	mux.Handle("/api/me/access-stats", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeAccessStats), repository.RoleClient))))
-	mux.Handle("/api/me/databases", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabases), repository.RoleClient))))
-	mux.Handle("/api/me/database-users", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabaseUsers), repository.RoleClient))))
-	mux.Handle("/api/me/database-grants", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabaseGrants), repository.RoleClient))))
+	mux.Handle("/api/me/databases", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabases), repository.RoleClient))), http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch))
+	mux.Handle("/api/me/database-users", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabaseUsers), repository.RoleClient))), http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch, http.MethodPut))
+	mux.Handle("/api/me/database-grants", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabaseGrants), repository.RoleClient))), http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch))
 	mux.Handle("/api/me/mailcow/domains", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeMailcowDomains), repository.RoleClient))))
 	mux.Handle("/api/me/mailcow/mailboxes", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeMailcowMailboxes), repository.RoleClient))))
 	mux.Handle("/api/tenants/", s.withAuth(http.HandlerFunc(s.handleTenantProfile)))
@@ -2316,282 +2317,6 @@ func (s *Server) handleMeAccessStats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": job.ID, "note": "check job result for stats"})
 }
 
-// --- MySQL Database Management ---
-
-func (s *Server) handleMeDatabases(w http.ResponseWriter, r *http.Request) {
-	p := principalFromContext(r.Context())
-	if p.User.TenantID == nil {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant required"})
-		return
-	}
-	if !s.tenantHasFeature(r.Context(), *p.User.TenantID, "mysql") {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "mysql not enabled for this tenant"})
-		return
-	}
-	tenant, err := s.store.Tenants().ByID(r.Context(), *p.User.TenantID)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load tenant failed"})
-		return
-	}
-	prefix := tenant.SystemID + "_"
-
-	switch r.Method {
-	case http.MethodGet:
-		items, err := s.store.ManagedDatabases().ListByTenantID(r.Context(), *p.User.TenantID)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list databases failed"})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"databases": items, "prefix": prefix})
-	case http.MethodPost:
-		var req struct {
-			Name        string `json:"name"`
-			SizeLimitMB int    `json:"size_limit_mb"`
-		}
-		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		name := strings.ToLower(strings.TrimSpace(req.Name))
-		if !mysqlResourceSuffix.MatchString(name) || len(prefix)+len(name) > 64 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid database name suffix"})
-			return
-		}
-		dbName := prefix + name
-		if req.SizeLimitMB <= 0 {
-			req.SizeLimitMB = 256
-		}
-		maxDBs := s.getTenantLimit(r.Context(), *p.User.TenantID, "max_databases", 5)
-		if maxDBs <= 0 {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": fmt.Sprintf("database limit reached (%d)", maxDBs)})
-			return
-		}
-		item, err := s.store.ManagedDatabases().CreateWithinLimit(r.Context(), repository.ManagedDatabase{
-			TenantID: *p.User.TenantID, DBName: dbName, SizeLimitMB: req.SizeLimitMB, Status: "active",
-		}, maxDBs)
-		if errors.Is(err, repository.ErrDatabaseLimit) {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": fmt.Sprintf("database limit reached (%d)", maxDBs)})
-			return
-		}
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create database record failed"})
-			return
-		}
-		job, err := s.enqueueAgentActionJob(r.Context(), p.User, "mysql_create_database", p.User.TenantID, map[string]any{
-			"db_name": dbName, "size_limit_mb": req.SizeLimitMB,
-		})
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue job failed"})
-			return
-		}
-		_ = s.audit(r.Context(), &p.User, "me.database.create", fmt.Sprintf("db:%d", item.ID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
-		writeJSON(w, http.StatusAccepted, map[string]any{"database": item, "job_id": job.ID})
-	case http.MethodDelete:
-		rawID := strings.TrimSpace(r.URL.Query().Get("database_id"))
-		dbID, err := strconv.ParseInt(rawID, 10, 64)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "database_id is required"})
-			return
-		}
-		item, err := s.store.ManagedDatabases().ByID(r.Context(), dbID)
-		if err != nil {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "database not found"})
-			return
-		}
-		if item.TenantID != *p.User.TenantID {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
-			return
-		}
-		_ = s.store.ManagedDatabases().DeleteByID(r.Context(), dbID)
-		job, _ := s.enqueueAgentActionJob(r.Context(), p.User, "mysql_drop_database", p.User.TenantID, map[string]any{"db_name": item.DBName})
-		_ = s.audit(r.Context(), &p.User, "me.database.delete", fmt.Sprintf("db:%d", dbID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
-		writeJSON(w, http.StatusAccepted, map[string]any{"deleted": dbID, "job_id": job.ID})
-	default:
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
-	}
-}
-
-func (s *Server) handleMeDatabaseUsers(w http.ResponseWriter, r *http.Request) {
-	p := principalFromContext(r.Context())
-	if p.User.TenantID == nil {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant required"})
-		return
-	}
-	if !s.tenantHasFeature(r.Context(), *p.User.TenantID, "mysql") {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "mysql not enabled for this tenant"})
-		return
-	}
-	tenant, err := s.store.Tenants().ByID(r.Context(), *p.User.TenantID)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load tenant failed"})
-		return
-	}
-	prefix := tenant.SystemID + "_"
-
-	switch r.Method {
-	case http.MethodGet:
-		items, err := s.store.ManagedDatabaseUsers().ListByTenantID(r.Context(), *p.User.TenantID)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list users failed"})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"users": items, "prefix": prefix})
-	case http.MethodPost:
-		var req struct {
-			Name     string `json:"name"`
-			Password string `json:"password"`
-		}
-		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		name := strings.ToLower(strings.TrimSpace(req.Name))
-		if !mysqlResourceSuffix.MatchString(name) || len(prefix)+len(name) > 32 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid database user name suffix"})
-			return
-		}
-		if len(req.Password) < 8 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password must be at least 8 characters"})
-			return
-		}
-		username := prefix + name
-		item, err := s.store.ManagedDatabaseUsers().Create(r.Context(), repository.ManagedDatabaseUser{
-			TenantID: *p.User.TenantID, Username: username, Status: "active",
-		})
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create user record failed"})
-			return
-		}
-		job, err := s.enqueueAgentActionJob(r.Context(), p.User, "mysql_create_user", p.User.TenantID, map[string]any{
-			"username": username, "password": req.Password,
-		})
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue job failed"})
-			return
-		}
-		_ = s.audit(r.Context(), &p.User, "me.database_user.create", fmt.Sprintf("dbuser:%d", item.ID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
-		writeJSON(w, http.StatusAccepted, map[string]any{"user": item, "job_id": job.ID})
-	case http.MethodDelete:
-		rawID := strings.TrimSpace(r.URL.Query().Get("user_id"))
-		userID, err := strconv.ParseInt(rawID, 10, 64)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "user_id is required"})
-			return
-		}
-		item, err := s.store.ManagedDatabaseUsers().ByID(r.Context(), userID)
-		if err != nil {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
-			return
-		}
-		if item.TenantID != *p.User.TenantID {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
-			return
-		}
-		_ = s.store.ManagedDatabaseUsers().DeleteByID(r.Context(), userID)
-		job, _ := s.enqueueAgentActionJob(r.Context(), p.User, "mysql_drop_user", p.User.TenantID, map[string]any{"username": item.Username})
-		_ = s.audit(r.Context(), &p.User, "me.database_user.delete", fmt.Sprintf("dbuser:%d", userID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
-		writeJSON(w, http.StatusAccepted, map[string]any{"deleted": userID, "job_id": job.ID})
-	default:
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
-	}
-}
-
-func (s *Server) handleMeDatabaseGrants(w http.ResponseWriter, r *http.Request) {
-	p := principalFromContext(r.Context())
-	if p.User.TenantID == nil {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant required"})
-		return
-	}
-	if !s.tenantHasFeature(r.Context(), *p.User.TenantID, "mysql") {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "mysql not enabled for this tenant"})
-		return
-	}
-	switch r.Method {
-	case http.MethodPost:
-		var req struct {
-			DatabaseID int64  `json:"database_id"`
-			UserID     int64  `json:"user_id"`
-			Privilege  string `json:"privilege"`
-		}
-		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		// Verify ownership
-		dbItem, err := s.store.ManagedDatabases().ByID(r.Context(), req.DatabaseID)
-		if err != nil || dbItem.TenantID != *p.User.TenantID {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "database not found or forbidden"})
-			return
-		}
-		userItem, err := s.store.ManagedDatabaseUsers().ByID(r.Context(), req.UserID)
-		if err != nil || userItem.TenantID != *p.User.TenantID {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "user not found or forbidden"})
-			return
-		}
-		priv := strings.ToUpper(strings.TrimSpace(req.Privilege))
-		if priv == "" {
-			priv = "ALL"
-		}
-		grant, err := s.store.ManagedDatabaseGrants().Create(r.Context(), repository.ManagedDatabaseGrant{
-			DatabaseID: req.DatabaseID, UserID: req.UserID, Privilege: priv,
-		})
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create grant failed"})
-			return
-		}
-		job, _ := s.enqueueAgentActionJob(r.Context(), p.User, "mysql_grant", p.User.TenantID, map[string]any{
-			"db_name": dbItem.DBName, "username": userItem.Username, "privilege": priv,
-		})
-		_ = s.audit(r.Context(), &p.User, "me.database_grant.create", fmt.Sprintf("grant:%d", grant.ID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
-		writeJSON(w, http.StatusAccepted, map[string]any{"grant": grant, "job_id": job.ID})
-	case http.MethodDelete:
-		rawID := strings.TrimSpace(r.URL.Query().Get("grant_id"))
-		grantID, err := strconv.ParseInt(rawID, 10, 64)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "grant_id is required"})
-			return
-		}
-		// Look up grant and verify ownership via database
-		var found *repository.ManagedDatabaseGrant
-		var grants []repository.ManagedDatabaseGrant
-		allDBs, _ := s.store.ManagedDatabases().ListByTenantID(r.Context(), *p.User.TenantID)
-		for _, db := range allDBs {
-			grants, _ = s.store.ManagedDatabaseGrants().ListByDatabaseID(r.Context(), db.ID)
-			for _, g := range grants {
-				if g.ID == grantID {
-					found = &g
-					break
-				}
-			}
-			if found != nil {
-				break
-			}
-		}
-		if found == nil {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "grant not found"})
-			return
-		}
-		dbItem, dbErr := s.store.ManagedDatabases().ByID(r.Context(), found.DatabaseID)
-		if dbErr != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load database failed"})
-			return
-		}
-		userItem, userErr := s.store.ManagedDatabaseUsers().ByID(r.Context(), found.UserID)
-		if userErr != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load user failed"})
-			return
-		}
-		_ = s.store.ManagedDatabaseGrants().DeleteByID(r.Context(), grantID)
-		job, _ := s.enqueueAgentActionJob(r.Context(), p.User, "mysql_revoke", p.User.TenantID, map[string]any{
-			"db_name": dbItem.DBName, "username": userItem.Username, "privilege": found.Privilege,
-		})
-		_ = s.audit(r.Context(), &p.User, "me.database_grant.delete", fmt.Sprintf("grant:%d", grantID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
-		writeJSON(w, http.StatusAccepted, map[string]any{"deleted": grantID, "job_id": job.ID})
-	default:
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
-	}
-}
-
 // --- P2: Webhooks ---
 
 func (s *Server) handleMeWebhooks(w http.ResponseWriter, r *http.Request) {
@@ -3187,14 +2912,18 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 
 // The frontend can be served on a different origin from the auth API.
 func (s *Server) withAuthBrowserOrigin(next http.Handler) http.Handler {
+	return s.withBrowserOrigin(next, http.MethodPost)
+}
+
+func (s *Server) withBrowserOrigin(next http.Handler, methods ...string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Origin")
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Header.Get("Origin") == s.cfg.WebAuthnOrigin {
 			w.Header().Set("Access-Control-Allow-Origin", s.cfg.WebAuthnOrigin)
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") == http.MethodPost {
-				w.Header().Set("Access-Control-Allow-Methods", http.MethodPost)
+			if r.Method == http.MethodOptions && slices.Contains(methods, r.Header.Get("Access-Control-Request-Method")) {
+				w.Header().Set("Access-Control-Allow-Methods", strings.Join(methods, ", "))
 				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, "+csrfHeaderName)
 				w.WriteHeader(http.StatusNoContent)
 				return
@@ -3396,14 +3125,21 @@ func (s *Server) enqueueAgentActionJob(ctx context.Context, user repository.User
 	if err != nil {
 		return repository.Job{}, err
 	}
-	payload := jobs.JobPayload{Action: action, Input: inputRaw}
+	return s.enqueueAgentJob(ctx, user, tenantID, jobs.JobPayload{Action: action, Input: inputRaw}, maxAttempts...)
+}
+
+func (s *Server) enqueueAgentJob(ctx context.Context, user repository.User, tenantID *int64, payload jobs.JobPayload, maxAttempts ...int) (repository.Job, error) {
 	if err := payload.SealSecrets(s.cfg.JobSecrets, tenantID); err != nil {
 		return repository.Job{}, err
 	}
 	// Both callers verify ownership before queueing a domain deletion. The row
 	// can be gone by the time the job runs, so keep the assertion with the job.
-	if action == "mailcow_delete_domain" {
-		payload.MailDomainToDelete, _ = input["domain"].(string)
+	if payload.Action == "mailcow_delete_domain" {
+		var input struct {
+			Domain string `json:"domain"`
+		}
+		_ = json.Unmarshal(payload.Input, &input)
+		payload.MailDomainToDelete = input.Domain
 	}
 	payloadRaw, err := json.Marshal(payload)
 	if err != nil {

@@ -153,6 +153,12 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 			return repository.Tenant{}, "", err
 		}
 	}
+	if payload.Database != nil {
+		return tenant, tenant.SystemID, w.scopeManagedDatabase(ctx, job, tenant, payload)
+	}
+	if strings.HasPrefix(payload.Action, "postgres_") {
+		return repository.Tenant{}, "", fmt.Errorf("customer PostgreSQL requires a managed database target")
+	}
 	if strings.HasPrefix(payload.Action, "mysql_") {
 		if err := w.scopeMySQLJob(ctx, tenant, payload); err != nil {
 			return repository.Tenant{}, "", err
@@ -219,6 +225,11 @@ func (w *Worker) scopeMySQLJob(ctx context.Context, tenant repository.Tenant, pa
 	}
 
 	allowUnmanaged := payload.Action != "mysql_grant" && payload.Action != "mysql_revoke"
+	switch payload.Action {
+	case "mysql_create_database", "mysql_drop_database", "mysql_create_user", "mysql_drop_user", "mysql_grant", "mysql_revoke":
+	default:
+		return fmt.Errorf("administrative database operation requires the managed reconciler")
+	}
 	checkOwner := func(owner int64, err error) bool {
 		if errors.Is(err, sql.ErrNoRows) {
 			return allowUnmanaged
@@ -238,6 +249,30 @@ func (w *Worker) scopeMySQLJob(ctx context.Context, tenant repository.Tenant, pa
 		if !scoped(input.Username) || !checkOwner(w.store.ManagedDatabaseUsers().TenantIDByName(ctx, input.Username)) {
 			return fmt.Errorf("MySQL user does not belong to job tenant")
 		}
+	}
+	if payload.Action == "mysql_grant" {
+		items, err := w.store.ManagedDatabases().ListByTenantID(ctx, tenant.ID)
+		if err != nil {
+			return err
+		}
+		for _, db := range items {
+			if db.DBName != input.Database || db.Engine != "mysql" {
+				continue
+			}
+			var fields struct {
+				Database  string `json:"db_name"`
+				Username  string `json:"username"`
+				Privilege string `json:"privilege"`
+				OverQuota bool   `json:"over_quota"`
+			}
+			if err := json.Unmarshal(payload.Input, &fields); err != nil {
+				return err
+			}
+			fields.OverQuota = db.Status == "over_quota"
+			payload.Input, err = json.Marshal(fields)
+			return err
+		}
+		return fmt.Errorf("MySQL database does not belong to job engine")
 	}
 	return nil
 }

@@ -31,6 +31,7 @@ type routeConfirmation struct{ id, revision int64 }
 
 type JobPayload struct {
 	routing            []routeConfirmation
+	Database           *DatabaseTarget `json:"managed_database,omitempty"`
 	Action             string          `json:"action"`
 	Input              json.RawMessage `json:"input"`
 	SealedSecrets      bool            `json:"encrypted_fields,omitempty"`
@@ -71,6 +72,28 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 		return w.finish(ctx, job, repository.JobFailed, "invalid job payload")
 	}
 
+	if job.TenantID != nil && (payload.Action == "mysql_grant" || payload.Action == "mysql_revoke" || payload.Action == "mysql_set_remote") {
+		var notification *jobNotification
+		err := w.store.WithDatabaseTransaction(ctx, *job.TenantID, func(ctx context.Context) error {
+			var err error
+			notification, err = w.process(ctx, job, payload)
+			return err
+		})
+		if err == nil && notification != nil {
+			w.fireWebhooks(ctx, job, notification.event, notification.detail)
+		}
+		return err
+	}
+	notification, err := w.process(ctx, job, payload)
+	if err == nil && notification != nil {
+		w.fireWebhooks(ctx, job, notification.event, notification.detail)
+	}
+	return err
+}
+
+type jobNotification struct{ event, detail string }
+
+func (w *Worker) process(ctx context.Context, job repository.Job, payload JobPayload) (*jobNotification, error) {
 	callCtx, cancel := context.WithTimeout(ctx, agentCallTimeout)
 	defer cancel()
 
@@ -84,12 +107,12 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	}
 	input, sensitive, err := payload.openSecrets(w.secrets, job.TenantID)
 	if err != nil {
-		return w.finish(ctx, job, repository.JobFailed, "unable to decrypt job payload")
+		return nil, w.finish(ctx, job, repository.JobFailed, "unable to decrypt job payload")
 	}
 	var serviceStatus string
 	if payload.Action == "set_tenant_suspension" {
 		if tenant.ServiceStatusJobID > job.ID {
-			return w.finish(ctx, job, repository.JobFailed, "tenant service status job superseded")
+			return nil, w.finish(ctx, job, repository.JobFailed, "tenant service status job superseded")
 		}
 		input, serviceStatus, err = w.suspensionInput(callCtx, tenant, job.ID, input)
 		if err != nil {
@@ -106,6 +129,9 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	})
 	if err != nil {
 		return w.handleFailure(ctx, job, err.Error())
+	}
+	if payload.Database != nil && result.Status != "ok" {
+		return w.handleFailure(ctx, job, "agent did not confirm the database operation")
 	}
 	switch payload.Action {
 	case "site_deploy", "site_start", "site_stop", "site_delete", "deploy_tenant_stack", "update_domain_routing":
@@ -151,15 +177,14 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	outputRaw, _ := json.Marshal(map[string]string{"result": result.Output})
 	output := string(outputRaw)
 	if err := w.finish(ctx, job, repository.JobSucceeded, output); err != nil {
-		return err
+		return nil, err
 	}
-	w.fireWebhooks(ctx, job, "job.succeeded", result.Output)
-	return nil
+	return &jobNotification{"job.succeeded", result.Output}, nil
 }
 
 func allowedDuringSuspension(tenant repository.Tenant, action string) bool {
 	switch action {
-	case "set_disk_quota", "collect_resource_usage", "collect_access_stats", "mysql_drop_database", "mysql_drop_user", "mailcow_delete_mailbox", "mailcow_delete_domain":
+	case "set_disk_quota", "collect_resource_usage", "collect_access_stats", "mysql_drop_database", "mysql_drop_user", "postgres_drop_database", "postgres_drop_user", "mailcow_delete_mailbox", "mailcow_delete_domain":
 		return true
 	case "create_linux_user":
 		// Legacy panel-only suspension has no confirmed host transition. Allow
@@ -170,7 +195,7 @@ func allowedDuringSuspension(tenant repository.Tenant, action string) bool {
 	}
 }
 
-func (w *Worker) handleFailure(ctx context.Context, job repository.Job, errMsg string) error {
+func (w *Worker) handleFailure(ctx context.Context, job repository.Job, errMsg string) (*jobNotification, error) {
 	nextAttempt := job.Attempts + 1
 	maxAttempts := job.MaxAttempts
 	if maxAttempts < 1 {
@@ -178,17 +203,20 @@ func (w *Worker) handleFailure(ctx context.Context, job repository.Job, errMsg s
 	}
 	if nextAttempt >= maxAttempts {
 		if err := w.finish(ctx, job, repository.JobFailed, errMsg); err != nil {
-			return err
+			return nil, err
 		}
-		w.fireWebhooks(ctx, job, "job.failed", errMsg)
-		return nil
+		return &jobNotification{"job.failed", errMsg}, nil
 	}
 	delay := time.Duration(nextAttempt*5) * time.Second
-	return w.store.Jobs().MarkRetry(ctx, job.ID, nextAttempt, delay, &errMsg)
+	return nil, w.store.Jobs().MarkRetry(ctx, job.ID, nextAttempt, delay, &errMsg)
 }
 
 func (w *Worker) finish(ctx context.Context, job repository.Job, status repository.JobStatus, detail string) error {
 	payload, _, _ := redactPayload(job.Payload)
+	var metadata JobPayload
+	if json.Unmarshal([]byte(job.Payload), &metadata) == nil && metadata.Database != nil {
+		return w.finishDatabase(ctx, job, *metadata.Database, metadata.Action, status, detail, payload)
+	}
 	return w.store.Jobs().Finish(ctx, job.ID, status, payload, &detail)
 }
 

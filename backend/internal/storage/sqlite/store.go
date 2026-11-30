@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"context"
 	"database/sql"
 
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
@@ -129,3 +130,15 @@ type passwordResetTokenRepository struct{ db *sql.DB }
 type recoveryCodeRepository struct{ db *sql.DB }
 type mailcowDomainRepository struct{ db *sql.DB }
 type mailcowMailboxRepository struct{ db *sql.DB }
+
+func (s *Store) WithDatabaseTransaction(ctx context.Context, tenantID int64, fn func(context.Context) error) error {
+	return repository.DatabaseTransaction(ctx, s.db, tenantID, false, fn)
+}
+
+func (s *Store) DatabaseOperation(ctx context.Context, kind string, tenantID, id int64) (repository.DatabaseOperation, error) {
+	return repository.ReadDatabaseOperation(ctx, s.db, kind, tenantID, id)
+}
+
+func (s *Store) SetDatabaseOperation(ctx context.Context, kind string, tenantID, id int64, op repository.DatabaseOperation) error {
+	return repository.WriteDatabaseOperation(ctx, s.db, kind, tenantID, id, op)
+}

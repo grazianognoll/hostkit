@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -103,6 +104,19 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go worker.Start(ctx, 2*time.Second)
+	quotaInterval, err := time.ParseDuration(envOrDefault("HOSTKIT_DB_USAGE_INTERVAL", "5m"))
+	if err != nil || quotaInterval < 0 {
+		slog.Error("invalid HOSTKIT_DB_USAGE_INTERVAL")
+		os.Exit(1)
+	}
+	resumePercent, err := strconv.Atoi(envOrDefault("HOSTKIT_DB_QUOTA_RESUME_PERCENT", "90"))
+	if err != nil || resumePercent < 1 || resumePercent > 99 {
+		slog.Error("HOSTKIT_DB_QUOTA_RESUME_PERCENT must be between 1 and 99")
+		os.Exit(1)
+	}
+	if quotaInterval > 0 {
+		go worker.RunDatabaseUsage(ctx, quotaInterval, resumePercent)
+	}
 	go srv.RunDomainChecks(ctx)
 
 	// --- Agent health monitor (every 30s) ---

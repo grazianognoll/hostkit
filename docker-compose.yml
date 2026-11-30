@@ -16,6 +16,20 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
 
+  customer-postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: hostkit_agent
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: "${HOSTKIT_CUSTOMER_PG_PASSWORD:?Set HOSTKIT_CUSTOMER_PG_PASSWORD in .env}"
+      POSTGRES_INITDB_ARGS: "--auth=scram-sha-256"
+    command: ["postgres", "-c", "hba_file=/etc/hostkit/pg_hba.conf", "-c", "password_encryption=scram-sha-256"]
+    networks:
+      - db
+    volumes:
+      - customer-pgdata:/var/lib/postgresql/data
+      - ./deploy/customer-postgres/pg_hba.conf:/etc/hostkit/pg_hba.conf:ro
+
   mysql:
     build: ./deploy/mysql
     environment:
@@ -24,8 +38,10 @@ services:
       HOSTKIT_MYSQL_ADMIN_PASSWORD: "${HOSTKIT_MYSQL_ADMIN_PASSWORD:?Set HOSTKIT_MYSQL_ADMIN_PASSWORD in .env}"
     command: ["--skip-name-resolve", "--partial-revokes=OFF"]
     networks:
-      - db
-      - db-admin
+      db:
+      db-admin:
+        aliases:
+          - mysql-admin
     volumes:
       - mysqldata:/var/lib/mysql
 
@@ -37,6 +53,8 @@ services:
     command: ["go", "run", "./cmd/agent"]
     networks:
       default:
+      db:
+        ipv4_address: 172.30.0.2
       db-admin:
         ipv4_address: 172.31.250.2
     environment:
@@ -45,12 +63,14 @@ services:
       AGENT_SIGNING_KEY: "${AGENT_SIGNING_KEY:?Set AGENT_SIGNING_KEY in .env}"
       CLIENTS_ROOT: "/srv/clients"
       HOSTKIT_DELETE_SITE_FILES: "${HOSTKIT_DELETE_SITE_FILES:-0}"
-      MYSQL_HOST: "mysql"
+      HOSTKIT_CUSTOMER_PG_PASSWORD: "${HOSTKIT_CUSTOMER_PG_PASSWORD:?Set HOSTKIT_CUSTOMER_PG_PASSWORD in .env}"
+      MYSQL_HOST: "mysql-admin"
       MYSQL_PORT: "3306"
       HOSTKIT_MYSQL_ADMIN_USER: "hostkit_agent"
       HOSTKIT_MYSQL_ADMIN_PASSWORD: "${HOSTKIT_MYSQL_ADMIN_PASSWORD:?Set HOSTKIT_MYSQL_ADMIN_PASSWORD in .env}"
     depends_on:
       - mysql
+      - customer-postgres
     volumes:
       - ./:/workspace
       - /var/run/docker.sock:/var/run/docker.sock
@@ -68,6 +88,8 @@ services:
              go run ./cmd/api"
     environment:
       API_ADDR: ":8080"
+      HOSTKIT_DB_USAGE_INTERVAL: "${HOSTKIT_DB_USAGE_INTERVAL:-5m}"
+      HOSTKIT_DB_QUOTA_RESUME_PERCENT: "${HOSTKIT_DB_QUOTA_RESUME_PERCENT:-90}"
       DB_DSN: "postgresql://hostkit@postgres:5432/hostkit?sslmode=disable"
       PGPASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
       HOSTKIT_ADMIN_PASSWORD: "${HOSTKIT_ADMIN_PASSWORD:?Set HOSTKIT_ADMIN_PASSWORD in .env}"
@@ -116,6 +138,7 @@ volumes:
   node_modules:
   pgdata:
   mysqldata:
+  customer-pgdata:
 
 networks:
   db:

@@ -206,6 +206,10 @@ type BackupLog struct {
 }
 
 type ManagedDatabase struct {
+	LastJobID   int64
+	LastError   string
+	UsageBytes  int64
+	Engine      string
 	ID          int64
 	TenantID    int64
 	DBName      string
@@ -216,15 +220,22 @@ type ManagedDatabase struct {
 }
 
 type ManagedDatabaseUser struct {
-	ID        int64
-	TenantID  int64
-	Username  string
-	Status    string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	LastJobID   int64
+	LastError   string
+	RemoteCIDRs string
+	Engine      string
+	ID          int64
+	TenantID    int64
+	Username    string
+	Status      string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 type ManagedDatabaseGrant struct {
+	LastJobID  int64
+	LastError  string
+	Status     string
 	ID         int64
 	DatabaseID int64
 	UserID     int64

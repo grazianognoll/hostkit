@@ -105,7 +105,7 @@ func (r *tenantRepo) ConfirmServiceStatus(ctx context.Context, tenantID, jobID i
 }
 
 func (r *tenantRepo) ByID(ctx context.Context, id int64) (repository.Tenant, error) {
-	row := r.db.QueryRowContext(ctx, `SELECT id,client_name,system_id,unix_uid,status,service_status_job_id,agent_id,created_at,updated_at FROM tenants WHERE id=$1`, id)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `SELECT id,client_name,system_id,unix_uid,status,service_status_job_id,agent_id,created_at,updated_at FROM tenants WHERE id=$1`, id)
 	return scanTenant(row)
 }
 func (r *tenantRepo) ByClientName(ctx context.Context, cn string) (repository.Tenant, error) {
@@ -433,7 +433,7 @@ func (r *jobRepo) Create(ctx context.Context, j repository.Job) (repository.Job,
 	var tenantID sql.NullInt64
 	var nextRunAt, startedAt, finishedAt sql.NullTime
 	var errMsg sql.NullString
-	row := r.db.QueryRowContext(ctx, `INSERT INTO jobs (type,attempts,max_attempts,actor_id,tenant_id,payload,status,next_run_at,started_at,finished_at,error) VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8,NOW()),$9,$10,$11) RETURNING id,type,attempts,max_attempts,actor_id,tenant_id,payload,status,next_run_at,started_at,finished_at,error,created_at,updated_at`, j.Type, j.Attempts, j.MaxAttempts, j.ActorID, j.TenantID, j.Payload, j.Status, j.NextRunAt, j.StartedAt, j.FinishedAt, j.Error)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `INSERT INTO jobs (type,attempts,max_attempts,actor_id,tenant_id,payload,status,next_run_at,started_at,finished_at,error) VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8,NOW()),$9,$10,$11) RETURNING id,type,attempts,max_attempts,actor_id,tenant_id,payload,status,next_run_at,started_at,finished_at,error,created_at,updated_at`, j.Type, j.Attempts, j.MaxAttempts, j.ActorID, j.TenantID, j.Payload, j.Status, j.NextRunAt, j.StartedAt, j.FinishedAt, j.Error)
 	err := row.Scan(&out.ID, &out.Type, &out.Attempts, &out.MaxAttempts, &out.ActorID, &tenantID, &out.Payload, &out.Status, &nextRunAt, &startedAt, &finishedAt, &errMsg, &out.CreatedAt, &out.UpdatedAt)
 	if tenantID.Valid {
 		out.TenantID = &tenantID.Int64
@@ -457,7 +457,7 @@ func (r *jobRepo) ByID(ctx context.Context, id int64) (repository.Job, error) {
 	var tenantID sql.NullInt64
 	var nextRunAt, startedAt, finishedAt sql.NullTime
 	var errMsg sql.NullString
-	row := r.db.QueryRowContext(ctx, `SELECT id,type,attempts,max_attempts,actor_id,tenant_id,payload,status,next_run_at,started_at,finished_at,error,created_at,updated_at FROM jobs WHERE id=$1`, id)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `SELECT id,type,attempts,max_attempts,actor_id,tenant_id,payload,status,next_run_at,started_at,finished_at,error,created_at,updated_at FROM jobs WHERE id=$1`, id)
 	err := row.Scan(&j.ID, &j.Type, &j.Attempts, &j.MaxAttempts, &j.ActorID, &tenantID, &j.Payload, &j.Status, &nextRunAt, &startedAt, &finishedAt, &errMsg, &j.CreatedAt, &j.UpdatedAt)
 	if tenantID.Valid {
 		j.TenantID = &tenantID.Int64
@@ -523,12 +523,12 @@ func (r *jobRepo) ClaimNextPending(ctx context.Context) (repository.Job, error) 
 	return j, nil
 }
 func (r *jobRepo) Finish(ctx context.Context, id int64, status repository.JobStatus, payload string, errMsg *string) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE jobs SET status=$1,payload=$2,error=$3,finished_at=NOW(),updated_at=NOW() WHERE id=$4`, status, payload, errMsg, id)
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `UPDATE jobs SET status=$1,payload=$2,error=$3,finished_at=NOW(),updated_at=NOW() WHERE id=$4`, status, payload, errMsg, id)
 	return err
 }
 func (r *jobRepo) MarkRetry(ctx context.Context, id int64, attempt int, delay time.Duration, errMsg *string) error {
 	next := time.Now().UTC().Add(delay)
-	_, err := r.db.ExecContext(ctx, `UPDATE jobs SET status='pending',attempts=$1,next_run_at=$2,error=$3,updated_at=NOW() WHERE id=$4`, attempt, next, errMsg, id)
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `UPDATE jobs SET status='pending',attempts=$1,next_run_at=$2,error=$3,updated_at=NOW() WHERE id=$4`, attempt, next, errMsg, id)
 	return err
 }
 func (r *jobRepo) ListRecent(ctx context.Context, limit int) ([]repository.Job, error) {
@@ -828,46 +828,44 @@ func (r *managedDatabaseRepo) Create(ctx context.Context, d repository.ManagedDa
 }
 
 func (r *managedDatabaseRepo) CreateWithinLimit(ctx context.Context, d repository.ManagedDatabase, limit int) (repository.ManagedDatabase, error) {
-	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return repository.ManagedDatabase{}, err
+	if repository.DatabaseConn(ctx, r.db) == r.db {
+		var err error
+		txErr := repository.DatabaseTransaction(ctx, r.db, d.TenantID, true, func(ctx context.Context) error {
+			d, err = r.CreateWithinLimit(ctx, d, limit)
+			return err
+		})
+		return d, txErr
 	}
-	defer tx.Rollback()
-	// Serialize database creates per tenant. The following statement sees
-	// the committed insert from the previous holder of this lock.
-	var tenantID int64
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM tenants WHERE id=$1 FOR NO KEY UPDATE`, d.TenantID).Scan(&tenantID); err != nil {
-		return repository.ManagedDatabase{}, err
-	}
-	row := tx.QueryRowContext(ctx, `
- INSERT INTO managed_databases (tenant_id, db_name, size_limit_mb, status)
- SELECT $1, $2, $3, $4
+
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `
+ INSERT INTO managed_databases (tenant_id, db_name, size_limit_mb, status, engine)
+ SELECT $1, $2, $3, $4, COALESCE(NULLIF($6, ''), 'mysql')
  WHERE $5::bigint <= 0 OR (SELECT COUNT(*) FROM managed_databases WHERE tenant_id = $1) < $5
- RETURNING id, created_at, updated_at
- `, tenantID, d.DBName, d.SizeLimitMB, d.Status, limit)
-	if err := row.Scan(&d.ID, &d.CreatedAt, &d.UpdatedAt); err != nil {
+ RETURNING id, engine, created_at, updated_at
+ `, d.TenantID, d.DBName, d.SizeLimitMB, d.Status, limit, d.Engine)
+	if err := row.Scan(&d.ID, &d.Engine, &d.CreatedAt, &d.UpdatedAt); err != nil {
 		if err == sql.ErrNoRows {
 			return repository.ManagedDatabase{}, repository.ErrDatabaseLimit
 		}
 		return repository.ManagedDatabase{}, err
 	}
-	return d, tx.Commit()
+	return d, nil
 }
 
 func (r *managedDatabaseRepo) TenantIDByName(ctx context.Context, name string) (int64, error) {
 	var tenantID int64
-	err := r.db.QueryRowContext(ctx, `SELECT tenant_id FROM managed_databases WHERE db_name=$1`, name).Scan(&tenantID)
+	err := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `SELECT tenant_id FROM managed_databases WHERE db_name=$1`, name).Scan(&tenantID)
 	return tenantID, err
 }
 
 func (r *managedDatabaseRepo) ByID(ctx context.Context, id int64) (repository.ManagedDatabase, error) {
 	var d repository.ManagedDatabase
-	row := r.db.QueryRowContext(ctx, `SELECT id,tenant_id,db_name,size_limit_mb,status,created_at,updated_at FROM managed_databases WHERE id=$1`, id)
-	err := row.Scan(&d.ID, &d.TenantID, &d.DBName, &d.SizeLimitMB, &d.Status, &d.CreatedAt, &d.UpdatedAt)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `SELECT id,tenant_id,db_name,size_limit_mb,status,engine,usage_bytes,last_job_id,last_error,created_at,updated_at FROM managed_databases WHERE id=$1`, id)
+	err := row.Scan(&d.ID, &d.TenantID, &d.DBName, &d.SizeLimitMB, &d.Status, &d.Engine, &d.UsageBytes, &d.LastJobID, &d.LastError, &d.CreatedAt, &d.UpdatedAt)
 	return d, err
 }
 func (r *managedDatabaseRepo) ListByTenantID(ctx context.Context, tid int64) ([]repository.ManagedDatabase, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id,tenant_id,db_name,size_limit_mb,status,created_at,updated_at FROM managed_databases WHERE tenant_id=$1 ORDER BY db_name`, tid)
+	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,tenant_id,db_name,size_limit_mb,status,engine,usage_bytes,last_job_id,last_error,created_at,updated_at FROM managed_databases WHERE tenant_id=$1 ORDER BY db_name`, tid)
 	if err != nil {
 		return nil, err
 	}
@@ -875,7 +873,7 @@ func (r *managedDatabaseRepo) ListByTenantID(ctx context.Context, tid int64) ([]
 	var out []repository.ManagedDatabase
 	for rows.Next() {
 		var d repository.ManagedDatabase
-		if err := rows.Scan(&d.ID, &d.TenantID, &d.DBName, &d.SizeLimitMB, &d.Status, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.TenantID, &d.DBName, &d.SizeLimitMB, &d.Status, &d.Engine, &d.UsageBytes, &d.LastJobID, &d.LastError, &d.CreatedAt, &d.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -883,38 +881,38 @@ func (r *managedDatabaseRepo) ListByTenantID(ctx context.Context, tid int64) ([]
 	return out, rows.Err()
 }
 func (r *managedDatabaseRepo) Update(ctx context.Context, d repository.ManagedDatabase) (repository.ManagedDatabase, error) {
-	_, err := r.db.ExecContext(ctx, `UPDATE managed_databases SET size_limit_mb=$1,status=$2,updated_at=NOW() WHERE id=$3`, d.SizeLimitMB, d.Status, d.ID)
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `UPDATE managed_databases SET size_limit_mb=$1,status=$2,usage_bytes=$3,updated_at=NOW() WHERE id=$4`, d.SizeLimitMB, d.Status, d.UsageBytes, d.ID)
 	if err != nil {
 		return repository.ManagedDatabase{}, err
 	}
 	return r.ByID(ctx, d.ID)
 }
 func (r *managedDatabaseRepo) DeleteByID(ctx context.Context, id int64) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM managed_databases WHERE id=$1`, id)
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `DELETE FROM managed_databases WHERE id=$1`, id)
 	return err
 }
 
 // --- ManagedDatabaseUser ---
 func (r *managedDatabaseUserRepo) Create(ctx context.Context, u repository.ManagedDatabaseUser) (repository.ManagedDatabaseUser, error) {
 	var out repository.ManagedDatabaseUser
-	row := r.db.QueryRowContext(ctx, `INSERT INTO managed_database_users (tenant_id,username,status) VALUES ($1,$2,$3) RETURNING id,tenant_id,username,status,created_at,updated_at`, u.TenantID, u.Username, u.Status)
-	err := row.Scan(&out.ID, &out.TenantID, &out.Username, &out.Status, &out.CreatedAt, &out.UpdatedAt)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `INSERT INTO managed_database_users (tenant_id,username,status,engine,remote_cidrs) VALUES ($1,$2,$3,COALESCE(NULLIF($4, ''), 'mysql'),$5) RETURNING id,tenant_id,username,status,engine,remote_cidrs,last_job_id,last_error,created_at,updated_at`, u.TenantID, u.Username, u.Status, u.Engine, u.RemoteCIDRs)
+	err := row.Scan(&out.ID, &out.TenantID, &out.Username, &out.Status, &out.Engine, &out.RemoteCIDRs, &out.LastJobID, &out.LastError, &out.CreatedAt, &out.UpdatedAt)
 	return out, err
 }
 func (r *managedDatabaseUserRepo) TenantIDByName(ctx context.Context, name string) (int64, error) {
 	var tenantID int64
-	err := r.db.QueryRowContext(ctx, `SELECT tenant_id FROM managed_database_users WHERE username=$1`, name).Scan(&tenantID)
+	err := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `SELECT tenant_id FROM managed_database_users WHERE username=$1`, name).Scan(&tenantID)
 	return tenantID, err
 }
 
 func (r *managedDatabaseUserRepo) ByID(ctx context.Context, id int64) (repository.ManagedDatabaseUser, error) {
 	var u repository.ManagedDatabaseUser
-	row := r.db.QueryRowContext(ctx, `SELECT id,tenant_id,username,status,created_at,updated_at FROM managed_database_users WHERE id=$1`, id)
-	err := row.Scan(&u.ID, &u.TenantID, &u.Username, &u.Status, &u.CreatedAt, &u.UpdatedAt)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `SELECT id,tenant_id,username,status,engine,remote_cidrs,last_job_id,last_error,created_at,updated_at FROM managed_database_users WHERE id=$1`, id)
+	err := row.Scan(&u.ID, &u.TenantID, &u.Username, &u.Status, &u.Engine, &u.RemoteCIDRs, &u.LastJobID, &u.LastError, &u.CreatedAt, &u.UpdatedAt)
 	return u, err
 }
 func (r *managedDatabaseUserRepo) ListByTenantID(ctx context.Context, tid int64) ([]repository.ManagedDatabaseUser, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id,tenant_id,username,status,created_at,updated_at FROM managed_database_users WHERE tenant_id=$1 ORDER BY username`, tid)
+	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,tenant_id,username,status,engine,remote_cidrs,last_job_id,last_error,created_at,updated_at FROM managed_database_users WHERE tenant_id=$1 ORDER BY username`, tid)
 	if err != nil {
 		return nil, err
 	}
@@ -922,7 +920,7 @@ func (r *managedDatabaseUserRepo) ListByTenantID(ctx context.Context, tid int64)
 	var out []repository.ManagedDatabaseUser
 	for rows.Next() {
 		var u repository.ManagedDatabaseUser
-		if err := rows.Scan(&u.ID, &u.TenantID, &u.Username, &u.Status, &u.CreatedAt, &u.UpdatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.TenantID, &u.Username, &u.Status, &u.Engine, &u.RemoteCIDRs, &u.LastJobID, &u.LastError, &u.CreatedAt, &u.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -930,19 +928,19 @@ func (r *managedDatabaseUserRepo) ListByTenantID(ctx context.Context, tid int64)
 	return out, rows.Err()
 }
 func (r *managedDatabaseUserRepo) DeleteByID(ctx context.Context, id int64) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM managed_database_users WHERE id=$1`, id)
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `DELETE FROM managed_database_users WHERE id=$1`, id)
 	return err
 }
 
 // --- ManagedDatabaseGrant ---
 func (r *managedDatabaseGrantRepo) Create(ctx context.Context, g repository.ManagedDatabaseGrant) (repository.ManagedDatabaseGrant, error) {
 	var out repository.ManagedDatabaseGrant
-	row := r.db.QueryRowContext(ctx, `INSERT INTO managed_database_grants (database_id,user_id,privilege) VALUES ($1,$2,$3) RETURNING id,database_id,user_id,privilege,created_at`, g.DatabaseID, g.UserID, g.Privilege)
-	err := row.Scan(&out.ID, &out.DatabaseID, &out.UserID, &out.Privilege, &out.CreatedAt)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `INSERT INTO managed_database_grants (database_id,user_id,privilege,tenant_id,engine,status) VALUES ($1,$2,$3,(SELECT tenant_id FROM managed_databases WHERE id=$1),(SELECT engine FROM managed_databases WHERE id=$1),COALESCE(NULLIF($4,''),'active')) RETURNING id,database_id,user_id,privilege,status,last_job_id,last_error,created_at`, g.DatabaseID, g.UserID, g.Privilege, g.Status)
+	err := row.Scan(&out.ID, &out.DatabaseID, &out.UserID, &out.Privilege, &out.Status, &out.LastJobID, &out.LastError, &out.CreatedAt)
 	return out, err
 }
 func (r *managedDatabaseGrantRepo) ListByDatabaseID(ctx context.Context, dbID int64) ([]repository.ManagedDatabaseGrant, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id,database_id,user_id,privilege,created_at FROM managed_database_grants WHERE database_id=$1`, dbID)
+	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,database_id,user_id,privilege,status,last_job_id,last_error,created_at FROM managed_database_grants WHERE database_id=$1`, dbID)
 	if err != nil {
 		return nil, err
 	}
@@ -950,7 +948,7 @@ func (r *managedDatabaseGrantRepo) ListByDatabaseID(ctx context.Context, dbID in
 	var out []repository.ManagedDatabaseGrant
 	for rows.Next() {
 		var g repository.ManagedDatabaseGrant
-		if err := rows.Scan(&g.ID, &g.DatabaseID, &g.UserID, &g.Privilege, &g.CreatedAt); err != nil {
+		if err := rows.Scan(&g.ID, &g.DatabaseID, &g.UserID, &g.Privilege, &g.Status, &g.LastJobID, &g.LastError, &g.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, g)
@@ -958,7 +956,7 @@ func (r *managedDatabaseGrantRepo) ListByDatabaseID(ctx context.Context, dbID in
 	return out, rows.Err()
 }
 func (r *managedDatabaseGrantRepo) ListByUserID(ctx context.Context, uid int64) ([]repository.ManagedDatabaseGrant, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id,database_id,user_id,privilege,created_at FROM managed_database_grants WHERE user_id=$1`, uid)
+	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,database_id,user_id,privilege,status,last_job_id,last_error,created_at FROM managed_database_grants WHERE user_id=$1`, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -966,7 +964,7 @@ func (r *managedDatabaseGrantRepo) ListByUserID(ctx context.Context, uid int64) 
 	var out []repository.ManagedDatabaseGrant
 	for rows.Next() {
 		var g repository.ManagedDatabaseGrant
-		if err := rows.Scan(&g.ID, &g.DatabaseID, &g.UserID, &g.Privilege, &g.CreatedAt); err != nil {
+		if err := rows.Scan(&g.ID, &g.DatabaseID, &g.UserID, &g.Privilege, &g.Status, &g.LastJobID, &g.LastError, &g.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, g)
@@ -974,7 +972,7 @@ func (r *managedDatabaseGrantRepo) ListByUserID(ctx context.Context, uid int64) 
 	return out, rows.Err()
 }
 func (r *managedDatabaseGrantRepo) DeleteByID(ctx context.Context, id int64) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM managed_database_grants WHERE id=$1`, id)
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `DELETE FROM managed_database_grants WHERE id=$1`, id)
 	return err
 }
 
@@ -1100,7 +1098,7 @@ func (r *agentRepo) Update(ctx context.Context, a repository.Agent) (repository.
 func (r *agentRepo) ByID(ctx context.Context, id int64) (repository.Agent, error) {
 	var a repository.Agent
 	var lastSeen sql.NullTime
-	row := r.db.QueryRowContext(ctx, `SELECT id,name,url,token,status,last_seen_at,created_at,updated_at FROM agents WHERE id=$1`, id)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `SELECT id,name,url,token,status,last_seen_at,created_at,updated_at FROM agents WHERE id=$1`, id)
 	err := row.Scan(&a.ID, &a.Name, &a.URL, &a.Token, &a.Status, &lastSeen, &a.CreatedAt, &a.UpdatedAt)
 	if lastSeen.Valid {
 		a.LastSeenAt = &lastSeen.Time
@@ -1133,5 +1131,16 @@ func (r *agentRepo) DeleteByID(ctx context.Context, id int64) error {
 }
 func (r *agentRepo) TouchLastSeen(ctx context.Context, id int64) error {
 	_, err := r.db.ExecContext(ctx, `UPDATE agents SET last_seen_at=NOW(),updated_at=NOW() WHERE id=$1`, id)
+	return err
+}
+
+func (r *managedDatabaseGrantRepo) ByID(ctx context.Context, id int64) (repository.ManagedDatabaseGrant, error) {
+	var g repository.ManagedDatabaseGrant
+	err := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `SELECT id,database_id,user_id,privilege,status,last_job_id,last_error,created_at FROM managed_database_grants WHERE id=$1`, id).Scan(&g.ID, &g.DatabaseID, &g.UserID, &g.Privilege, &g.Status, &g.LastJobID, &g.LastError, &g.CreatedAt)
+	return g, err
+}
+
+func (r *managedDatabaseUserRepo) SetRemoteCIDRs(ctx context.Context, id int64, cidrs string) error {
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `UPDATE managed_database_users SET remote_cidrs=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2`, cidrs, id)
 	return err
 }

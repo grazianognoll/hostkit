@@ -26,6 +26,7 @@ type suspensionState struct {
 	UnlockUnix       bool
 	UnixExpiry       string
 	Containers       map[string]containerState
+	PostgresRoles    map[string]bool
 	MySQLUsers       map[string]bool // true if the account was unlocked before suspension
 }
 
@@ -170,7 +171,7 @@ func (e *Executor) setSuspension(payload json.RawMessage) (output string, result
 		if dockerErr == nil {
 			dockerErr = e.applyContainerSuspension(ctx, ids, true, &state)
 		}
-		err := errors.Join(unixErr, dockerErr, e.applyMySQLSuspension(ctx, req.Tenant, true, &state), e.applyMailSuspension(ctx, req, true))
+		err := errors.Join(unixErr, dockerErr, e.applyMySQLSuspension(ctx, req.Tenant, true, &state), e.applyPostgresSuspension(ctx, req.Tenant, true, &state), e.applyMailSuspension(ctx, req, true))
 		if err != nil {
 			return "", err
 		}
@@ -191,9 +192,12 @@ func (e *Executor) setSuspension(payload json.RawMessage) (output string, result
 		defer cancel()
 		resultErr = errors.Join(resultErr, e.writeSuspension(state), e.lockTenantUnix(rollback, req.Tenant, uid),
 			e.applyContainerSuspension(rollback, ids, true, &state),
-			e.applyMySQLSuspension(rollback, req.Tenant, true, &state), e.applyMailSuspension(rollback, req, true))
+			e.applyMySQLSuspension(rollback, req.Tenant, true, &state), e.applyPostgresSuspension(rollback, req.Tenant, true, &state), e.applyMailSuspension(rollback, req, true))
 	}()
 	if err := e.applyMySQLSuspension(ctx, req.Tenant, false, &state); err != nil {
+		return "", err
+	}
+	if err := e.applyPostgresSuspension(ctx, req.Tenant, false, &state); err != nil {
 		return "", err
 	}
 	if err := e.applyMailSuspension(ctx, req, false); err != nil {
@@ -348,7 +352,11 @@ func (e *Executor) applyMySQLSuspension(ctx context.Context, tenant string, susp
 	if !suspend {
 		return nil
 	}
-	sessions, err := e.mysqlExecContext(ctx, fmt.Sprintf("SELECT ID FROM information_schema.PROCESSLIST WHERE LEFT(BINARY USER, %d) = '%s';", len(prefix), prefix))
+	return e.killMySQLSessions(ctx, fmt.Sprintf("LEFT(BINARY USER, %d) = '%s'", len(prefix), prefix))
+}
+
+func (e *Executor) killMySQLSessions(ctx context.Context, predicate string) error {
+	sessions, err := e.mysqlExecContext(ctx, "SELECT ID FROM information_schema.PROCESSLIST WHERE "+predicate+";")
 	if err != nil {
 		return err
 	}
