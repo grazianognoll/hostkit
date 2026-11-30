@@ -5,8 +5,8 @@
 Build a multi-tenant hosting panel integrated with the current server stack:
 
 - Traefik reverse proxy (`/srv/traefik/compose.yml`)
-- Per-client Docker Compose stacks (`/srv/clients/$CLIENTNAME/compose.yml`)
-- Chrooted SFTP users (`/etc/ssh/sshd_config_sftp`, group `sftpusers`)
+- Per-client Docker Compose stacks (`/srv/clients/<system-id>/compose.yml`)
+- Chrooted SFTP users with a private primary group and per-user OpenSSH policy
 
 The panel provides self-service tools for clients and management/provisioning tools for admins.
 
@@ -98,14 +98,15 @@ All mutating infrastructure actions must execute as async jobs through the agent
 ### 6.3 Admin Features
 
 - Create new client account end-to-end:
-  - Create Linux user in `sftpusers`
-  - Create `/srv/clients/$CLIENTNAME` structure
+  - Create a Unix user and group named by the tenant’s immutable system ID
+  - Create a root-owned `/srv/clients/<system-id>` home with tenant-owned `web`, `logs` and `tmp` directories
   - Generate baseline files:
     - `compose.yml`
     - `nginx/default.conf`
     - `public/www`
-    - `public/.ssh/authorized_keys`
-  - Deploy/update client stack
+    - `.ssh/authorized_keys` (written by key sync)
+  - Queue a separate deployment job to deploy/update the client stack
+- Queue tenant suspension or restoration and update panel status only after the host agent confirms. See [Tenant isolation](docs/ISOLATION.md).
 - Configure per-client feature toggles:
   - Runtime options: PHP, Node.js, MySQL, email forwarding
   - Limits: CPU, RAM, storage, site/domain count

@@ -1,0 +1,1 @@
+ALTER TABLE tenants ADD COLUMN service_status_job_id INTEGER NOT NULL DEFAULT 0;

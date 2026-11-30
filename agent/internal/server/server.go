@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -24,6 +25,7 @@ type Server struct {
 type executeRequest struct {
 	Action  string          `json:"action"`
 	Tenant  string          `json:"tenant"`
+	JobID   int64           `json:"job_id"`
 	Payload json.RawMessage `json:"payload"`
 }
 
@@ -66,7 +68,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	if clientsRoot == "" {
 		clientsRoot = "./tmp/clients"
 	}
-	if err := os.MkdirAll(clientsRoot, 0o700); err != nil {
+	if err := os.MkdirAll(clientsRoot, 0o755); err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "unhealthy", "clients_root": "not writable"})
 		return
 	}
@@ -110,8 +112,22 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Action == actions.ActionSetTenantSuspension {
+		var input struct {
+			JobID int64 `json:"job_id"`
+		}
+		if json.Unmarshal(req.Payload, &input) != nil || input.JobID <= 0 || input.JobID != req.JobID {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid suspension job ID"})
+			return
+		}
+	}
+
 	output, err := s.executor.Execute(req.Action, req.Tenant, req.Payload)
 	if err != nil {
+		switch req.Action {
+		case actions.ActionSetTenantSuspension, actions.ActionCreateLinuxUser, actions.ActionDeleteLinuxUser, actions.ActionRotateSFTPPassword, actions.ActionSetSFTPPasswordAuth, actions.ActionSyncAuthorizedKeys:
+			slog.Warn("tenant host action failed", "action", req.Action, "job_id", req.JobID, "error", err)
+		}
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}

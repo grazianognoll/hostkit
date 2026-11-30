@@ -21,14 +21,17 @@ type User struct {
 }
 
 type Tenant struct {
-	ID         int64
-	ClientName string
-	LinuxUser  string
-	BasePath   string
-	Status     string
-	AgentID    *int64
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	ID                 int64
+	ClientName         string
+	LinuxUser          string
+	SystemID           string
+	UnixUID            int64
+	ServiceStatusJobID int64 `json:"-"`
+	BasePath           string
+	Status             string
+	AgentID            *int64
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 type Agent struct {

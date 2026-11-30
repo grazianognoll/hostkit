@@ -70,23 +70,50 @@ func scanUser(row interface{ Scan(dest ...any) error }) (repository.User, error)
 // --- Tenant ---
 
 func (r *tenantRepo) Create(ctx context.Context, t repository.Tenant) (repository.Tenant, error) {
-	row := r.db.QueryRowContext(ctx, `INSERT INTO tenants (client_name,linux_user,base_path,status,agent_id) VALUES ($1,$2,$3,$4,$5) RETURNING id,client_name,linux_user,base_path,status,agent_id,created_at,updated_at`, t.ClientName, t.LinuxUser, t.BasePath, t.Status, t.AgentID)
-	return scanTenant(row)
+	systemID, minUID, maxUID, err := repository.NewTenantIdentity()
+	if err != nil {
+		return repository.Tenant{}, err
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return repository.Tenant{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE tenants IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return repository.Tenant{}, err
+	}
+	row := tx.QueryRowContext(ctx, `
+ INSERT INTO tenants (client_name,linux_user,base_path,status,agent_id,system_id,unix_uid)
+ SELECT $1,$2,$3,$4,$5,$2,COALESCE(MAX(unix_uid)+1,$6)
+ FROM tenants WHERE unix_uid BETWEEN $6 AND $7
+ HAVING COALESCE(MAX(unix_uid)+1,$6) <= $7
+ RETURNING id,client_name,system_id,unix_uid,status,service_status_job_id,agent_id,created_at,updated_at
+ `, t.ClientName, systemID, repository.TenantBasePath(systemID), t.Status, t.AgentID, minUID, maxUID)
+	created, err := scanTenant(row)
+	if err != nil {
+		return repository.Tenant{}, err
+	}
+	return created, tx.Commit()
 }
 func (r *tenantRepo) Update(ctx context.Context, t repository.Tenant) (repository.Tenant, error) {
-	row := r.db.QueryRowContext(ctx, `UPDATE tenants SET client_name=$1,linux_user=$2,base_path=$3,status=$4,agent_id=$5,updated_at=NOW() WHERE id=$6 RETURNING id,client_name,linux_user,base_path,status,agent_id,created_at,updated_at`, t.ClientName, t.LinuxUser, t.BasePath, t.Status, t.AgentID, t.ID)
+	row := r.db.QueryRowContext(ctx, `UPDATE tenants SET client_name=$1,agent_id=$2,updated_at=NOW() WHERE id=$3 RETURNING id,client_name,system_id,unix_uid,status,service_status_job_id,agent_id,created_at,updated_at`, t.ClientName, t.AgentID, t.ID)
 	return scanTenant(row)
 }
+func (r *tenantRepo) ConfirmServiceStatus(ctx context.Context, tenantID, jobID int64, status string) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE tenants SET status = $1, service_status_job_id = $2, updated_at = NOW() WHERE id = $3 AND service_status_job_id <= $2`, status, jobID, tenantID)
+	return err
+}
+
 func (r *tenantRepo) ByID(ctx context.Context, id int64) (repository.Tenant, error) {
-	row := r.db.QueryRowContext(ctx, `SELECT id,client_name,linux_user,base_path,status,agent_id,created_at,updated_at FROM tenants WHERE id=$1`, id)
+	row := r.db.QueryRowContext(ctx, `SELECT id,client_name,system_id,unix_uid,status,service_status_job_id,agent_id,created_at,updated_at FROM tenants WHERE id=$1`, id)
 	return scanTenant(row)
 }
 func (r *tenantRepo) ByClientName(ctx context.Context, cn string) (repository.Tenant, error) {
-	row := r.db.QueryRowContext(ctx, `SELECT id,client_name,linux_user,base_path,status,agent_id,created_at,updated_at FROM tenants WHERE client_name=$1`, cn)
+	row := r.db.QueryRowContext(ctx, `SELECT id,client_name,system_id,unix_uid,status,service_status_job_id,agent_id,created_at,updated_at FROM tenants WHERE client_name=$1`, cn)
 	return scanTenant(row)
 }
 func (r *tenantRepo) List(ctx context.Context) ([]repository.Tenant, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id,client_name,linux_user,base_path,status,agent_id,created_at,updated_at FROM tenants ORDER BY id DESC`)
+	rows, err := r.db.QueryContext(ctx, `SELECT id,client_name,system_id,unix_uid,status,service_status_job_id,agent_id,created_at,updated_at FROM tenants ORDER BY id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -104,10 +131,12 @@ func (r *tenantRepo) List(ctx context.Context) ([]repository.Tenant, error) {
 func scanTenant(s interface{ Scan(dest ...any) error }) (repository.Tenant, error) {
 	var t repository.Tenant
 	var agentID sql.NullInt64
-	err := s.Scan(&t.ID, &t.ClientName, &t.LinuxUser, &t.BasePath, &t.Status, &agentID, &t.CreatedAt, &t.UpdatedAt)
+	err := s.Scan(&t.ID, &t.ClientName, &t.SystemID, &t.UnixUID, &t.Status, &t.ServiceStatusJobID, &agentID, &t.CreatedAt, &t.UpdatedAt)
 	if agentID.Valid {
 		t.AgentID = &agentID.Int64
 	}
+	t.LinuxUser = t.SystemID
+	t.BasePath = repository.TenantBasePath(t.SystemID)
 	return t, err
 }
 

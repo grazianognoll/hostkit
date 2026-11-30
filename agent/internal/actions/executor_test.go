@@ -17,15 +17,15 @@ func TestUpdateDomainRoutingWritesManagedBlock(t *testing.T) {
 	exec := NewExecutor(NewRegistry(), root, nil)
 
 	payload, _ := json.Marshal(map[string]any{
-		"tenant_linux_user": "client1",
+		"tenant_linux_user": "t0000000000000001",
 		"domains":           []string{"www.example.com", "example.com", "example.com"},
 	})
-	_, err := exec.Execute(ActionUpdateDomainRouting, "client1", payload)
+	_, err := exec.Execute(ActionUpdateDomainRouting, "t0000000000000001", payload)
 	if err != nil {
 		t.Fatalf("execute update_domain_routing: %v", err)
 	}
 
-	composePath := filepath.Join(root, "client1", "compose.yml")
+	composePath := filepath.Join(root, "t0000000000000001", "compose.yml")
 	content, err := os.ReadFile(composePath)
 	if err != nil {
 		t.Fatalf("read compose: %v", err)
@@ -49,7 +49,7 @@ func TestUpdateDomainRoutingRollsBackOnInvalidDomain(t *testing.T) {
 	root := t.TempDir()
 	exec := NewExecutor(NewRegistry(), root, nil)
 
-	composePath := filepath.Join(root, "client1", "compose.yml")
+	composePath := filepath.Join(root, "t0000000000000001", "compose.yml")
 	if err := os.MkdirAll(filepath.Dir(composePath), 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
@@ -59,10 +59,10 @@ func TestUpdateDomainRoutingRollsBackOnInvalidDomain(t *testing.T) {
 	}
 
 	payload, _ := json.Marshal(map[string]any{
-		"tenant_linux_user": "client1",
+		"tenant_linux_user": "t0000000000000001",
 		"domains":           []string{"bad\"domain.com"},
 	})
-	if _, err := exec.Execute(ActionUpdateDomainRouting, "client1", payload); err == nil {
+	if _, err := exec.Execute(ActionUpdateDomainRouting, "t0000000000000001", payload); err == nil {
 		t.Fatal("expected error for invalid domain")
 	}
 	after, err := os.ReadFile(composePath)
@@ -122,7 +122,7 @@ func TestValidateComposeTenantPath(t *testing.T) {
 			t.Errorf("accepted invalid tenant path segment %q", user)
 		}
 	}
-	if err := validateLinuxUser("client_1-web"); err != nil {
+	if err := validateLinuxUser("t0000000000000001"); err != nil {
 		t.Fatal(err)
 	}
 }

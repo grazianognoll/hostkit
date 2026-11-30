@@ -6,15 +6,19 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/emanuele/hostkit/backend/internal/agentclient"
 	"github.com/emanuele/hostkit/backend/internal/auth"
+	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/emanuele/hostkit/backend/internal/storage/sqlite"
@@ -1138,6 +1142,8 @@ func TestTenantSuspension(t *testing.T) {
 	db := mustOpenTestDB(t)
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
+	execSQL(t, db, `INSERT INTO mailcow_domains (id,tenant_id,domain_name) VALUES (11,1,'owned.test'),(22,2,'foreign.test');
+ INSERT INTO mailcow_mailboxes (tenant_id,mailcow_domain_id,local_part) VALUES (1,11,'owned'),(2,22,'foreign');`)
 
 	server := NewServer(store, Config{DisableAdminMFA: true, SessionTTL: time.Hour, CookieSecure: false})
 	ts := httptest.NewServer(server.Handler())
@@ -1164,9 +1170,56 @@ func TestTenantSuspension(t *testing.T) {
 		t.Fatalf("suspend request: %v", err)
 	}
 	defer suspendResp.Body.Close()
-	if suspendResp.StatusCode != http.StatusOK {
+	if suspendResp.StatusCode != http.StatusAccepted {
 		raw, _ := io.ReadAll(suspendResp.Body)
-		t.Fatalf("expected 200, got %d body=%s", suspendResp.StatusCode, string(raw))
+		t.Fatalf("expected 202, got %d body=%s", suspendResp.StatusCode, raw)
+	}
+	ctx := context.Background()
+	var calls atomic.Int32
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var input agentclient.ExecuteRequest
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Tenant != "t0000000000000001" || input.Action != "set_tenant_suspension" {
+			t.Errorf("unexpected suspension request: %+v %v", input, err)
+		}
+		call := calls.Add(1)
+		var service struct {
+			Suspended bool
+			JobID     int64 `json:"job_id"`
+			UnixUID   int64 `json:"unix_uid"`
+			Domains   []struct {
+				Name      string
+				Mailboxes []struct{ Address string }
+			}
+		}
+		if err := json.Unmarshal(input.Payload, &service); err != nil || service.JobID != input.JobID || service.UnixUID != 20000 ||
+			len(service.Domains) != 1 || service.Domains[0].Name != "owned.test" ||
+			len(service.Domains[0].Mailboxes) != 1 || service.Domains[0].Mailboxes[0].Address != "owned@owned.test" ||
+			service.Suspended != (call < 3) {
+			t.Errorf("unexpected tenant service inventory: %+v %v", service, err)
+		}
+		if call == 1 {
+			_, _ = io.WriteString(w, `{"status":"error"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"status":"ok","output":"applied"}`)
+	}))
+	defer agent.Close()
+	tenant, err := store.Tenants().ByID(ctx, 1)
+	if err != nil || tenant.Status != "active" {
+		t.Fatalf("status changed before confirmation: %s %v", tenant.Status, err)
+	}
+	worker := jobs.NewWorker(store, agentclient.New(agent.URL, "token"), slog.Default(), nil)
+	if err := worker.ProcessOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	tenant, err = store.Tenants().ByID(ctx, 1)
+	if err != nil || tenant.Status != "active" {
+		t.Fatalf("an unconfirmed response suspended the tenant: %v %v", tenant, err)
+	}
+	execSQL(t, db, `UPDATE jobs SET next_run_at=CURRENT_TIMESTAMP WHERE status='pending'`)
+	if err := worker.ProcessOnce(ctx); err != nil {
+		t.Fatal(err)
 	}
 
 	// Client1 should now be blocked
@@ -1182,6 +1235,26 @@ func TestTenantSuspension(t *testing.T) {
 	if meResp.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 for suspended tenant, got %d", meResp.StatusCode)
 	}
+	restoreReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+"/api/admin/tenants/status", strings.NewReader(`{"tenant_id":1,"status":"active"}`))
+	restoreReq.Header.Set("Content-Type", "application/json")
+	restoreReq.Header.Set("X-CSRF-Token", csrfToken)
+	restoreResp, err := adminClient.Do(restoreReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoreResp.Body.Close()
+	if restoreResp.StatusCode != http.StatusAccepted {
+		t.Fatalf("restore enqueue returned %d", restoreResp.StatusCode)
+	}
+	if err := worker.ProcessOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restored := get(t, clientHttp, ts.URL+"/api/me")
+	defer restored.Body.Close()
+	if restored.StatusCode != http.StatusOK {
+		t.Fatalf("restored tenant status %d", restored.StatusCode)
+	}
+
 }
 
 func TestSiteLimitEnforcement(t *testing.T) {
@@ -1249,6 +1322,9 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		base_path TEXT NOT NULL UNIQUE,
 		status TEXT NOT NULL DEFAULT 'active',
 		agent_id INTEGER,
+  system_id TEXT NOT NULL UNIQUE,
+  unix_uid INTEGER NOT NULL UNIQUE,
+  service_status_job_id INTEGER NOT NULL DEFAULT 0,
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
@@ -1464,8 +1540,8 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 	);
 	`)
 
-	execSQL(t, db, `INSERT INTO tenants (id, client_name, linux_user, base_path) VALUES (1, 'tenant-one', 'client1', '/srv/clients/client1')`)
-	execSQL(t, db, `INSERT INTO tenants (id, client_name, linux_user, base_path) VALUES (2, 'tenant-two', 'client2', '/srv/clients/client2')`)
+	execSQL(t, db, `INSERT INTO tenants (id, client_name, linux_user, base_path, system_id, unix_uid) VALUES (1, 'tenant-one', 'client1', '/srv/clients/client1', 't0000000000000001', 20000)`)
+	execSQL(t, db, `INSERT INTO tenants (id, client_name, linux_user, base_path, system_id, unix_uid) VALUES (2, 'tenant-two', 'client2', '/srv/clients/client2', 't0000000000000002', 20001)`)
 
 	clientHash, err := auth.HashPassword("secret-client1")
 	if err != nil {

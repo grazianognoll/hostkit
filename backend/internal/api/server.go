@@ -81,6 +81,8 @@ type Principal struct {
 
 type principalContextKey struct{}
 
+var mysqlResourceSuffix = regexp.MustCompile(`^[a-z0-9_]+$`)
+
 var sshKeyPattern = regexp.MustCompile(`^(ssh-(rsa|ed25519)|ecdsa-sha2-nistp(256|384|521))\s+[A-Za-z0-9+/=]+(?:\s+.*)?$`)
 
 type webAuthnUser struct {
@@ -466,19 +468,14 @@ func (s *Server) handleMeSFTPPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if len(strings.TrimSpace(req.NewPassword)) < 12 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password must be at least 12 chars"})
+	if len(strings.TrimSpace(req.NewPassword)) < 12 || strings.ContainsAny(req.NewPassword, "\r\n\x00") {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "SFTP password must have at least 12 characters and contain no line breaks or NUL characters"})
 		return
 	}
 
 	tenant, err := s.store.Tenants().ByID(r.Context(), *p.User.TenantID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load tenant failed"})
-		return
-	}
-	hash, err := auth.HashPassword(req.NewPassword)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "password hash failed"})
 		return
 	}
 	now := time.Now().UTC()
@@ -493,7 +490,7 @@ func (s *Server) handleMeSFTPPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	job, err := s.enqueueAgentActionJob(r.Context(), p.User, "rotate_sftp_password", p.User.TenantID, map[string]any{
 		"tenant_linux_user": tenant.LinuxUser,
-		"password_hash":     hash,
+		"password":          req.NewPassword,
 	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue job failed"})
@@ -1126,6 +1123,10 @@ func (s *Server) handleAdminJobs(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "a positive tenant_id is required"})
 			return
 		}
+		if req.Action == "set_tenant_suspension" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "use the tenant status endpoint"})
+			return
+		}
 		if len(req.Input) == 0 {
 			req.Input = json.RawMessage(`{}`)
 		}
@@ -1193,7 +1194,7 @@ func (s *Server) handleAdminTenants(w http.ResponseWriter, r *http.Request) {
 		p := principalFromContext(r.Context())
 		var req struct {
 			ClientName string `json:"client_name"`
-			LinuxUser  string `json:"linux_user"`
+			LinuxUser  string `json:"linux_user"` // Legacy input, ignored.
 			Password   string `json:"password"`
 		}
 		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
@@ -1201,14 +1202,9 @@ func (s *Server) handleAdminTenants(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		clientName := strings.TrimSpace(req.ClientName)
-		linuxUser := strings.TrimSpace(req.LinuxUser)
 		password := strings.TrimSpace(req.Password)
-		if clientName == "" || linuxUser == "" || password == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "client_name, linux_user, and password are required"})
-			return
-		}
-		if strings.Contains(linuxUser, "/") || strings.Contains(linuxUser, "..") {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "linux_user contains invalid characters"})
+		if clientName == "" || password == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "client_name and password are required"})
 			return
 		}
 		if len(password) < 8 {
@@ -1218,8 +1214,6 @@ func (s *Server) handleAdminTenants(w http.ResponseWriter, r *http.Request) {
 
 		tenant, err := s.store.Tenants().Create(r.Context(), repository.Tenant{
 			ClientName: clientName,
-			LinuxUser:  linuxUser,
-			BasePath:   "/srv/clients/" + linuxUser,
 			Status:     "provisioning",
 		})
 		if err != nil {
@@ -1243,7 +1237,7 @@ func (s *Server) handleAdminTenants(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		job, err := s.enqueueAgentActionJob(r.Context(), p.User, "create_linux_user", &tenant.ID, map[string]any{
-			"tenant_linux_user": linuxUser,
+			"tenant_linux_user": tenant.SystemID,
 		})
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue job failed"})
@@ -1711,14 +1705,14 @@ func (s *Server) handleAdminTenantStatus(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
 		return
 	}
-	tenant.Status = req.Status
-	tenant, err = s.store.Tenants().Update(r.Context(), tenant)
+	job, err := s.enqueueAgentActionJob(r.Context(), p.User, "set_tenant_suspension", &tenant.ID, map[string]any{"status": req.Status})
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update tenant failed"})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue tenant status failed"})
 		return
 	}
-	_ = s.audit(r.Context(), &p.User, "admin.tenant.status", fmt.Sprintf("tenant:%d", tenant.ID), "success", fmt.Sprintf(`{"status":"%s"}`, req.Status))
-	writeJSON(w, http.StatusOK, map[string]any{"tenant": tenant})
+	_ = s.audit(r.Context(), &p.User, "admin.tenant.status", fmt.Sprintf("tenant:%d", tenant.ID), "queued", fmt.Sprintf(`{"status":"%s","job_id":%d}`, req.Status, job.ID))
+	writeJSON(w, http.StatusAccepted, map[string]any{"tenant": tenant, "job_id": job.ID})
+
 }
 
 // --- P0: Recovery codes ---
@@ -1903,6 +1897,10 @@ func (s *Server) handleAdminTenantAssignAgent(w http.ResponseWriter, r *http.Req
 	tenant, err := s.store.Tenants().ByID(r.Context(), req.TenantID)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
+		return
+	}
+	if tenant.Status == "suspended" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "restore tenant services before changing the assigned agent"})
 		return
 	}
 	// Validate agent exists if specified
@@ -2315,7 +2313,7 @@ func (s *Server) handleMeDatabases(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load tenant failed"})
 		return
 	}
-	prefix := strings.ReplaceAll(tenant.ClientName, "-", "_") + "_"
+	prefix := tenant.SystemID + "_"
 
 	switch r.Method {
 	case http.MethodGet:
@@ -2335,8 +2333,8 @@ func (s *Server) handleMeDatabases(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		name := strings.ToLower(strings.TrimSpace(req.Name))
-		if name == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required"})
+		if !mysqlResourceSuffix.MatchString(name) || len(prefix)+len(name) > 64 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid database name suffix"})
 			return
 		}
 		dbName := prefix + name
@@ -2406,7 +2404,7 @@ func (s *Server) handleMeDatabaseUsers(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load tenant failed"})
 		return
 	}
-	prefix := strings.ReplaceAll(tenant.ClientName, "-", "_") + "_"
+	prefix := tenant.SystemID + "_"
 
 	switch r.Method {
 	case http.MethodGet:
@@ -2426,8 +2424,8 @@ func (s *Server) handleMeDatabaseUsers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		name := strings.ToLower(strings.TrimSpace(req.Name))
-		if name == "" || req.Password == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name and password are required"})
+		if !mysqlResourceSuffix.MatchString(name) || len(prefix)+len(name) > 32 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid database user name suffix"})
 			return
 		}
 		if len(req.Password) < 8 {
@@ -3381,7 +3379,6 @@ func (s *Server) enqueueAgentActionJob(ctx context.Context, user repository.User
 	if len(maxAttempts) > 0 && maxAttempts[0] > 0 {
 		retries = maxAttempts[0]
 	}
-	now := time.Now().UTC()
 	return s.store.Jobs().Create(ctx, repository.Job{
 		Type:        "agent_action",
 		Attempts:    0,
@@ -3390,7 +3387,6 @@ func (s *Server) enqueueAgentActionJob(ctx context.Context, user repository.User
 		TenantID:    tenantID,
 		Payload:     string(payloadRaw),
 		Status:      repository.JobPending,
-		NextRunAt:   &now,
 	})
 }
 

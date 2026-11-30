@@ -48,7 +48,7 @@ func New(baseURL, sharedToken string) *Client {
 		baseURL:     strings.TrimRight(baseURL, "/"),
 		sharedToken: sharedToken,
 		httpClient: &http.Client{
-			Timeout:       10 * time.Second,
+			Timeout:       3 * time.Minute,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}

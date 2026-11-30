@@ -6,6 +6,8 @@ import (
 )
 
 const (
+	ActionSetTenantSuspension = "set_tenant_suspension"
+	ActionDeleteLinuxUser     = "delete_linux_user"
 	ActionCreateLinuxUser     = "create_linux_user"
 	ActionScaffoldTenantFiles = "scaffold_tenant_files"
 	ActionDeployTenantStack   = "deploy_tenant_stack"
@@ -46,6 +48,8 @@ type Registry struct {
 
 func NewRegistry() Registry {
 	return Registry{allowed: map[string]actionScope{
+		ActionSetTenantSuspension:  scopeFilesystem,
+		ActionDeleteLinuxUser:      scopeFilesystem,
 		ActionCreateLinuxUser:      scopeFilesystem,
 		ActionScaffoldTenantFiles:  scopeFilesystem,
 		ActionDeployTenantStack:    scopeFilesystem,

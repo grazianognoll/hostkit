@@ -7,7 +7,7 @@ Current state: ~85% to v1.0.0. Architecture, security model, and core flows are 
 - [x] **Password reset flow** — Admin generates reset token via `POST /api/admin/password-reset`, client consumes it via `POST /api/auth/reset-password`. Frontend page at `/auth/reset-password`.
 - [x] **Feature limit enforcement** — Site creation checks `max_sites` toggle, domain creation checks `max_domains` toggle, mailbox creation checks `max_mailboxes` per domain. Returns 403 when limit reached.
 - [x] **Client password change** — `POST /api/me/password` endpoint with current password verification. Frontend page at `/settings/password`.
-- [x] **Tenant suspension/deactivation** — `POST /api/admin/tenants/status` to set active/suspended/provisioning. Auth middleware blocks suspended tenants with 403.
+- [x] **Managed service suspension** — `POST /api/admin/tenants/status` queues a change and updates panel access after agent confirmation. On a configured host it stops tenant Compose containers, locks Unix and MySQL access, and disables managed Mailcow domains and mailboxes. See [Tenant isolation](docs/ISOLATION.md).
 - [x] **TOTP recovery codes** — `POST /api/auth/mfa/recovery-codes` generates 8 one-time codes. Login accepts `recovery_code` field as MFA fallback. Codes are hashed, single-use.
 
 ## P1 — Release Quality

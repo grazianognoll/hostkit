@@ -22,11 +22,31 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 		return repository.Tenant{}, "", fmt.Errorf("load job tenant: %w", err)
 	}
 
-	if strings.HasPrefix(payload.Action, "mysql_") {
-		if err := w.scopeMySQLJob(ctx, tenant.ID, payload); err != nil {
+	switch payload.Action {
+	case "create_linux_user", "delete_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys":
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(payload.Input, &fields); err != nil || fields == nil {
+			return repository.Tenant{}, "", fmt.Errorf("invalid account job input")
+		}
+		identity, _ := json.Marshal(tenant.SystemID)
+		if supplied, ok := fields["tenant_linux_user"]; ok {
+			var user string
+			if json.Unmarshal(supplied, &user) != nil || user != tenant.SystemID {
+				return repository.Tenant{}, "", fmt.Errorf("account user does not match job tenant")
+			}
+		}
+		fields["tenant_linux_user"] = identity
+		fields["unix_uid"], _ = json.Marshal(tenant.UnixUID)
+		payload.Input, err = json.Marshal(fields)
+		if err != nil {
 			return repository.Tenant{}, "", err
 		}
-		return tenant, tenant.ClientName, nil
+	}
+	if strings.HasPrefix(payload.Action, "mysql_") {
+		if err := w.scopeMySQLJob(ctx, tenant, payload); err != nil {
+			return repository.Tenant{}, "", err
+		}
+		return tenant, tenant.SystemID, nil
 	}
 	if payload.Action == "update_domain_routing" {
 		if err := w.scopeRoutingJob(ctx, tenant.ID, payload.Input); err != nil {
@@ -38,7 +58,7 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 			return repository.Tenant{}, "", err
 		}
 	}
-	return tenant, tenant.LinuxUser, nil
+	return tenant, tenant.SystemID, nil
 }
 
 func (w *Worker) scopeMailJob(ctx context.Context, tenantID int64, payload *JobPayload) error {
@@ -82,9 +102,8 @@ func (w *Worker) scopeMailJob(ctx context.Context, tenantID int64, payload *JobP
 	return nil
 }
 
-// The agent checks the name prefix. The job worker also checks managed
-// ownership because prefixes can overlap after normalization.
-func (w *Worker) scopeMySQLJob(ctx context.Context, tenantID int64, payload *JobPayload) error {
+// Require managed ownership where the action operates on stored resources.
+func (w *Worker) scopeMySQLJob(ctx context.Context, tenant repository.Tenant, payload *JobPayload) error {
 	var input struct {
 		Database string `json:"db_name"`
 		Username string `json:"username"`
@@ -98,17 +117,19 @@ func (w *Worker) scopeMySQLJob(ctx context.Context, tenantID int64, payload *Job
 		if errors.Is(err, sql.ErrNoRows) {
 			return allowUnmanaged
 		}
-		return err == nil && owner == tenantID
+		return err == nil && owner == tenant.ID
 	}
+	prefix := tenant.SystemID + "_"
+	scoped := func(name string) bool { return strings.HasPrefix(name, prefix) && len(name) > len(prefix) }
 	switch payload.Action {
 	case "mysql_create_database", "mysql_drop_database", "mysql_grant", "mysql_revoke":
-		if !checkOwner(w.store.ManagedDatabases().TenantIDByName(ctx, input.Database)) {
+		if !scoped(input.Database) || !checkOwner(w.store.ManagedDatabases().TenantIDByName(ctx, input.Database)) {
 			return fmt.Errorf("MySQL database does not belong to job tenant")
 		}
 	}
 	switch payload.Action {
 	case "mysql_create_user", "mysql_drop_user", "mysql_grant", "mysql_revoke":
-		if !checkOwner(w.store.ManagedDatabaseUsers().TenantIDByName(ctx, input.Username)) {
+		if !scoped(input.Username) || !checkOwner(w.store.ManagedDatabaseUsers().TenantIDByName(ctx, input.Username)) {
 			return fmt.Errorf("MySQL user does not belong to job tenant")
 		}
 	}

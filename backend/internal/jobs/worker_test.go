@@ -33,7 +33,7 @@ func TestWorkerProcessesSuccess(t *testing.T) {
 			return
 		}
 		var request agentclient.ExecuteRequest
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Tenant != "client1" {
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Tenant != "t0000000000000001" {
 			t.Errorf("wrong signed tenant: %q (%v)", request.Tenant, err)
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -45,7 +45,7 @@ func TestWorkerProcessesSuccess(t *testing.T) {
 
 	payload, _ := json.Marshal(JobPayload{
 		Action: "rotate_sftp_password",
-		Input:  json.RawMessage(`{"tenant_linux_user":"client1"}`),
+		Input:  json.RawMessage(`{"tenant_linux_user":"t0000000000000001"}`),
 	})
 	job, err := store.Jobs().Create(context.Background(), repository.Job{
 		Type:        "agent_action",
@@ -148,8 +148,8 @@ func mustOpenDB(t *testing.T) *sql.DB {
 func seedJobsSchema(t *testing.T, db *sql.DB) {
 	t.Helper()
 	queries := []string{
-		`CREATE TABLE tenants (id INTEGER PRIMARY KEY, client_name TEXT, linux_user TEXT, base_path TEXT, status TEXT, agent_id INTEGER, created_at DATETIME, updated_at DATETIME)`,
-		`INSERT INTO tenants VALUES (1, 'client-name', 'client1', '/srv/clients/client1', 'active', NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		`CREATE TABLE tenants (id INTEGER PRIMARY KEY, client_name TEXT, linux_user TEXT, base_path TEXT, status TEXT, agent_id INTEGER, created_at DATETIME, updated_at DATETIME, system_id TEXT, unix_uid INTEGER, service_status_job_id INTEGER DEFAULT 0)`,
+		`INSERT INTO tenants VALUES (1, 'client-name', 'client1', '/srv/clients/client1', 'active', NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 't0000000000000001', 20000, 0)`,
 		`CREATE TABLE users (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			tenant_id INTEGER NULL,
@@ -201,9 +201,9 @@ func TestScopeJobChecksTenantResources(t *testing.T) {
  INSERT INTO mailcow_domains VALUES (1, 1, 'example.test', true, 10, 10, 100, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
  (2, 2, 'other.test', true, 10, 10, 100, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
  CREATE TABLE managed_databases (tenant_id INTEGER, db_name TEXT);
- INSERT INTO managed_databases VALUES (1, 'client_name_db'), (2, 'client_name_other_db');
+ INSERT INTO managed_databases VALUES (1, 't0000000000000001_db'), (2, 't0000000000000002_db');
  CREATE TABLE managed_database_users (tenant_id INTEGER, username TEXT);
- INSERT INTO managed_database_users VALUES (1, 'client_name_user'), (2, 'client_name_other_user');
+ INSERT INTO managed_database_users VALUES (1, 't0000000000000001_user'), (2, 't0000000000000002_user');
  CREATE TABLE sites (id INTEGER, tenant_id INTEGER, name TEXT, path TEXT, metadata TEXT, created_at DATETIME, updated_at DATETIME);
  INSERT INTO sites VALUES (1, 1, 'owned', '/srv/clients/client1', '{}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
  CREATE TABLE domains (id INTEGER, site_id INTEGER, hostname TEXT, dns_status TEXT, active INTEGER, created_at DATETIME, updated_at DATETIME);
@@ -216,20 +216,21 @@ func TestScopeJobChecksTenantResources(t *testing.T) {
 		name, action, input, deletedDomain, want string
 		tenant                                   *int64
 	}{
-		{"tenant identity", "rotate_sftp_password", `{"tenant_linux_user":"forged"}`, "", "client1", &tenantID},
-		{"mysql client name", "mysql_create_user", `{"username":"client_name_user"}`, "", "client-name", &tenantID},
-		{"overlapping database prefix", "mysql_drop_database", `{"db_name":"client_name_other_db"}`, "", "", &tenantID},
-		{"overlapping user prefix", "mysql_grant", `{"db_name":"client_name_db","username":"client_name_other_user"}`, "", "", &tenantID},
-		{"owned grant", "mysql_grant", `{"db_name":"client_name_db","username":"client_name_user"}`, "", "client-name", &tenantID},
-		{"legacy drop with deleted record", "mysql_drop_database", `{"db_name":"client_name_deleted_db"}`, "", "client-name", &tenantID},
-		{"owned routing domain", "update_domain_routing", `{"domains":["example.test"]}`, "", "client1", &tenantID},
+		{"forged account identity", "rotate_sftp_password", `{"tenant_linux_user":"forged"}`, "", "", &tenantID},
+		{"tenant identity from storage", "rotate_sftp_password", `{"unix_uid":99999}`, "", "t0000000000000001", &tenantID},
+		{"mysql client name", "mysql_create_user", `{"username":"t0000000000000001_user"}`, "", "t0000000000000001", &tenantID},
+		{"overlapping database prefix", "mysql_drop_database", `{"db_name":"t0000000000000002_db"}`, "", "", &tenantID},
+		{"overlapping user prefix", "mysql_grant", `{"db_name":"t0000000000000001_db","username":"t0000000000000002_user"}`, "", "", &tenantID},
+		{"owned grant", "mysql_grant", `{"db_name":"t0000000000000001_db","username":"t0000000000000001_user"}`, "", "t0000000000000001", &tenantID},
+		{"legacy drop with deleted record", "mysql_drop_database", `{"db_name":"t0000000000000001_deleted_db"}`, "", "t0000000000000001", &tenantID},
+		{"owned routing domain", "update_domain_routing", `{"domains":["example.test"]}`, "", "t0000000000000001", &tenantID},
 		{"unowned routing domain", "update_domain_routing", `{"domains":["other.test"]}`, "", "", &tenantID},
 		{"missing tenant", "rotate_sftp_password", `{}`, "", "", nil},
-		{"legacy mailbox", "mailcow_delete_mailbox", `{"mailbox":"a@example.test"}`, "", "client1", &tenantID},
+		{"legacy mailbox", "mailcow_delete_mailbox", `{"mailbox":"a@example.test"}`, "", "t0000000000000001", &tenantID},
 		{"unowned legacy mailbox", "mailcow_delete_mailbox", `{"mailbox":"a@other.test"}`, "", "", &tenantID},
-		{"owned mailbox", "mailcow_edit_mailbox", `{"domain":"example.test","mailbox":"a@example.test"}`, "", "client1", &tenantID},
+		{"owned mailbox", "mailcow_edit_mailbox", `{"domain":"example.test","mailbox":"a@example.test"}`, "", "t0000000000000001", &tenantID},
 		{"unowned mailbox", "mailcow_edit_mailbox", `{"domain":"other.test","mailbox":"a@other.test"}`, "", "", &tenantID},
-		{"authorized deletion", "mailcow_delete_domain", `{"domain":"removed.test"}`, "removed.test", "client1", &tenantID},
+		{"authorized deletion", "mailcow_delete_domain", `{"domain":"removed.test"}`, "removed.test", "t0000000000000001", &tenantID},
 		{"unasserted deletion", "mailcow_delete_domain", `{"domain":"removed.test"}`, "", "", &tenantID},
 		{"reassigned domain", "mailcow_delete_domain", `{"domain":"other.test"}`, "other.test", "", &tenantID},
 	} {
@@ -239,6 +240,10 @@ func TestScopeJobChecksTenantResources(t *testing.T) {
 			if tenant != tc.want || (err == nil) != (tc.want != "") {
 				t.Fatalf("tenant = %q, error = %v, want %q", tenant, err, tc.want)
 			}
+			if tc.name == "tenant identity from storage" && string(payload.Input) != `{"tenant_linux_user":"t0000000000000001","unix_uid":20000}` {
+				t.Fatalf("worker did not replace the forged UID: %s", payload.Input)
+			}
+
 			if tc.name == "legacy mailbox" && string(payload.Input) != `{"domain":"example.test","mailbox":"a@example.test"}` {
 				t.Fatalf("legacy scope = %s", payload.Input)
 			}
@@ -265,7 +270,7 @@ func TestWorkerSecretLifecycle(t *testing.T) {
 			tenantID := int64(1)
 
 			const secret = `bad'\password"`
-			raw, err := json.Marshal(map[string]string{"password_hash": secret})
+			raw, err := json.Marshal(map[string]string{"password": secret})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -294,12 +299,14 @@ func TestWorkerSecretLifecycle(t *testing.T) {
 					t.Error("dispatched ciphertext bound to the wrong tenant")
 				}
 				var request agentclient.ExecuteRequest
-				var input map[string]string
+				var input struct {
+					Password string `json:"password"`
+				}
 				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 					t.Error(err)
 				}
-				if err := json.Unmarshal(request.Payload, &input); err != nil || input["password_hash"] != secret {
-					t.Error("agent did not receive original password hash")
+				if err := json.Unmarshal(request.Payload, &input); err != nil || input.Password != secret {
+					t.Error("agent did not receive original password")
 				}
 				if tc.status == repository.JobFailed {
 					w.WriteHeader(http.StatusBadRequest)
@@ -330,7 +337,7 @@ func TestWorkerSecretLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if final.Status != tc.status || final.FinishedAt == nil || !strings.Contains(final.Payload, `"password_hash":"[redacted]"`) || strings.Contains(final.Payload, "enc:v1:") {
+			if final.Status != tc.status || final.FinishedAt == nil || !strings.Contains(final.Payload, `"password":"[redacted]"`) || strings.Contains(final.Payload, "enc:v1:") {
 				t.Fatal("terminal job did not scrub its payload")
 			}
 			wantDetail := `{"result":"[redacted]"}`

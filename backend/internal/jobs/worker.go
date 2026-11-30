@@ -19,7 +19,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
 
-const agentCallTimeout = 60 * time.Second
+const agentCallTimeout = 3 * time.Minute
 
 type Worker struct {
 	store        repository.Store
@@ -95,6 +95,18 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	if err != nil {
 		return w.finish(ctx, job, repository.JobFailed, "unable to decrypt job payload")
 	}
+	var serviceStatus string
+	if payload.Action == "set_tenant_suspension" {
+		if tenant.ServiceStatusJobID > job.ID {
+			return w.finish(ctx, job, repository.JobFailed, "tenant service status job superseded")
+		}
+		input, serviceStatus, err = w.suspensionInput(callCtx, tenant, job.ID, input)
+		if err != nil {
+			return w.handleFailure(ctx, job, err.Error())
+		}
+	} else if tenant.Status == "suspended" && !allowedDuringSuspension(tenant, payload.Action) {
+		return w.handleFailure(ctx, job, "tenant services are suspended")
+	}
 	result, err := client.Execute(callCtx, agentclient.ExecuteRequest{
 		Action:  payload.Action,
 		Tenant:  identity,
@@ -103,6 +115,14 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	})
 	if err != nil {
 		return w.handleFailure(ctx, job, err.Error())
+	}
+	if serviceStatus != "" {
+		if result.Status != "ok" {
+			return w.handleFailure(ctx, job, "agent did not confirm tenant service status")
+		}
+		if err := w.store.Tenants().ConfirmServiceStatus(ctx, tenant.ID, job.ID, serviceStatus); err != nil {
+			return w.handleFailure(ctx, job, err.Error())
+		}
 	}
 	if sensitive {
 		result.Output = redacted
@@ -115,6 +135,19 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	}
 	w.fireWebhooks(ctx, job, "job.succeeded", result.Output)
 	return nil
+}
+
+func allowedDuringSuspension(tenant repository.Tenant, action string) bool {
+	switch action {
+	case "collect_resource_usage", "collect_access_stats", "mysql_drop_database", "mysql_drop_user", "mailcow_delete_mailbox", "mailcow_delete_domain":
+		return true
+	case "create_linux_user":
+		// Legacy panel-only suspension has no confirmed host transition. Allow
+		// account provisioning so the operator can enforce it on the new host.
+		return tenant.ServiceStatusJobID == 0
+	default:
+		return false
+	}
 }
 
 func (w *Worker) handleFailure(ctx context.Context, job repository.Job, errMsg string) error {

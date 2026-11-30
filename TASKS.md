@@ -53,7 +53,8 @@ Status legend:
 ## Milestone 3 - Client Self-Service Core
 
 - [x] Implement SFTP password rotation action via agent
-- [x] Implement SFTP password-auth toggle via explicit policy
+- [x] Apply the OpenSSH password-auth toggle and synchronize the tenant’s authorized keys
+- [x] Queue managed service suspension and restoration with agent confirmation
 - [x] Implement SSH keys CRUD API
 - [x] Implement authorized_keys file sync and validation
 - [x] Build client settings pages (SFTP + SSH keys)
@@ -89,7 +90,7 @@ Status legend:
 ## Milestone 6 - Admin Provisioning + Feature Toggles
 
 - [x] Implement admin create-tenant API
-- [x] Implement Linux user creation in `sftpusers` via agent
+- [x] Provision a Unix user and private group using the tenant’s immutable system ID
 - [x] Implement client directory scaffolding (`/srv/clients/$CLIENTNAME`)
 - [x] Implement baseline file templates (`compose.yml`, nginx config, ssh dir)
 - [x] Implement first deploy/start stack action

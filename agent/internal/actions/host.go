@@ -1,0 +1,56 @@
+package actions
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"runtime"
+)
+
+type hostCommand interface {
+	chown(*os.Root, string, int, int) error
+	run(ctx context.Context, directory string, input io.Reader, env []string, executable string, args ...string) ([]byte, error)
+}
+
+type linuxHost struct{}
+
+func (linuxHost) chown(root *os.Root, path string, uid, gid int) error {
+	return root.Chown(path, uid, gid)
+}
+
+func (linuxHost) run(ctx context.Context, directory string, input io.Reader, env []string, executable string, args ...string) ([]byte, error) {
+	if runtime.GOOS != "linux" {
+		return nil, fmt.Errorf("%s requires a Linux host", executable)
+	}
+	cmd := exec.CommandContext(ctx, executable, args...)
+	cmd.Dir = directory
+	cmd.Stdin = input
+	cmd.Env = append(os.Environ(), env...)
+	output, err := cmd.Output()
+	if err != nil {
+		// Discard stderr. Utilities can echo secrets supplied via stdin.
+		return nil, commandError{executable, exitCode(err)}
+	}
+	return output, nil
+}
+
+type commandError struct {
+	name string
+	code int
+}
+
+func (e commandError) Error() string { return fmt.Sprintf("%s failed (exit %d)", e.name, e.code) }
+func exitCode(err error) int {
+	var process *exec.ExitError
+	if errors.As(err, &process) {
+		return process.ExitCode()
+	}
+	return -1
+}
+func exited(err error, code int) bool {
+	var command commandError
+	return errors.As(err, &command) && command.code == code
+}

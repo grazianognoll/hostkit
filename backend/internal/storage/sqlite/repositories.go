@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
@@ -86,12 +87,21 @@ func (r *userRepository) ListByTenantID(ctx context.Context, tenantID int64) ([]
 }
 
 func (r *tenantRepository) Create(ctx context.Context, tenant repository.Tenant) (repository.Tenant, error) {
-	res, err := r.db.ExecContext(ctx, `
-	INSERT INTO tenants (client_name, linux_user, base_path, status, agent_id, created_at, updated_at)
-	VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-	`, tenant.ClientName, tenant.LinuxUser, tenant.BasePath, tenant.Status, nullableInt64(tenant.AgentID))
+	systemID, minUID, maxUID, err := repository.NewTenantIdentity()
 	if err != nil {
 		return repository.Tenant{}, err
+	}
+	res, err := r.db.ExecContext(ctx, `
+ INSERT INTO tenants (client_name, linux_user, base_path, status, agent_id, system_id, unix_uid)
+ SELECT ?, ?, ?, ?, ?, ?, COALESCE(MAX(unix_uid) + 1, ?)
+ FROM tenants WHERE unix_uid BETWEEN ? AND ?
+ HAVING COALESCE(MAX(unix_uid) + 1, ?) <= ?
+ `, tenant.ClientName, systemID, repository.TenantBasePath(systemID), tenant.Status, nullableInt64(tenant.AgentID), systemID, minUID, minUID, maxUID, minUID, maxUID)
+	if err != nil {
+		return repository.Tenant{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return repository.Tenant{}, fmt.Errorf("tenant UID allocation failed or range exhausted")
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
@@ -103,32 +113,37 @@ func (r *tenantRepository) Create(ctx context.Context, tenant repository.Tenant)
 func (r *tenantRepository) Update(ctx context.Context, tenant repository.Tenant) (repository.Tenant, error) {
 	_, err := r.db.ExecContext(ctx, `
 	UPDATE tenants
-	SET client_name = ?, linux_user = ?, base_path = ?, status = ?, agent_id = ?, updated_at = CURRENT_TIMESTAMP
+	SET client_name = ?, agent_id = ?, updated_at = CURRENT_TIMESTAMP
 	WHERE id = ?
-	`, tenant.ClientName, tenant.LinuxUser, tenant.BasePath, tenant.Status, nullableInt64(tenant.AgentID), tenant.ID)
+	`, tenant.ClientName, nullableInt64(tenant.AgentID), tenant.ID)
 	if err != nil {
 		return repository.Tenant{}, err
 	}
 	return r.ByID(ctx, tenant.ID)
 }
 
+func (r *tenantRepository) ConfirmServiceStatus(ctx context.Context, tenantID, jobID int64, status string) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE tenants SET status = ?, service_status_job_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND service_status_job_id <= ?`, status, jobID, tenantID, jobID)
+	return err
+}
+
 func (r *tenantRepository) ByID(ctx context.Context, id int64) (repository.Tenant, error) {
 	row := r.db.QueryRowContext(ctx, `
-	SELECT id, client_name, linux_user, base_path, status, agent_id, created_at, updated_at
+	SELECT id, client_name, system_id, unix_uid, status, service_status_job_id, agent_id, created_at, updated_at
 	FROM tenants WHERE id = ?`, id)
 	return scanTenant(row)
 }
 
 func (r *tenantRepository) ByClientName(ctx context.Context, clientName string) (repository.Tenant, error) {
 	row := r.db.QueryRowContext(ctx, `
-	SELECT id, client_name, linux_user, base_path, status, agent_id, created_at, updated_at
+	SELECT id, client_name, system_id, unix_uid, status, service_status_job_id, agent_id, created_at, updated_at
 	FROM tenants WHERE client_name = ?`, clientName)
 	return scanTenant(row)
 }
 
 func (r *tenantRepository) List(ctx context.Context) ([]repository.Tenant, error) {
 	rows, err := r.db.QueryContext(ctx, `
-	SELECT id, client_name, linux_user, base_path, status, agent_id, created_at, updated_at
+	SELECT id, client_name, system_id, unix_uid, status, service_status_job_id, agent_id, created_at, updated_at
 	FROM tenants ORDER BY id DESC`)
 	if err != nil {
 		return nil, err
@@ -659,12 +674,14 @@ func scanUser(scanner interface{ Scan(dest ...any) error }) (repository.User, er
 func scanTenant(scanner interface{ Scan(dest ...any) error }) (repository.Tenant, error) {
 	var item repository.Tenant
 	var agentID sql.NullInt64
-	if err := scanner.Scan(&item.ID, &item.ClientName, &item.LinuxUser, &item.BasePath, &item.Status, &agentID, &item.CreatedAt, &item.UpdatedAt); err != nil {
+	if err := scanner.Scan(&item.ID, &item.ClientName, &item.SystemID, &item.UnixUID, &item.Status, &item.ServiceStatusJobID, &agentID, &item.CreatedAt, &item.UpdatedAt); err != nil {
 		return repository.Tenant{}, err
 	}
 	if agentID.Valid {
 		item.AgentID = &agentID.Int64
 	}
+	item.LinuxUser = item.SystemID
+	item.BasePath = repository.TenantBasePath(item.SystemID)
 	return item, nil
 }
 

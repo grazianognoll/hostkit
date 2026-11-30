@@ -3,6 +3,7 @@ package actions
 import (
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"os"
 	"strings"
 	"unicode"
@@ -17,6 +18,25 @@ func (e *Executor) Execute(action, tenant string, payload json.RawMessage) (stri
 		return "", fmt.Errorf("invalid tenant")
 	}
 
+	lock := &e.operations[crc32.ChecksumIEEE([]byte(tenant))%uint32(len(e.operations))]
+	lock.Lock()
+	defer lock.Unlock()
+	if action != ActionSetTenantSuspension {
+		files, err := e.openTenant(tenant, false)
+		if err != nil && !os.IsNotExist(err) {
+			return "", err
+		}
+		if files != nil {
+			state, err := readSuspension(files)
+			files.Close()
+			if err != nil {
+				return "", err
+			}
+			if state.Blocked && !allowedDuringSuspension(action) {
+				return "", fmt.Errorf("tenant services are suspended")
+			}
+		}
+	}
 	switch scope {
 	case scopeFilesystem:
 		var input struct {
@@ -27,6 +47,9 @@ func (e *Executor) Execute(action, tenant string, payload json.RawMessage) (stri
 		}
 		if input.LinuxUser != tenant {
 			return "", fmt.Errorf("filesystem user does not match tenant")
+		}
+		if action == ActionDeleteLinuxUser {
+			return e.execute(action, payload)
 		}
 		files, err := e.openTenant(tenant, createsTenantDirectory(action))
 		if err != nil {
@@ -51,10 +74,19 @@ func (e *Executor) Execute(action, tenant string, payload json.RawMessage) (stri
 	return e.execute(action, payload)
 }
 
+func allowedDuringSuspension(action string) bool {
+	switch action {
+	case ActionCollectResourceUsage, ActionCollectAccessStats, ActionMysqlDropDatabase, ActionMysqlDropUser, ActionMailcowDeleteMailbox, ActionMailcowDeleteDomain:
+		return true
+	default:
+		return false
+	}
+}
+
 func createsTenantDirectory(action string) bool {
 	switch action {
 	case ActionCreateLinuxUser, ActionScaffoldTenantFiles, ActionDeployTenantStack,
-		ActionRotateSFTPPassword, ActionSetSFTPPasswordAuth, ActionSyncAuthorizedKeys, ActionUpdateDomainRouting:
+		ActionUpdateDomainRouting:
 		return true
 	default:
 		return false
@@ -63,7 +95,7 @@ func createsTenantDirectory(action string) bool {
 
 func (e *Executor) openTenant(tenant string, create bool) (*os.Root, error) {
 	if create {
-		if err := os.MkdirAll(e.clientsRoot, 0o700); err != nil {
+		if err := os.MkdirAll(e.clientsRoot, 0o755); err != nil {
 			return nil, err
 		}
 	}
@@ -82,8 +114,8 @@ func (e *Executor) openTenant(tenant string, create bool) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("tenant path must be a directory")
+	if !info.IsDir() || !trustedOwner(info) {
+		return nil, fmt.Errorf("tenant path must be an agent-controlled directory")
 	}
 	files, err := clients.OpenRoot(tenant)
 	if err != nil {
@@ -105,7 +137,10 @@ func validateDatabaseScope(action, tenant string, payload json.RawMessage) error
 	if err := json.Unmarshal(payload, &input); err != nil {
 		return err
 	}
-	prefix := strings.ReplaceAll(tenant, "-", "_") + "_"
+	if err := validateLinuxUser(tenant); err != nil {
+		return err
+	}
+	prefix := tenant + "_"
 	matches := func(name string) bool {
 		return strings.HasPrefix(name, prefix) && len(name) > len(prefix)
 	}
