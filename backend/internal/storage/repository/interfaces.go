@@ -20,6 +20,7 @@ type Store interface {
 	Jobs() JobRepository
 	AuditLogs() AuditLogRepository
 	Drift() DriftRepository
+	Operations() OperationsRepository
 	FeatureToggles() FeatureToggleRepository
 	MailcowDomains() MailcowDomainRepository
 	MailcowMailboxes() MailcowMailboxRepository

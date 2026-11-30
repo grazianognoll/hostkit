@@ -101,3 +101,7 @@ func (s *Store) Backups() repository.BackupRepository {
 }
 
 func (s *Store) Drift() repository.DriftRepository { return repository.SQLDrift{DB: s.db} }
+
+func (s *Store) Operations() repository.OperationsRepository {
+	return repository.SQLOperations{DB: s.db, Postgres: true}
+}

@@ -40,6 +40,7 @@ Current state: ~85% to v1.0.0. Architecture, security model, and core flows are 
 
 - [x] **Operations queue and audit** — Leased claims, bounded retries, dead-letter state, scoped submission keys, admin job controls, and filtered mutation audit. See [Operations core](docs/OPERATIONS.md).
 - [x] **Tenant drift and atomic panel quotas** — Scheduled and on-demand inventory record drift and queue limited safe repairs. Site, domain, database, database-user, mailbox, and alias admission checks serialize with writes.
+- [x] **Operational monitoring** — Separate Prometheus listeners, backend readiness, signed agent reachability, alert rules, optional signed webhook delivery, and an admin health and audit view. Live host and provider checks require deployment configuration. See [Operations core](docs/OPERATIONS.md).
 - [ ] **Broader drift repair** — Missing database, mail, and routing resources require operator review. PostgreSQL inventory covers database CONNECT and public-schema ACLs. Table-by-table ACL comparison remains pending.
 
 ## P3 — Growth Features

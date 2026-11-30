@@ -82,3 +82,57 @@ func TestExecuteAuthenticationAndScope(t *testing.T) {
 		t.Fatalf("wrong tenant touched: %v", err)
 	}
 }
+
+func TestSignedPingAndMetricsListener(t *testing.T) {
+	const token = "ping-test-token"
+	t.Setenv("AGENT_SIGNING_KEY", token)
+	s := New(actions.NewRegistry(), token)
+	handler := s.Handler()
+	const body = "hostkit-agent-ping-v1"
+	const execution = `{"action":"untrusted","tenant":"t0000000000000001","payload":{}}`
+	send := func(path, body, id string) int {
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+		derive := hmac.New(sha256.New, []byte(token))
+		derive.Write([]byte("hostkit-agent-execute-v1"))
+		mac := hmac.New(sha256.New, derive.Sum(nil))
+		mac.Write([]byte(timestamp + "\n" + id + "\n" + body))
+		r.Header.Set("X-Agent-Token", token)
+		r.Header.Set("X-Agent-Timestamp", timestamp)
+		r.Header.Set("X-Agent-Request-ID", id)
+		r.Header.Set("X-Agent-Signature", hex.EncodeToString(mac.Sum(nil)))
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w.Code
+	}
+	id := fmt.Sprintf("%032x", 1)
+	if send("/v1/ping", body, id) != 204 || send("/v1/ping", body, id) != 401 ||
+		send("/v1/ping", execution, fmt.Sprintf("%032x", 2)) != 401 ||
+		send("/v1/execute", execution, fmt.Sprintf("%032x", 2)) != 403 {
+		t.Fatal("unexpected signed request results")
+	}
+	r := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != 404 {
+		t.Fatal("metrics on public listener")
+	}
+	w = httptest.NewRecorder()
+	metrics := s.MetricsHandler("metrics-test")
+	metrics.ServeHTTP(w, r)
+	if w.Code != 401 {
+		t.Fatal("unauthenticated scrape accepted")
+	}
+	r.Header.Set("Authorization", "Bearer metrics-test")
+	w = httptest.NewRecorder()
+	metrics.ServeHTTP(w, r)
+	output := w.Body.String()
+	for _, expected := range []string{`hostkit_agent_rejections_total{reason="signature"} 2`, `hostkit_agent_rejections_total{reason="scope"} 1`} {
+		if !strings.Contains(output, expected) {
+			t.Errorf("missing %s", expected)
+		}
+	}
+	if strings.Contains(output, "untrusted") {
+		t.Fatal("unknown action exposed as label")
+	}
+}

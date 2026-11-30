@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -121,5 +122,46 @@ func TestCloudflareReportsProviderErrors(t *testing.T) {
 				t.Fatalf("unexpected upstream error: %v", err)
 			}
 		})
+	}
+}
+
+func TestCloudflareHealthChecksTokenOrZoneAccess(t *testing.T) {
+	var active atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer scoped-token" {
+			t.Error("unexpected probe request")
+		}
+		switch r.URL.Path {
+		case "/user/tokens/verify":
+			status := "disabled"
+			if active.Load() {
+				status = "active"
+			}
+			fmt.Fprintf(w, `{"success":true,"result":{"status":%q}}`, status)
+		case "/zones":
+			fmt.Fprint(w, `{"success":true,"result":[{"id":"zone1","name":"example.test"}]}`)
+		case "/zones/zone1/dns_records":
+			if r.URL.Query().Get("per_page") != "5" {
+				t.Error("expected bounded page")
+			}
+			fmt.Fprint(w, `{"success":true,"result":[]}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	client := NewCloudflare("scoped-token")
+	client.baseURL = srv.URL
+	if client.CheckAccess(t.Context(), "") == nil {
+		t.Fatal("accepted inactive token")
+	}
+	active.Store(true)
+	for _, zone := range []string{"", "example.test"} {
+		if err := client.CheckAccess(t.Context(), zone); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if client.CheckAccess(t.Context(), "foreign.test") == nil {
+		t.Fatal("accepted foreign zone")
 	}
 }

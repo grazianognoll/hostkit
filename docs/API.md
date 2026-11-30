@@ -324,3 +324,9 @@ Send `X-Agent-Token`, `X-Agent-Timestamp` (Unix seconds), `X-Agent-Request-ID` (
 - `GET /api/admin/backups` returns the per-tenant health and repository sizes. Add `tenant_id` for the same run and snapshot views available to a customer.
 - `POST /api/me/backups` or `POST /api/admin/backups?tenant_id=123` with `{"action":"backup"}` queues a manual backup. Mutations require CSRF. A successful enqueue returns HTTP 202 with `job_id`. Ongoing backup or restore work returns HTTP 409. Manual backup rate limiting returns HTTP 429.
 - For restore, post `{"action":"restore","restore":{...}}`. The restore object requires `kind` (`web`, `mysql`, `postgres` or `mail`), `resource_id`, `target`, the full `snapshot` ID, `mode` and `confirm:true`. Modes are `export` for every kind, `replace` for web, and `import` for databases and mail. Database import requires the same-engine `destination_id`. A mail request can specify `mailbox_id` to select one current mailbox. Poll run history for the outcome. [Tenant backups](BACKUP.md)
+
+### Operations monitoring
+
+- `GET /healthz` reports process liveness. Backend `GET /readyz` reports dependency readiness with HTTP 200 or 503 and sanitized check states.
+- `GET /api/admin/health` returns readiness, a sampled queue summary, dead letters, open drift and recent alerts. Optional `dead_before` and `drift_before` use the returned `next_dead` and `next_drift` as pagination cursors. The endpoint requires an admin session.
+- Metrics are served at `GET /metrics` on a separate listener. See [Operations core](OPERATIONS.md) for configuration and alerting.

@@ -106,3 +106,38 @@ func TestAliasSyncKeepsForeignAliasAndReturnsNewOwnership(t *testing.T) {
 		t.Fatalf("got %s, %v", result, err)
 	}
 }
+
+func TestMailUsageRequiresSignedTenantReservation(t *testing.T) {
+	const host = "owned.example.test"
+	var mailboxReads atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/get/domain/" + host:
+			_ = json.NewEncoder(w).Encode(map[string]string{"domain_name": host, "description": inventoryDomainMarker(isolationTenant, 7)})
+		case "/get/mailbox/box@" + host:
+			mailboxReads.Add(1)
+			fmt.Fprint(w, `{"username":"box@owned.example.test","quota_used":42}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	e := NewExecutor(NewRegistry(), t.TempDir(), mailcow.NewClient(srv.URL, "key"))
+	for _, tc := range []struct {
+		tenant, id string
+		ok         bool
+	}{
+		{"t0000000000000002", "7", false}, {isolationTenant, "8", false}, {isolationTenant, "-1", false},
+		{isolationTenant, "7", true},
+	} {
+		body := fmt.Sprintf(`{"domain":%q,"domain_id":%q,"mailbox":%q}`, host, tc.id, "box@"+host)
+		got, err := e.Execute(ActionMailcowUsage, tc.tenant, []byte(body))
+		if (err == nil) != tc.ok || (tc.ok && got != `{"username":"box@owned.example.test","bytes":42}`) {
+			t.Fatalf("got %s (%v) for %+v", got, err, tc)
+		}
+	}
+	if mailboxReads.Load() != 1 {
+		t.Fatal("foreign mailbox read")
+	}
+}

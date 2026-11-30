@@ -43,11 +43,11 @@ func (e *Executor) executeMail(ctx context.Context, action, tenant string, paylo
 	case ActionMailcowSyncAliases:
 		return e.mailcowSyncAliases(ctx, payload)
 	default:
-		return e.inspectMail(ctx, action, payload)
+		return e.inspectMail(ctx, action, tenant, payload)
 	}
 }
 
-func (e *Executor) inspectMail(ctx context.Context, action string, payload json.RawMessage) (string, error) {
+func (e *Executor) inspectMail(ctx context.Context, action, tenant string, payload json.RawMessage) (string, error) {
 	if err := e.requireMailcow(); err != nil {
 		if action == ActionMailcowHealth {
 			raw, _ := json.Marshal(mailcow.Health{Checks: map[string]string{"configuration": err.Error()}})
@@ -56,8 +56,9 @@ func (e *Executor) inspectMail(ctx context.Context, action string, payload json.
 		return "", err
 	}
 	var input struct {
-		Domain  string `json:"domain"`
-		Mailbox string `json:"mailbox"`
+		Domain   string `json:"domain"`
+		Mailbox  string `json:"mailbox"`
+		DomainID string `json:"domain_id"`
 	}
 	var result any
 	var err error
@@ -91,7 +92,22 @@ func (e *Executor) inspectMail(ctx context.Context, action string, payload json.
 		if err := validateMailboxAddress(input.Mailbox); err != nil {
 			return "", err
 		}
-		result, err = e.mailcow.MailboxUsage(ctx, input.Mailbox)
+		id, err := strconv.ParseInt(input.DomainID, 10, 64)
+		if err != nil || id <= 0 {
+			return "", fmt.Errorf("%w: mail usage requires a domain reservation", ErrScope)
+		}
+		remote, err := e.mailcow.GetDomain(ctx, input.Domain)
+		if err != nil {
+			return "", err
+		}
+		if remote["domain_name"] != input.Domain || remote["description"] != inventoryDomainMarker(tenant, id) {
+			return "", fmt.Errorf("%w: mail domain is outside the tenant reservation", ErrScope)
+		}
+		usage, err := e.mailcow.MailboxUsage(ctx, input.Mailbox)
+		if err != nil {
+			return "", err
+		}
+		result = usage
 	}
 	if err != nil {
 		return "", err

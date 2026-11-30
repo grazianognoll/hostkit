@@ -1,0 +1,61 @@
+package api
+
+// Bound action labels even for unknown or malformed historical jobs.
+func metricAction(action string) string {
+	switch action {
+	case "agent_action",
+		"backup_run",
+		"backup_list",
+		"backup_restore",
+		"tenant_inventory",
+		"collect_access_stats",
+		"collect_resource_usage",
+		"create_linux_user",
+		"delete_linux_user",
+		"deploy_tenant_stack",
+		"mailcow_add_domain",
+		"mailcow_add_mailbox",
+		"mailcow_delete_domain",
+		"mailcow_delete_mailbox",
+		"mailcow_dkim",
+		"mailcow_edit_mailbox",
+		"mailcow_health",
+		"mailcow_sync_aliases",
+		"mailcow_usage",
+		"mysql_apply_quota",
+		"mysql_create_database",
+		"mysql_create_user",
+		"mysql_database_usage",
+		"mysql_drop_database",
+		"mysql_drop_user",
+		"mysql_grant",
+		"mysql_revoke",
+		"mysql_set_remote",
+		"postgres_apply_quota",
+		"postgres_create_database",
+		"postgres_create_user",
+		"postgres_database_usage",
+		"postgres_drop_database",
+		"postgres_drop_user",
+		"postgres_grant",
+		"postgres_revoke",
+		"postgres_set_password",
+		"rotate_sftp_password",
+		"scaffold_tenant_files",
+		"set_container_limits",
+		"set_disk_quota",
+		"set_sftp_password_auth",
+		"set_tenant_suspension",
+		"site_delete",
+		"site_deploy",
+		"site_start",
+		"site_status",
+		"site_stop",
+		"sync_authorized_keys",
+		"tenant_database_quota",
+		"update_domain_routing":
+		return action
+	default:
+		return "other"
+	}
+}

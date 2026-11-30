@@ -1,0 +1,136 @@
+package alerting
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"time"
+)
+
+type resolver interface {
+	LookupNetIP(context.Context, string, string) ([]netip.Addr, error)
+}
+
+var specialNetworks = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2002::/16"),
+}
+
+func publicIP(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	if addr.Zone() != "" || !addr.IsGlobalUnicast() || addr.IsPrivate() {
+		return false
+	}
+	for _, prefix := range specialNetworks {
+		if prefix.Contains(addr) {
+			return false
+		}
+	}
+	return true
+}
+
+// PublicDial resolves once per connection and dials the validated numeric
+// address. Transport TLS still verifies the original hostname.
+func PublicDial(ctx context.Context, network, address string) (net.Conn, error) {
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	return checkedDial(net.DefaultResolver, dialer.DialContext)(ctx, network, address)
+}
+
+func checkedDial(resolver resolver, dial func(context.Context, string, string) (net.Conn, error)) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, err
+		}
+		ip, err := netip.ParseAddr(host)
+		addrs := []netip.Addr{ip}
+		if err != nil {
+			addrs, err = resolver.LookupNetIP(ctx, "ip", host)
+			if err != nil {
+				return nil, err
+			}
+		}
+		for _, addr := range addrs {
+			if !publicIP(addr) {
+				return nil, errors.New("destination resolves to a blocked address")
+			}
+		}
+		err = errors.New("no reachable public address")
+		for _, addr := range addrs {
+			var conn net.Conn
+			conn, err = dial(ctx, network, net.JoinHostPort(addr.Unmap().String(), port))
+			if err == nil {
+				return conn, nil
+			}
+		}
+		return nil, err
+	}
+}
+
+type Webhook struct {
+	url    string
+	key    []byte
+	client *http.Client
+}
+
+func NewWebhook(raw, key string, allowPrivate bool) (*Webhook, error) {
+	endpoint, err := url.Parse(raw)
+	if err != nil || endpoint.Hostname() == "" || endpoint.Scheme != "https" ||
+		endpoint.User != nil || endpoint.Fragment != "" || len(key) < 32 {
+		return nil, errors.New("alert webhook requires an HTTPS URL and a signing key of at least 32 bytes")
+	}
+	transport := &http.Transport{DialContext: PublicDial, TLSHandshakeTimeout: 5 * time.Second, IdleConnTimeout: 30 * time.Second}
+	if allowPrivate {
+		transport.DialContext = (&net.Dialer{Timeout: 5 * time.Second}).DialContext
+	}
+	return &Webhook{url: endpoint.String(), key: []byte(key), client: &http.Client{
+		Transport: transport, Timeout: 10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}, nil
+}
+
+func (w *Webhook) Send(ctx context.Context, event Event) error {
+	body, err := json.Marshal(struct {
+		Condition
+		At time.Time `json:"at"`
+	}{event.Condition, event.At})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.url, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	mac := hmac.New(sha256.New, w.key)
+	fmt.Fprintln(mac, timestamp)
+	mac.Write(body)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-HostKit-Timestamp", timestamp)
+	req.Header.Set("X-HostKit-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	resp, err := w.client.Do(req)
+	if err != nil {
+		return errors.New("alert webhook request failed")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("alert webhook returned HTTP %d", resp.StatusCode)
+	}
+	return nil
+}

@@ -2,11 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"github.com/emanuele/hostkit/backend/internal/alerting"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/emanuele/hostkit/backend/internal/storage/sqlite"
@@ -16,7 +19,13 @@ func TestOperationsAuditAndAdminJobControls(t *testing.T) {
 	db := mustOpenTestDB(t)
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
+	migration, err := os.ReadFile("../../migrations/0026_tenant_drift.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, db, string(migration))
 	server := NewServer(store, Config{DisableAdminMFA: true, JobSecrets: jobTestKey(t)})
+	server.ConfigureOperations(store.Operations(), alerting.New(time.Hour, nil))
 	ts := httptest.NewServer(server.Handler())
 	defer ts.Close()
 	admin := newTestClient(t)
@@ -57,6 +66,8 @@ func TestOperationsAuditAndAdminJobControls(t *testing.T) {
 		}
 		return res
 	}
+	do(client, http.MethodGet, "/api/admin/health", clientCSRF, "", "", http.StatusForbidden)
+	do(admin, http.MethodGet, "/api/admin/health?dead_before=-1", adminCSRF, "", "", http.StatusBadRequest)
 	body := `{"tenant_id":1,"action":"collect_resource_usage","input":{}}`
 	create := func(key string) int64 {
 		t.Helper()
@@ -81,6 +92,25 @@ func TestOperationsAuditAndAdminJobControls(t *testing.T) {
 	}
 	if err := store.Jobs().Finish(repository.WithJobOwner(t.Context(), running), another, repository.JobDead, running.Payload, nil); err != nil {
 		t.Fatal(err)
+	}
+	snapshot, err := server.collectCore(t.Context(), time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.queue) != 1 || snapshot.queue[0].Status != repository.JobDead || snapshot.queue[0].Action != "collect_resource_usage" {
+		t.Fatalf("unexpected job counts %+v", snapshot.queue)
+	}
+	server.operations.core.Store(snapshot)
+	health := do(admin, http.MethodGet, "/api/admin/health", adminCSRF, "", "", http.StatusOK)
+	var summary struct {
+		Dead []struct {
+			ID        int64
+			Retryable bool
+		} `json:"dead_letters"`
+	}
+	decodeBody(t, health, &summary)
+	if len(summary.Dead) != 1 || summary.Dead[0].ID != another || !summary.Dead[0].Retryable {
+		t.Fatalf("unexpected dead letters %+v", summary.Dead)
 	}
 	do(admin, http.MethodPost, "/api/admin/jobs/"+strconv.FormatInt(another, 10)+"/retry", adminCSRF, "", "", http.StatusNoContent)
 	do(admin, http.MethodPost, "/api/admin/jobs", adminCSRF, "bad key", body, http.StatusBadRequest)

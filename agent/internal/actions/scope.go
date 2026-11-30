@@ -3,12 +3,15 @@ package actions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"os"
 	"strings"
 	"unicode"
 )
+
+var ErrScope = errors.New("scope rejected")
 
 func (e *Executor) Execute(action, tenant string, payload json.RawMessage) (string, error) {
 	return e.ExecuteContext(context.Background(), action, tenant, payload)
@@ -21,12 +24,12 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 	}
 	if action == ActionMailcowHealth {
 		if tenant != "hostkit-mail-health" {
-			return "", fmt.Errorf("mail health requires the service identity")
+			return "", fmt.Errorf("%w: mail health requires the service identity", ErrScope)
 		}
-		return e.inspectMail(ctx, action, payload)
+		return e.inspectMail(ctx, action, tenant, payload)
 	}
 	if err := validateLinuxUser(tenant); err != nil {
-		return "", fmt.Errorf("invalid tenant")
+		return "", fmt.Errorf("%w: invalid tenant", ErrScope)
 	}
 
 	lock := &e.operations[crc32.ChecksumIEEE([]byte(tenant))%uint32(len(e.operations))]
@@ -68,7 +71,7 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 			return "", err
 		}
 		if input.LinuxUser != tenant {
-			return "", fmt.Errorf("filesystem user does not match tenant")
+			return "", fmt.Errorf("%w: filesystem user does not match tenant", ErrScope)
 		}
 		if action == ActionDeleteLinuxUser {
 			return e.execute(action, payload)
@@ -204,7 +207,7 @@ func validateDatabaseScope(action, tenant string, payload json.RawMessage) error
 			return nil
 		}
 	}
-	return fmt.Errorf("database resource does not match tenant prefix")
+	return fmt.Errorf("%w: database resource does not match tenant prefix", ErrScope)
 }
 
 func addressInDomain(address, domain string, allowCatchAll bool) bool {
@@ -232,12 +235,12 @@ func validateMailScope(action string, payload json.RawMessage) error {
 	switch action {
 	case ActionMailcowEditMailbox, ActionMailcowDeleteMailbox, ActionMailcowUsage:
 		if !addressInDomain(input.Mailbox, input.Domain, false) {
-			return fmt.Errorf("mailbox does not match tenant domain")
+			return fmt.Errorf("%w: mailbox does not match tenant domain", ErrScope)
 		}
 	case ActionMailcowSyncAliases:
 		for _, alias := range input.Aliases {
 			if !addressInDomain(alias.Source, input.Domain, true) {
-				return fmt.Errorf("alias source does not match tenant domain")
+				return fmt.Errorf("%w: alias source does not match tenant domain", ErrScope)
 			}
 		}
 	}

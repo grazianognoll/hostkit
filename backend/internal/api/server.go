@@ -60,12 +60,15 @@ type Config struct {
 }
 
 type Server struct {
-	store      repository.Store
-	cfg        Config
-	dbPinger   DBPinger
-	domainDNS  domainDNS
-	apiLimiter *auth.APIRateLimiter
-	mailHealth atomic.Pointer[mailHealth]
+	store           repository.Store
+	cfg             Config
+	dbPinger        DBPinger
+	domainDNS       domainDNS
+	apiLimiter      *auth.APIRateLimiter
+	mailHealth      atomic.Pointer[mailHealth]
+	readiness       readinessConfig
+	operations      *operationsMonitor
+	monitorDiskPath string
 
 	limiter  *auth.LoginLimiter
 	webauthn *webauthnlib.WebAuthn
@@ -170,8 +173,10 @@ func NewServer(store repository.Store, cfg Config) *Server {
 }
 
 func (s *Server) Handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", s.handleHealth)
+	mux := &routeMux{ServeMux: http.NewServeMux(), patterns: make(map[string]struct{})}
+	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("GET /readyz", s.handleReadiness)
+	mux.Handle("/api/admin/health", s.withBrowserOrigin(s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminHealth), repository.RoleAdmin)), http.MethodGet))
 	mux.Handle("/api/auth/login", s.withAuthBrowserOrigin(http.HandlerFunc(s.handleLogin)))
 	mux.Handle("/api/auth/login/passkey/finish", s.withAuthBrowserOrigin(http.HandlerFunc(s.handlePasskeyLoginFinish)))
 	mux.Handle("/api/auth/logout", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleLogout)))))
@@ -194,13 +199,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/admin/domains/verification", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminDomainVerification), repository.RoleAdmin))))
 	mux.Handle("/api/admin/ping", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminPing), repository.RoleAdmin)))
 	mux.Handle("/api/admin/jobs", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminJobs), repository.RoleAdmin))))
-	mux.Handle("/api/admin/jobs/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminJobByID), repository.RoleAdmin))))
+	mux.Handle("/api/admin/jobs/", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminJobByID), repository.RoleAdmin))), http.MethodGet, http.MethodPost))
 	mux.Handle("/api/admin/tenants", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenants), repository.RoleAdmin))))
-	mux.Handle("/api/admin/tenants/{tenant}/reconcile", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminReconcile), repository.RoleAdmin))))
+	mux.Handle("/api/admin/tenants/{tenant}/reconcile", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminReconcile), repository.RoleAdmin))), http.MethodGet, http.MethodPost))
 	mux.Handle("/api/admin/tenants/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantFeatures), repository.RoleAdmin))))
 	mux.Handle("/api/admin/impersonation/start", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminImpersonationStart), repository.RoleAdmin))))
 	mux.Handle("/api/admin/impersonation/stop", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminImpersonationStop), repository.RoleAdmin, repository.RoleClient))))
-	mux.Handle("/api/admin/audit-logs", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminAuditLogs), repository.RoleAdmin)))
+	mux.Handle("/api/admin/audit-logs", s.withBrowserOrigin(s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminAuditLogs), repository.RoleAdmin)), http.MethodGet))
 	mux.Handle("/api/admin/password-reset", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminPasswordReset), repository.RoleAdmin))))
 	mux.Handle("/api/admin/tenants/status", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantStatus), repository.RoleAdmin))))
 	mux.HandleFunc("/api/auth/reset-password", s.handleResetPassword)
@@ -232,17 +237,15 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/auth/mfa/totp/verify", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleTOTPVerify)))))
 	mux.Handle("/api/auth/mfa/passkey/register/begin", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyRegisterBegin))))
 	mux.Handle("/api/auth/mfa/passkey/register/finish", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyRegisterFinish))))
-	return s.auditMutations(mux)
+	handler := s.auditMutations(mux)
+	if s.operations != nil {
+		return s.operations.instrument(mux, handler)
+	}
+	return handler
 }
 
-func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	if s.dbPinger != nil {
-		if err := s.dbPinger.PingContext(r.Context()); err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "unhealthy", "db": "unreachable"})
-			return
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "db": "ok"})
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 // DBPinger allows optional DB health check injection.
@@ -2729,7 +2732,11 @@ func (s *Server) withBrowserOrigin(next http.Handler, methods ...string) http.Ha
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			if r.Method == http.MethodOptions && slices.Contains(methods, r.Header.Get("Access-Control-Request-Method")) {
 				w.Header().Set("Access-Control-Allow-Methods", strings.Join(methods, ", "))
-				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, "+csrfHeaderName)
+				headers := "Content-Type, " + csrfHeaderName
+				if r.Pattern == "/api/admin/tenants/{tenant}/reconcile" {
+					headers += ", Idempotency-Key"
+				}
+				w.Header().Set("Access-Control-Allow-Headers", headers)
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}

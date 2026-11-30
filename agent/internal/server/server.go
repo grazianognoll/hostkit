@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/emanuele/hostkit/agent/internal/actions"
 	"github.com/emanuele/hostkit/agent/internal/mailcow"
@@ -23,6 +24,7 @@ type Server struct {
 	sharedToken     [sha256.Size]byte
 	tokenConfigured bool
 	signatures      *requestVerifier
+	metrics         *agentMetrics
 }
 
 type executeRequest struct {
@@ -49,6 +51,7 @@ func New(registry actions.Registry, sharedToken string) *Server {
 		sharedToken:     sha256.Sum256([]byte(sharedToken)),
 		tokenConfigured: sharedToken != "",
 		signatures:      newRequestVerifier(sharedToken),
+		metrics:         newAgentMetrics(),
 	}
 }
 
@@ -79,22 +82,15 @@ func (s *Server) CheckBackupTools(ctx context.Context) error { return s.executor
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", s.handleHealth)
+	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("/actions", s.handleActions)
 	mux.HandleFunc("/v1/execute", s.handleExecute)
+	mux.HandleFunc("POST /v1/ping", s.handlePing)
 	return mux
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	clientsRoot := os.Getenv("CLIENTS_ROOT")
-	if clientsRoot == "" {
-		clientsRoot = "./tmp/clients"
-	}
-	if err := os.MkdirAll(clientsRoot, 0o755); err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "unhealthy", "clients_root": "not writable"})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "clients_root": "ok"})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (s *Server) handleActions(w http.ResponseWriter, r *http.Request) {
@@ -111,6 +107,7 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.isAuthorized(r) {
+		s.metrics.rejections.WithLabelValues("signature").Inc()
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
@@ -121,6 +118,7 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.signatures.verify(r.Header, body) {
+		s.metrics.rejections.WithLabelValues("signature").Inc()
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or replayed request signature"})
 		return
 	}
@@ -130,6 +128,7 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.registry.IsAllowed(req.Action) {
+		s.metrics.rejections.WithLabelValues("scope").Inc()
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "action not allowed"})
 		return
 	}
@@ -139,13 +138,21 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 			JobID int64 `json:"job_id"`
 		}
 		if json.Unmarshal(req.Payload, &input) != nil || input.JobID <= 0 || input.JobID != req.JobID {
+			s.metrics.rejections.WithLabelValues("scope").Inc()
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid suspension job ID"})
 			return
 		}
 	}
 
+	start := time.Now()
 	output, err := s.executor.ExecuteContext(r.Context(), req.Action, req.Tenant, req.Payload)
+	s.metrics.actions.WithLabelValues(req.Action).Inc()
+	s.metrics.duration.WithLabelValues(req.Action).Observe(time.Since(start).Seconds())
 	if err != nil {
+		s.metrics.failures.WithLabelValues(req.Action).Inc()
+		if errors.Is(err, actions.ErrScope) {
+			s.metrics.rejections.WithLabelValues("scope").Inc()
+		}
 		switch req.Action {
 		case actions.ActionBackupRun, actions.ActionBackupRestore, actions.ActionSetDiskQuota, actions.ActionSetContainerLimits, actions.ActionDeployTenantStack, actions.ActionSetTenantSuspension, actions.ActionCreateLinuxUser, actions.ActionDeleteLinuxUser, actions.ActionRotateSFTPPassword, actions.ActionSetSFTPPasswordAuth, actions.ActionSyncAuthorizedKeys:
 			slog.Warn("tenant host action failed", "action", req.Action, "job_id", req.JobID, "error", err)
@@ -174,4 +181,14 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64))
+	if err != nil || string(body) != "hostkit-agent-ping-v1" || !s.isAuthorized(r) || !s.signatures.verify(r.Header, body) {
+		s.metrics.rejections.WithLabelValues("signature").Inc()
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

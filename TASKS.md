@@ -182,4 +182,6 @@ Status legend:
 - [x] Add tenant inventory, drift history, and corrective jobs for validated repair classes.
 - [x] Serialize site, domain, database and mail admission checks with panel writes.
 - [x] Audit mutation requests and job outcomes, with filters and append-only record enforcement.
+- [x] Add metrics, readiness, alert rules and webhook notifications, and an admin health and audit page.
+- [ ] Verify monitoring against the production agent, Mailcow, DNS provider, and webhook destination.
 - [ ] Verify privileged inventory probes and corrective jobs on a configured Linux host.

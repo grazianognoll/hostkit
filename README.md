@@ -50,4 +50,4 @@ Administrators must use MFA by default. On first sign-in, an administrator witho
 
 See [Managed customer databases](docs/DATABASES.md) for private networking, agent credentials, PostgreSQL quota recovery, and upgrade instructions.
 
-See [Operations core](docs/OPERATIONS.md) for job recovery, tenant drift, atomic quotas, and audit retention.
+See [Operations core](docs/OPERATIONS.md) for job recovery, tenant drift, atomic quotas, audit retention, and monitoring. The admin operations page is at `/admin/health`.
