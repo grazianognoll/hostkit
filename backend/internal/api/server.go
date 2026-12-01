@@ -1185,7 +1185,7 @@ func (s *Server) handleAdminJobs(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "a positive tenant_id is required"})
 			return
 		}
-		if req.Action == jobs.TenantInventoryAction || req.Action == jobs.DatabaseQuotaRepairAction {
+		if req.Action == jobs.TenantInventoryAction || req.Action == jobs.DatabaseQuotaRepairAction || req.Action == jobs.RecreateMissingAction {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "use the tenant reconcile endpoint"})
 			return
 		}

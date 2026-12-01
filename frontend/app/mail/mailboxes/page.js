@@ -18,6 +18,7 @@ export default function MailMailboxesPage() {
   const [localPart, setLocalPart] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
+  const [resetMailbox, setResetMailbox] = useState(null);
   const [usage, setUsage] = useState({});
   const [quotaMb, setQuotaMb] = useState("256");
   const [status, setStatus] = useState("");
@@ -83,6 +84,22 @@ export default function MailMailboxesPage() {
     } catch (err) { setStatus(`Error: ${err.message}`); }
   }
 
+  async function handleReset(event, mailboxID) {
+    event.preventDefault();
+    const password = new FormData(event.currentTarget).get("password");
+    try {
+      const res = await fetch(`${API}/api/me/mailcow/mailboxes`, {
+        method: "PATCH", credentials: "include",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ mailbox_id: mailboxID, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Mailbox password reset failed");
+      job.trackJob(data.job_id);
+      setResetMailbox(null);
+    } catch (err) { setStatus(err.message); }
+  }
+
   async function loadUsage(id) {
     setUsage((current) => ({ ...current, [id]: "Loading…" }));
     try {
@@ -133,7 +150,16 @@ export default function MailMailboxesPage() {
                     {usage[m.ID || m.id] && <p role="status">{usage[m.ID || m.id]}</p>}
                   </td>
                   <td><span className={`ui-badge ${(m.Active ?? m.active) ? "" : "ui-badge--danger"}`}>{(m.Active ?? m.active) ? "Active" : "Inactive"}</span></td>
-                  <td><button className="ui-button ui-button--danger" onClick={() => handleDelete(m.ID || m.id)}>Delete</button></td>
+                  <td>
+                    {m.CredentialsResetRequired && <>
+                      <p>Password reset required</p>
+                      {resetMailbox === m.ID ? <form onSubmit={(event) => handleReset(event, m.ID)}>
+                        <label>New password<input className="ui-input" name="password" type="password" autoComplete="new-password" minLength={8} required /></label>
+                        <button className="ui-button" disabled={!csrfToken}>Save password</button>
+                      </form> : <button className="ui-button" disabled={!csrfToken} onClick={() => setResetMailbox(m.ID)}>Reset password</button>}
+                    </>}
+                    <button className="ui-button ui-button--danger" onClick={() => handleDelete(m.ID || m.id)}>Delete</button>
+                  </td>
                 </tr>
               ))}
             </tbody>

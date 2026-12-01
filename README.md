@@ -11,7 +11,7 @@ HostKit is a multi-tenant hosting panel with a Go API, a Next.js frontend, and a
 - Managed MySQL and PostgreSQL databases, users, grants, usage and size limit enforcement. [Databases](docs/DATABASES.md)
 - Mailcow or Docker Mailserver domains, mailboxes, aliases, quotas and DNS publishing with Cloudflare or a manual DNS workflow. [Mail](docs/EMAIL.md)
 - Tenant restic snapshots and restores for managed webroots, database dumps and Maildir. [Backup and key escrow](docs/BACKUP.md)
-- Admin health, jobs, audit and tenant drift, a plan catalog and tenant overrides, daily usage summaries, and a retryable billing webhook outbox. [Operations](docs/OPERATIONS.md)
+- Admin health, jobs, audit, tenant drift with opt-in recreation of missing resources, a plan catalog and tenant overrides, daily usage summaries, and a retryable billing webhook outbox. [Operations](docs/OPERATIONS.md)
 
 See [feature status](FEATURES_MISSING.md) for operator prerequisites and remaining work.
 

@@ -156,11 +156,12 @@ func (e *Executor) postgresAction(ctx context.Context, action, tenant string, pa
 		return e.postgresQuota(ctx, tenant, payload)
 	}
 	var req struct {
-		OverQuota bool   `json:"over_quota"`
-		Database  string `json:"db_name"`
-		Username  string `json:"username"`
-		Password  string `json:"password"`
-		Privilege string `json:"privilege"`
+		RecreateOnly bool   `json:"recreate_only"`
+		OverQuota    bool   `json:"over_quota"`
+		Database     string `json:"db_name"`
+		Username     string `json:"username"`
+		Password     string `json:"password"`
+		Privilege    string `json:"privilege"`
 	}
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", fmt.Errorf("invalid PostgreSQL input")
@@ -194,18 +195,27 @@ func (e *Executor) postgresAction(ctx context.Context, action, tenant string, pa
 		return "", err
 	}
 	defer admin.close(ctx)
-	if err := e.applyPostgresAction(ctx, admin, action, db, user, req.Database, req.Username, req.Password, privilege, tenant, req.OverQuota); err != nil {
+	if err := e.applyPostgresAction(ctx, admin, action, db, user, req.Database, req.Username, req.Password, privilege, tenant, req.OverQuota, req.RecreateOnly); err != nil {
 		// PostgreSQL errors can contain statement fragments and credentials.
 		return "", fmt.Errorf("customer PostgreSQL operation failed")
 	}
 	return "customer PostgreSQL operation confirmed", nil
 }
 
-func (e *Executor) applyPostgresAction(ctx context.Context, admin postgresSession, action, db, user, dbName, username, password, privilege, tenant string, blocked bool) error {
+func (e *Executor) applyPostgresAction(ctx context.Context, admin postgresSession, action, db, user, dbName, username, password, privilege, tenant string, blocked, recreateOnly bool) error {
 	ownerName := postgresOwnerName(dbName)
 	owner := pgx.Identifier{ownerName}.Sanitize()
 	switch action {
 	case "postgres_create_database":
+		if recreateOnly {
+			exists, err := admin.boolean(ctx, "SELECT EXISTS (SELECT FROM pg_catalog.pg_database WHERE datname=$1)", dbName)
+			if err != nil {
+				return err
+			}
+			if exists {
+				return fmt.Errorf("database appeared before recreation")
+			}
+		}
 		// Keep PUBLIC out between CREATE DATABASE and committing its ACL.
 		if err := ensurePostgresRole(ctx, admin, ownerName, owner); err != nil {
 			return err
@@ -213,6 +223,9 @@ func (e *Executor) applyPostgresAction(ctx context.Context, admin postgresSessio
 		exists, err := admin.boolean(ctx, "SELECT EXISTS (SELECT FROM pg_catalog.pg_database WHERE datname=$1)", dbName)
 		if err != nil {
 			return err
+		}
+		if exists && recreateOnly {
+			return fmt.Errorf("database appeared before recreation")
 		}
 		if !exists {
 			if err := admin.exec(ctx, "CREATE DATABASE "+db+" OWNER "+owner+" ALLOW_CONNECTIONS false"); err != nil {
@@ -234,6 +247,9 @@ func (e *Executor) applyPostgresAction(ctx context.Context, admin postgresSessio
 		}
 		return admin.exec(ctx, "DROP ROLE IF EXISTS "+owner)
 	case "postgres_create_user", "postgres_set_password":
+		if recreateOnly && action == "postgres_create_user" {
+			return admin.exec(ctx, "CREATE ROLE "+user+" NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION CONNECTION LIMIT 20")
+		}
 		verifier, err := postgresVerifier(password)
 		if err != nil {
 			return err
@@ -260,6 +276,9 @@ func (e *Executor) applyPostgresAction(ctx context.Context, admin postgresSessio
 					return err
 				}
 			}
+			if blocked && recreateOnly {
+				return fmt.Errorf("database quota is locked")
+			}
 			if blocked {
 				if err := blockPostgresDatabase(ctx, admin, tenant, dbName, db); err != nil {
 					return err
@@ -274,7 +293,11 @@ func (e *Executor) applyPostgresAction(ctx context.Context, admin postgresSessio
 		if err := conn.exec(ctx, "SET default_transaction_read_only = off"); err != nil {
 			return err
 		}
-		objects := postgresObjectGrantSQL(ownerName, tenant, username, user, privilege, action)
+		objectAction := action
+		if recreateOnly {
+			objectAction = ActionPostgresRepair
+		}
+		objects := postgresObjectGrantSQL(ownerName, tenant, username, user, privilege, objectAction)
 		if action == "postgres_revoke" {
 			if err := conn.exec(ctx, "BEGIN; REVOKE ALL ON DATABASE "+db+" FROM "+user+"; REVOKE ALL ON SCHEMA public FROM "+user+"; "+objects+"COMMIT"); err != nil {
 				return err

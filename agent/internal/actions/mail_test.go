@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -277,5 +278,88 @@ func TestMailMutationsRefuseForeignDomainMarker(t *testing.T) {
 		if err == nil {
 			t.Errorf("%s accepted a foreign marker", action)
 		}
+	}
+}
+
+func TestAliasRecreationOnlyAddsTheMissingManagedAddress(t *testing.T) {
+	var created atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/get/domain/example.test":
+			_ = json.NewEncoder(w).Encode(map[string]string{"domain_name": "example.test", "description": inventoryDomainMarker(isolationTenant, 1)})
+		case "/get/alias/all/example.test":
+			fmt.Fprint(w, `[{"id":17,"address":"foreign@example.test","goto":"admin@example.net","active":1},{"id":18,"address":"keep@example.test","goto":"keep@example.net","active":1}]`)
+		case "/add/alias":
+			var req mailcow.AddAliasRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Address != "owned@example.test" || req.GoTo != "recipient@example.net" || req.Active != 0 {
+				t.Errorf("unexpected alias creation: %+v %v", req, err)
+			}
+			created.Add(1)
+			fmt.Fprint(w, `[{"type":"success","msg":["alias_added","owned@example.test",21]}]`)
+		default:
+			t.Errorf("unexpected mail request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(400)
+		}
+	}))
+	defer srv.Close()
+	e := NewExecutor(NewRegistry(), t.TempDir(), mailcow.NewClient(srv.URL, "test"))
+	for _, source := range []string{"foreign@example.test", "unmanaged@example.test", "owned@example.test"} {
+		payload := fmt.Sprintf(`{"domain":"example.test","domain_id":1,"recreate_only":true,"recreate_source":%q,
+  "managed_aliases":{"foreign@example.test":16,"keep@example.test":18,"owned@example.test":19},
+  "aliases":[{"source":%q,"destination":"recipient@example.net","active":false}]}`, source, source)
+		output, err := e.Execute(ActionMailcowSyncAliases, isolationTenant, []byte(payload))
+		if source == "owned@example.test" {
+			if err != nil || output != `{"managed_aliases":{"owned@example.test":21}}` {
+				t.Fatalf("creation: %s %v", output, err)
+			}
+		} else if err == nil {
+			t.Fatalf("created unmanaged alias %s", source)
+		}
+	}
+	if created.Load() != 1 {
+		t.Fatalf("mail mutations: %d", created.Load())
+	}
+}
+
+func TestMailboxRecreationPreservesActivationAndRefusesExistingAccount(t *testing.T) {
+	var exists atomic.Bool
+	var adds atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/get/domain/example.test":
+			_ = json.NewEncoder(w).Encode(map[string]string{"domain_name": "example.test", "description": inventoryDomainMarker(isolationTenant, 7)})
+		case "/get/mailbox/box@example.test":
+			if exists.Load() {
+				fmt.Fprint(w, `{"username":"box@example.test","active":0,"quota":5242880}`)
+			} else {
+				fmt.Fprint(w, `{}`)
+			}
+		case "/add/mailbox":
+			var req mailcow.AddMailboxRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.LocalPart != "box" || req.Domain != "example.test" ||
+				req.Password != "replacement-secret" || req.Password2 != req.Password || req.Quota != 5 || req.Active != 0 {
+				t.Error("mailbox recreation did not preserve reservation or send the replacement credential")
+			}
+			adds.Add(1)
+			exists.Store(true)
+			fmt.Fprint(w, `[{"type":"success","msg":"mailbox_added"}]`)
+		default:
+			t.Errorf("unexpected mailbox write: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(400)
+		}
+	}))
+	defer srv.Close()
+	e := NewExecutor(NewRegistry(), t.TempDir(), mailcow.NewClient(srv.URL, "test"))
+	payload := []byte(`{"domain":"example.test","domain_id":7,"mailbox":"box@example.test","local_part":"box","recreate_only":true,
+ "password":"replacement-secret","quota_mb":5,"active":false}`)
+	output, err := e.Execute(ActionMailcowAddMailbox, isolationTenant, payload)
+	if err != nil || strings.Contains(output, "replacement-secret") {
+		t.Fatalf("mailbox creation failed or exposed credentials: %v", err)
+	}
+	if _, err := e.Execute(ActionMailcowAddMailbox, isolationTenant, payload); err == nil {
+		t.Fatal("an existing mailbox could be recreated")
+	}
+	if adds.Load() != 1 {
+		t.Fatalf("mailbox writes: %d", adds.Load())
 	}
 }

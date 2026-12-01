@@ -8,6 +8,7 @@
 - Mailcow and Docker Mailserver ownership-checked domain deletion and mailbox lifecycle, alias sync, quotas and health, manual DNS instructions and Cloudflare mail DNS publishing and verification.
 - Restic backup runs, retention, history and restore for managed webroots, customer database dumps and Maildir. Web replacement includes service restart verification and rollback.
 - Job leases, retries, dead letters, idempotency for supported operations, tenant drift inventory and limited repairs, audit, monitoring, plans, tenant overrides, daily usage summaries and signed billing webhook delivery and public HTTPS tenant job webhooks. Admin views cover global health, tenant details, plans and billing delivery.
+- Opt-in recreation for missing managed databases, logins, grants, mail resources and routes on running sites. Manual recreation uses the same tenant safeguards. Recovery creates empty databases and mailboxes, and affected users must set a new password.
 - Production installation and upgrade instructions, secret generation, doctor, SQLite/PostgreSQL migration parity and a disposable Compose smoke workflow.
 
 ## Requires operator setup and verification
@@ -23,5 +24,5 @@
 - Docker Mailserver integration, end-to-end SMTP delivery probes, generic DNS zone management and certificate issuance or expiry reporting in the panel.
 - Payment processor, invoices, and managed subscriptions. Plan prices are catalog metadata.
 - Temporary PostgreSQL cleanup access for quota-blocked customers and a general managed database credential-rotation workflow.
-- Full automatic drift repair, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
+- Automatic recovery of quota-blocked databases and arbitrary drift, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
 - Tenant API keys and team roles, browser file management, full access-log viewer, cron management, one-click installs, Git deploy and staging workflows.

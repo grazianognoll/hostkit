@@ -35,6 +35,7 @@ export default function DatabasesPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(null);
+  const [resetUser, setResetUser] = useState(null);
   const [remoteUser, setRemoteUser] = useState(null);
 
   const load = useCallback(async () => {
@@ -180,10 +181,22 @@ export default function DatabasesPage() {
             {resources.user.length === 0 && <TableEmpty cols={5} message="No database users" />}
             {resources.user.map((user) => <tr key={user.ID}>
               <td><code>{user.Username}</code></td><td>{engineLabel[user.Engine]}</td>
-              <td>{user.RemoteCIDRs || "Off"}</td><td><State resource={user} /></td>
+              <td>{user.RemoteCIDRs || "Off"}</td><td><State resource={user} />
+                {user.CredentialsResetRequired && <p>Password reset required</p>}</td>
               <td>
                 {user.Engine === "mysql" && user.Status === "active" && (remoteEnabled || user.RemoteCIDRs) &&
                   <button className="ui-button" disabled={busy} onClick={() => setRemoteUser(user)}>Remote access</button>}
+                {user.CredentialsResetRequired && user.Status === "active" && (
+                  <button className="ui-button" disabled={busy || !csrf} onClick={() => setResetUser(user.ID)}>Reset password</button>
+                )}
+                {resetUser === user.ID && <form onSubmit={async (event) => {
+                  event.preventDefault();
+                  const password = new FormData(event.currentTarget).get("password");
+                  if (await mutate("user", "PATCH", user.ID, { password })) setResetUser(null);
+                }}>
+                  <label>New password<input className="ui-input" name="password" type="password" autoComplete="new-password" minLength={8} required /></label>
+                  <button className="ui-button" disabled={busy || !csrf}>Save password</button>
+                </form>}
                 {actions("user", user, "Drop")}
               </td>
             </tr>)}

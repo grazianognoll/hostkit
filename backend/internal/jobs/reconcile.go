@@ -34,6 +34,7 @@ type inventoryMailDomain struct {
 }
 
 type inventoryTarget struct {
+	Recreate             map[driftKey]recreateTarget
 	Sections             map[string]map[string]string
 	Mail                 []inventoryMailDomain
 	ActiveSites          map[string]int64
@@ -118,22 +119,9 @@ func (w *Worker) reconcileTenant(ctx context.Context, job repository.Job, tenant
 	if err != nil {
 		return err
 	}
-	databases := make([]string, 0, len(snapshot.PostgresDBs))
-	for resource := range snapshot.PostgresDBs {
-		databases = append(databases, strings.TrimPrefix(resource, "quota:"))
-	}
-	slices.Sort(databases)
-	input, err := json.Marshal(map[string]any{"tenant_linux_user": tenant.SystemID, "unix_uid": tenant.UnixUID, "domains": snapshot.Mail, "postgres_databases": databases})
+	actual, err := probeInventory(ctx, job, tenant, client, snapshot)
 	if err != nil {
 		return err
-	}
-	result, err := client.Execute(ctx, agentclient.ExecuteRequest{Action: TenantInventoryAction, Tenant: tenant.SystemID, JobID: job.ID, Payload: input})
-	if err != nil {
-		return err
-	}
-	var actual tenantInventory
-	if result.Status != "ok" || json.Unmarshal([]byte(result.Output), &actual) != nil || actual.Sections == nil {
-		return fmt.Errorf("invalid tenant inventory")
 	}
 	return w.store.WithDatabaseTransaction(ctx, tenant.ID, func(ctx context.Context) error {
 		current, err := w.store.Tenants().ByID(ctx, tenant.ID)
@@ -162,6 +150,27 @@ func (w *Worker) reconcileTenant(ctx context.Context, job repository.Job, tenant
 	})
 }
 
+func probeInventory(ctx context.Context, job repository.Job, tenant repository.Tenant, client *agentclient.Client, snapshot inventoryTarget) (tenantInventory, error) {
+	databases := make([]string, 0, len(snapshot.PostgresDBs))
+	for resource := range snapshot.PostgresDBs {
+		databases = append(databases, strings.TrimPrefix(resource, "quota:"))
+	}
+	slices.Sort(databases)
+	input, err := json.Marshal(map[string]any{"tenant_linux_user": tenant.SystemID, "unix_uid": tenant.UnixUID, "domains": snapshot.Mail, "postgres_databases": databases})
+	if err != nil {
+		return tenantInventory{}, err
+	}
+	result, err := client.Execute(ctx, agentclient.ExecuteRequest{Action: TenantInventoryAction, Tenant: tenant.SystemID, JobID: job.ID, Payload: input})
+	if err != nil {
+		return tenantInventory{}, err
+	}
+	var actual tenantInventory
+	if result.Status != "ok" || json.Unmarshal([]byte(result.Output), &actual) != nil || actual.Sections == nil {
+		return tenantInventory{}, fmt.Errorf("invalid tenant inventory")
+	}
+	return actual, nil
+}
+
 func sameAgent(a, b *int64) bool {
 	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
@@ -180,6 +189,7 @@ func sameInventoryMailDomain(a, b inventoryMailDomain) bool {
 
 func (w *Worker) desiredInventory(ctx context.Context, tenant repository.Tenant) (inventoryTarget, error) {
 	var d inventoryTarget
+	d.Recreate = make(map[driftKey]recreateTarget)
 	d.ActiveSites = make(map[string]int64)
 	d.PostgresDBs = make(map[string]int64)
 	d.PostgresObjectGrants = make(map[string]postgresObjectGrant)
@@ -221,19 +231,28 @@ func (w *Worker) desiredInventory(ctx context.Context, tenant repository.Tenant)
 		}
 		for _, domain := range domains {
 			if domain.Active && domain.Verified && domain.VerificationStatus == "verified" {
-				d.Sections["routes"][web+":"+domain.Hostname] = "present"
+				resource := web + ":" + domain.Hostname
+				d.Sections["routes"][resource] = "present"
+				if site.DeploymentStatus == "active" {
+					d.Recreate[driftKey{"routes", resource}] = recreateTarget{action: "update_domain_routing", id: site.ID}
+				}
 			}
 		}
 	}
 	if err := w.desiredDatabases(ctx, tenant, d); err != nil {
 		return d, err
 	}
-	d.Mail, err = w.desiredMail(ctx, tenant, d.Sections["mail"])
+	d.Mail, err = w.desiredMail(ctx, tenant, d.Sections["mail"], d.Recreate)
 	return d, err
 }
 
 func (w *Worker) desiredDatabases(ctx context.Context, tenant repository.Tenant, target inventoryTarget) error {
 	sections := target.Sections
+	add := func(engine, resource, kind, operation string, id int64) {
+		if target.Recreate != nil {
+			target.Recreate[driftKey{engine, resource}] = recreateTarget{action: engine + "_" + operation, database: DatabaseTarget{Kind: kind, ID: id}}
+		}
+	}
 	dbs, err := w.store.ManagedDatabases().ListByTenantID(ctx, tenant.ID)
 	if err != nil {
 		return err
@@ -244,6 +263,14 @@ func (w *Worker) desiredDatabases(ctx context.Context, tenant repository.Tenant,
 	}
 	byID := make(map[int64]repository.ManagedDatabaseUser, len(users))
 	mysqlHosts := make(map[int64][]string)
+	mysqlResets, err := w.store.Drift().CredentialResets(ctx, tenant.ID, "mysql")
+	if err != nil {
+		return err
+	}
+	postgresResets, err := w.store.Drift().CredentialResets(ctx, tenant.ID, "postgres")
+	if err != nil {
+		return err
+	}
 	for _, user := range users {
 		if user.Status != "active" {
 			continue
@@ -267,10 +294,20 @@ func (w *Worker) desiredDatabases(ctx context.Context, tenant repository.Tenant,
 			}
 			mysqlHosts[user.ID] = hosts
 			for _, host := range hosts {
-				section["user:"+user.Username+"@"+host] = value
+				resource := "user:" + user.Username + "@" + host
+				section[resource] = value
+				if mysqlResets[resource] {
+					section[resource] = "locked"
+				}
+				add(user.Engine, resource, "user", "create_user", user.ID)
 			}
 		} else {
-			section["user:"+user.Username] = value
+			resource := "user:" + user.Username
+			section[resource] = value
+			if postgresResets[resource] {
+				section[resource] = "locked"
+			}
+			add(user.Engine, resource, "user", "create_user", user.ID)
 		}
 	}
 	for _, db := range dbs {
@@ -279,6 +316,9 @@ func (w *Worker) desiredDatabases(ctx context.Context, tenant repository.Tenant,
 			continue
 		}
 		section["db:"+db.DBName] = "present"
+		if db.Status == "active" {
+			add(db.Engine, "db:"+db.DBName, "database", "create_database", db.ID)
+		}
 		if db.Engine == "postgres" {
 			state := "unlocked"
 			if db.Status == "over_quota" {
@@ -303,7 +343,11 @@ func (w *Worker) desiredDatabases(ctx context.Context, tenant repository.Tenant,
 					continue
 				}
 				for _, host := range mysqlHosts[user.ID] {
-					section["grant:"+db.DBName+":"+user.Username+"@"+host] = "present"
+					resource := "grant:" + db.DBName + ":" + user.Username + "@" + host
+					section[resource] = "present"
+					if db.Status == "active" {
+						add(db.Engine, resource, "grant", "grant", grant.ID)
+					}
 				}
 			} else {
 				resource := "grant:" + db.DBName + ":" + user.Username
@@ -316,6 +360,12 @@ func (w *Worker) desiredDatabases(ctx context.Context, tenant repository.Tenant,
 					schema = "CREATE,USAGE"
 				}
 				sections["postgres_schema"][resource] = schema
+				if db.Status == "active" {
+					add(db.Engine, resource, "grant", "grant", grant.ID)
+					if target.Recreate != nil {
+						target.Recreate[driftKey{"postgres_schema", resource}] = target.Recreate[driftKey{db.Engine, resource}]
+					}
+				}
 				if target.PostgresObjectGrants != nil {
 					target.PostgresObjectGrants[resource] = postgresObjectGrant{ID: grant.ID, Privilege: grant.Privilege}
 				}
@@ -325,7 +375,7 @@ func (w *Worker) desiredDatabases(ctx context.Context, tenant repository.Tenant,
 	return nil
 }
 
-func (w *Worker) desiredMail(ctx context.Context, tenant repository.Tenant, section map[string]string) ([]inventoryMailDomain, error) {
+func (w *Worker) desiredMail(ctx context.Context, tenant repository.Tenant, section map[string]string, targets map[driftKey]recreateTarget) ([]inventoryMailDomain, error) {
 	domains, err := w.store.MailcowDomains().ListByTenantID(ctx, tenant.ID)
 	if err != nil {
 		return nil, err
@@ -353,6 +403,11 @@ func (w *Worker) desiredMail(ctx context.Context, tenant repository.Tenant, sect
 			return nil, err
 		}
 		prefix := "domain:" + domain.DomainName
+		targets[driftKey{"mail", prefix}] = recreateTarget{action: "mailcow_add_domain", domain: domain.DomainName}
+		confirmed, err := w.store.MailcowMailboxes().ConfirmedLocalParts(ctx, tenant.ID, domain.ID)
+		if err != nil {
+			return nil, err
+		}
 		section[prefix] = "active"
 		if tenant.Status == "suspended" {
 			section[prefix] = "inactive"
@@ -372,6 +427,9 @@ func (w *Worker) desiredMail(ctx context.Context, tenant repository.Tenant, sect
 			address := box.LocalPart + "@" + domain.DomainName
 			scope.Mailboxes = append(scope.Mailboxes, address)
 			key := "mailbox:" + address
+			if slices.Contains(confirmed, box.LocalPart) {
+				targets[driftKey{"mail", key}] = recreateTarget{action: "mailcow_add_mailbox", domain: domain.DomainName, id: box.ID}
+			}
 			section[key] = "inactive"
 			if box.Active && tenant.Status != "suspended" {
 				section[key] = "active"
@@ -383,6 +441,9 @@ func (w *Worker) desiredMail(ctx context.Context, tenant repository.Tenant, sect
 			address := strings.ToLower(strings.TrimSpace(rule.Source))
 			if _, host, _ := strings.Cut(address, "@"); host != domain.DomainName {
 				continue
+			}
+			if scope.Aliases[address] > 0 {
+				targets[driftKey{"mail", "alias:" + address}] = recreateTarget{action: "mailcow_sync_aliases", domain: domain.DomainName}
 			}
 			status := "inactive"
 			if rule.Enabled {
@@ -477,7 +538,7 @@ func (w *Worker) recordDrift(ctx context.Context, job repository.Job, tenant rep
 		key := driftKey{old.Kind, old.Resource}
 		d, found := drifts[key]
 		if found && d.Expected == old.Expected && d.Actual == old.Actual {
-			d.ID = old.ID
+			d = old
 			drifts[key] = d
 			continue
 		}
@@ -504,6 +565,9 @@ func (w *Worker) recordDrift(ctx context.Context, job repository.Job, tenant rep
 			if err != nil {
 				return err
 			}
+		}
+		if err := w.considerRecreation(ctx, job, tenant, desired, actual, d, allDrift); err != nil {
+			return err
 		}
 		action, input := correctiveAction(tenant, desired, actual, d, allDrift)
 		if action == "" {

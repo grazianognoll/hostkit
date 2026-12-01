@@ -56,6 +56,26 @@ func (s *Server) handleAdminReconcile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p := principalFromContext(r.Context())
+		if r.URL.Query().Has("drift_id") {
+			driftID, err := strconv.ParseInt(r.URL.Query().Get("drift_id"), 10, 64)
+			if err != nil || driftID < 1 {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid drift ID"})
+				return
+			}
+			job, err := jobs.EnqueueManualRecreation(r.Context(), s.store, tenant.ID, p.User.ID, driftID)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "drift item not found"})
+			case errors.Is(err, jobs.ErrRecreationUnavailable):
+				writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			case err != nil:
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not queue recreation"})
+			default:
+				_ = s.audit(r.Context(), &p.User, "admin.tenant.recreate", fmt.Sprintf("drift:%d", driftID), "queued", fmt.Sprintf(`{"job_id":%d}`, job.ID))
+				writeJSON(w, http.StatusAccepted, map[string]any{"job_id": job.ID})
+			}
+			return
+		}
 		var key string
 		if raw := r.Header.Get("Idempotency-Key"); raw != "" {
 			if !validIdempotencyKey.MatchString(raw) {

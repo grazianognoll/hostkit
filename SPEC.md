@@ -245,3 +245,7 @@ The production Compose overlay uses the matching Linux systemd agent on a privat
 ### Managed site networking and agent transport
 
 Generated websites use dedicated site edge and internal DB bridges. Only matching Nginx and PHP-FPM services share the site FastCGI socket. The production API and agent use TLS 1.3 with client authentication, scoped signed requests, and responses signed over the request ID, status and body. Production customer database administration verifies server certificates and endpoint identities.
+
+### Missing resource recreation
+
+Recreation is off by default and supports report-only and per-class automatic enrollment. An administrator can request recreation of a selected drift item. The worker verifies fresh absence against current tenant reservations and enforces an hourly per-tenant limit and a missing-entry circuit breaker. Successful confirmation resolves the drift with reason `recreated`. Recreated databases and mailboxes are empty, database logins are locked, and affected credentials require a customer reset. See [operations](docs/OPERATIONS.md#recreate-missing-resources).

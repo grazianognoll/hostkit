@@ -34,6 +34,19 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list mailboxes failed"})
 			return
 		}
+		resets, err := s.store.Drift().CredentialResets(r.Context(), tenantID, "mail")
+		domains, domainErr := s.store.MailcowDomains().ListByTenantID(r.Context(), tenantID)
+		if err != nil || domainErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load mailbox credential status failed"})
+			return
+		}
+		names := make(map[int64]string, len(domains))
+		for _, domain := range domains {
+			names[domain.ID] = domain.DomainName
+		}
+		for i := range items {
+			items[i].CredentialsResetRequired = resets["mailbox:"+items[i].LocalPart+"@"+names[items[i].MailcowDomainID]]
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"mailboxes": items})
 		return
 	}
@@ -70,7 +83,11 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "valid domain ID, mailbox name and password of at least 8 characters are required"})
 		return
 	}
-	if r.Method == http.MethodPost && mailconfig.Backend() == "docker-mailserver" &&
+	if r.Method == http.MethodPatch && req.Password != "" && (len(req.Password) < 8 || len(req.Password) > 1024 || strings.ContainsRune(req.Password, 0)) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid mailbox password"})
+		return
+	}
+	if (r.Method == http.MethodPost || (r.Method == http.MethodPatch && req.Password != "")) && mailconfig.Backend() == "docker-mailserver" &&
 		(len(req.Password) > 72 || strings.ContainsRune(req.Password, 0) || strings.HasPrefix(req.LocalPart, "-")) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "DMS requires a password of at most 72 bytes without NUL and a mailbox name that does not start with a hyphen"})
 		return
@@ -145,6 +162,15 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 			}
 		}
 		address := item.LocalPart + "@" + domain.DomainName
+		if r.Method == http.MethodPatch && req.Password != "" {
+			resets, err := s.store.Drift().CredentialResets(ctx, tenantID, "mail")
+			if err != nil {
+				return err
+			}
+			if !resets["mailbox:"+address] {
+				return mailRequestError{http.StatusConflict, "mailbox does not require a password reset"}
+			}
+		}
 		input := map[string]any{"domain": domain.DomainName, "domain_id": domain.ID}
 		var action string
 		switch r.Method {
@@ -159,6 +185,10 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 			item, err = boxes.Update(ctx, item)
 			input["mailbox"] = address
 			action, auditAction = "mailcow_edit_mailbox", "update"
+			if req.Password != "" {
+				input["password"] = req.Password
+				auditAction = "reset_password"
+			}
 		case http.MethodDelete:
 			input["mailbox"] = address
 			action, auditAction = "mailcow_delete_mailbox", "delete"

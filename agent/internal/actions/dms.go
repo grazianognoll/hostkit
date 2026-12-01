@@ -243,6 +243,16 @@ func (d *dmsBackend) EditMailbox(ctx context.Context, req mailcow.EditMailboxReq
 			return fmt.Errorf("%w: DMS mailbox is unmanaged", ErrScope)
 		}
 		box := before
+		if password, ok := req.Attr["password"].(string); ok {
+			if len(password) < 8 || len(password) > 72 || strings.ContainsRune(password, 0) {
+				return fmt.Errorf("invalid DMS password")
+			}
+			hash, err := bcrypt.GenerateFromPassword([]byte(password), 12)
+			if err != nil {
+				return err
+			}
+			box.Hash = "{BLF-CRYPT}" + string(hash)
+		}
 		if active, ok := req.Attr["active"].(int); ok {
 			box.Active = active == 1
 		}

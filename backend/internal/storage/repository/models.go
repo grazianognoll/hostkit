@@ -234,16 +234,17 @@ type ManagedDatabase struct {
 }
 
 type ManagedDatabaseUser struct {
-	LastJobID   int64
-	LastError   string
-	RemoteCIDRs string
-	Engine      string
-	ID          int64
-	TenantID    int64
-	Username    string
-	Status      string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	CredentialsResetRequired bool
+	LastJobID                int64
+	LastError                string
+	RemoteCIDRs              string
+	Engine                   string
+	ID                       int64
+	TenantID                 int64
+	Username                 string
+	Status                   string
+	CreatedAt                time.Time
+	UpdatedAt                time.Time
 }
 
 type ManagedDatabaseGrant struct {
@@ -290,13 +291,14 @@ type RecoveryCode struct {
 }
 
 type MailcowMailbox struct {
-	ID              int64
-	TenantID        int64
-	MailcowDomainID int64
-	LocalPart       string
-	DisplayName     string
-	QuotaMB         int
-	Active          bool
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	CredentialsResetRequired bool
+	ID                       int64
+	TenantID                 int64
+	MailcowDomainID          int64
+	LocalPart                string
+	DisplayName              string
+	QuotaMB                  int
+	Active                   bool
+	CreatedAt                time.Time
+	UpdatedAt                time.Time
 }

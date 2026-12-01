@@ -140,7 +140,8 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	srv.ConfigureOperations(store.Operations(), alerting.NewPersisted(cooldown, send, alerting.SQLState{DB: db}))
+	notifier := alerting.NewPersisted(cooldown, send, alerting.SQLState{DB: db})
+	srv.ConfigureOperations(store.Operations(), notifier)
 	srv.ConfigureDiskMonitoring(os.Getenv("HOSTKIT_MONITOR_DISK_PATH"))
 	metricsListener, err := net.Listen("tcp", envOrDefault("METRICS_ADDR", "127.0.0.1:9090"))
 	if err != nil {
@@ -155,6 +156,12 @@ func main() {
 	}()
 
 	worker := jobs.NewWorker(store, agentClient, slog.Default(), secrets)
+	recreation, err := jobs.LoadRecreationConfig()
+	if err != nil {
+		slog.Error("invalid recreation configuration", "error", err)
+		os.Exit(1)
+	}
+	worker.ConfigureRecreation(recreation, notifier)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go srv.RunBillingUsage(ctx)
