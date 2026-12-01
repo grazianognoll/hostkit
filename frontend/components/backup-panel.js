@@ -45,7 +45,7 @@ function RestoreForm({ asset, assets, mailboxes, busy, submit, cancel }) {
         <select className="ui-input" value={mode} onChange={(e) => { setMode(e.target.value); setConfirmed(false); }}>
           <option value="export">Export to a restored folder</option>
           {asset.kind === "web" ? <option value="replace">Replace live web files</option> :
-            <option value="import" disabled={database && !destinations.length}>Import into {database ? "a managed database" : "Mailcow"}</option>}
+            <option value="import" disabled={database && !destinations.length}>Import into {database ? "a managed database" : "the mail server"}</option>}
         </select>
       </label>
       {database && mode === "import" && (

@@ -9,7 +9,7 @@ const links = [
   { href: "/mfa/passkey", title: "Passkey Setup", copy: "Run full WebAuthn registration flow." },
   { href: "/settings/access", title: "Access Settings", copy: "Manage SFTP password mode and SSH keys." },
   { href: "/sites/domains", title: "Sites & Domains", copy: "Create sites, attach domains, and run DNS checks." },
-  { href: "/email/forwarding", title: "Email Forwarding", copy: "Configure email forwarding rules via mailcow." },
+  { href: "/email/forwarding", title: "Email Forwarding", copy: "Configure email forwarding rules via the mail server." },
   { href: "/admin/jobs", title: "Admin Jobs", copy: "Queue agent actions and inspect lifecycle status." }
 ];
 

@@ -59,6 +59,25 @@ func New(registry actions.Registry, sharedToken string) *Server {
 }
 
 func configuredMailBackend() actions.MailBackend {
+	switch os.Getenv("HOSTKIT_MAIL_BACKEND") {
+	case "docker-mailserver":
+		value := func(name, fallback string) string {
+			if value := os.Getenv(name); value != "" {
+				return value
+			}
+			return fallback
+		}
+		driver, err := actions.NewDMSBackend(value("HOSTKIT_DMS_CONTAINER", "hostkit-dms"),
+			value("HOSTKIT_DMS_CONFIG", "/srv/hostkit-dms/config"), value("HOSTKIT_DMS_DATA", "/srv/hostkit-dms/mail"))
+		if err != nil {
+			slog.Warn("docker-mailserver configuration invalid", "error", err)
+		}
+		return driver
+	case "", "mailcow":
+	default:
+		slog.Warn("invalid HOSTKIT_MAIL_BACKEND")
+		return nil
+	}
 	raw := os.Getenv("MAILCOW_URL")
 	legacy := raw == ""
 	if legacy {

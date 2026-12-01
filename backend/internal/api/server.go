@@ -28,6 +28,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/alerting"
 	"github.com/emanuele/hostkit/backend/internal/auth"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
+	"github.com/emanuele/hostkit/backend/internal/mailconfig"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/go-webauthn/webauthn/protocol"
@@ -968,7 +969,7 @@ func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Req
 			"items":        items,
 			"dns_guidance": emailDNSGuidance(),
 			"warning_only": true,
-			"integration":  "mailcow",
+			"integration":  mailconfig.Backend(),
 		})
 	case http.MethodPost:
 		var req struct {
@@ -1542,7 +1543,7 @@ func (s *Server) requireMailcowFeature(w http.ResponseWriter, r *http.Request) (
 		return nil, false
 	}
 	if !s.tenantHasFeature(r.Context(), *p.User.TenantID, "mailcow") {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "mailcow not enabled for this tenant"})
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "mail server is not enabled for this tenant"})
 		return nil, false
 	}
 	return p.User.TenantID, true
@@ -3244,6 +3245,13 @@ func validateForwardAddress(value string, allowCatchAll bool) error {
 	}
 	if _, err := normalizeHostname(value[at+1:]); err != nil {
 		return err
+	}
+	if mailconfig.Backend() == "docker-mailserver" {
+		local := strings.ToLower(value[:at])
+		if len(value) > 254 || len(local) > 64 || strings.HasPrefix(local, "-") ||
+			(!(allowCatchAll && local == "") && !mailLocalPart.MatchString(local)) {
+			return errors.New("invalid DMS forwarding email address")
+		}
 	}
 	if allowCatchAll && at == 0 {
 		return nil

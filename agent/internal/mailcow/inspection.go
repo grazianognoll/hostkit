@@ -11,12 +11,13 @@ import (
 )
 
 type Health struct {
+	Backend string            `json:"backend"`
 	Version string            `json:"version"`
 	Checks  map[string]string `json:"checks"`
 }
 
 func (c *Client) Health(ctx context.Context, host string) Health {
-	report := Health{Checks: make(map[string]string)}
+	report := Health{Backend: "mailcow", Checks: make(map[string]string)}
 	var containers map[string]struct{ State string }
 	if err := c.get(ctx, "/get/status/containers", &containers); err != nil {
 		report.Checks["containers"] = err.Error()
