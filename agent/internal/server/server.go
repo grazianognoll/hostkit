@@ -122,7 +122,7 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	output, err := s.executor.Execute(req.Action, req.Tenant, req.Payload)
+	output, err := s.executor.ExecuteContext(r.Context(), req.Action, req.Tenant, req.Payload)
 	if err != nil {
 		switch req.Action {
 		case actions.ActionSetDiskQuota, actions.ActionSetContainerLimits, actions.ActionDeployTenantStack, actions.ActionSetTenantSuspension, actions.ActionCreateLinuxUser, actions.ActionDeleteLinuxUser, actions.ActionRotateSFTPPassword, actions.ActionSetSFTPPasswordAuth, actions.ActionSyncAuthorizedKeys:

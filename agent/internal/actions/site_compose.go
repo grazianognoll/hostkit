@@ -141,7 +141,7 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 		fpm := siteService{
 			composeService: limitedService(image, uid, cpu, memory, pids),
 			Restart:        "unless-stopped",
-			Networks:       []string{"internal"}, Volumes: []siteBind{bind},
+			Networks:       []string{"internal", "db"}, Volumes: []siteBind{bind},
 		}
 		children := max(1, min(4, memory/64))
 		ini := mountConfig(&fpm, "php.ini", fmt.Sprintf(sitePHPIni, max(8, min(128, memory/children/2))))
@@ -155,6 +155,7 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 			return siteManifest{}, nil, fmt.Errorf("unsupported Node version")
 		}
 		web.Image = siteNodeImage
+		web.Networks = append(web.Networks, "db")
 		web.Entrypoint = []string{"node", mountConfig(&web, "bootstrap.js", siteNodeBootstrap)}
 		if web.Labels[nodeRedirectPortLabel(router)] != "" {
 			type nodeRedirect struct {
@@ -187,6 +188,9 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 		}
 	default:
 		return siteManifest{}, nil, fmt.Errorf("unsupported site runtime")
+	}
+	if site.Runtime == "php" || site.Runtime == "node" {
+		manifest.Networks["db"] = siteNetwork{Name: "hostkit-db", External: true}
 	}
 	if site.Runtime != "node" {
 		maps, handler := nginxSiteRedirects(hostnames, site.Routing)

@@ -25,6 +25,7 @@ type Executor struct {
 	files           *os.Root
 	mailcow         *mailcow.Client
 	host            hostCommand
+	postgres        postgresHost
 	operations      *[64]sync.Mutex
 	deleteSiteFiles bool
 }
@@ -35,6 +36,7 @@ func NewExecutor(registry Registry, clientsRoot string, mc *mailcow.Client) *Exe
 		clientsRoot:     clientsRoot,
 		mailcow:         mc,
 		host:            linuxHost{},
+		postgres:        pgxHost{},
 		operations:      &[64]sync.Mutex{},
 		deleteSiteFiles: os.Getenv("HOSTKIT_DELETE_SITE_FILES") == "1",
 	}
@@ -725,23 +727,39 @@ func (e *Executor) mysqlExecContext(parent context.Context, sql string) (string,
 	if port == "" {
 		port = "3306"
 	}
-	rootPass := os.Getenv("MYSQL_ROOT_PASSWORD")
-	if rootPass == "" {
-		return "", fmt.Errorf("MYSQL_ROOT_PASSWORD not configured")
+	admin := os.Getenv("HOSTKIT_MYSQL_ADMIN_USER")
+	if admin == "" {
+		admin = "hostkit_agent"
+	}
+	if !mysqlUserPattern.MatchString(admin) || admin == "root" || mysqlTenantAccountPattern.MatchString(admin) {
+		return "", fmt.Errorf("invalid MySQL admin username")
+	}
+	password := os.Getenv("HOSTKIT_MYSQL_ADMIN_PASSWORD")
+	if password == "" {
+		return "", fmt.Errorf("HOSTKIT_MYSQL_ADMIN_PASSWORD not configured")
 	}
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 	if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 || strings.ContainsAny(host, "\r\n\x00") {
 		return "", fmt.Errorf("invalid MySQL connection configuration")
 	}
-	output, err := e.host.run(ctx, "", strings.NewReader(sql), []string{"MYSQL_PWD=" + rootPass}, "mysql",
-		"--no-defaults", "--batch", "--skip-column-names", "--binary-mode", "--skip-force", "--default-character-set=utf8mb4", "--host="+host, "--port="+port, "--user=root")
+	args := []string{
+		"--no-defaults", "--batch", "--skip-column-names", "--binary-mode", "--skip-force",
+		"--default-character-set=utf8mb4", "--protocol=TCP", "--host=" + host, "--port=" + port, "--user=" + admin,
+	}
+	if ca := os.Getenv("HOSTKIT_MYSQL_ADMIN_CA"); ca != "" {
+		args = append(args, "--ssl-mode=VERIFY_IDENTITY", "--ssl-ca="+ca)
+	} else {
+		args = append(args, "--ssl-mode=REQUIRED")
+	}
+	output, err := e.host.run(ctx, "", strings.NewReader(sql), []string{"MYSQL_PWD=" + password}, "mysql", args...)
 	return string(output), err
 }
 
 var (
-	mysqlDatabasePattern = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
-	mysqlUserPattern     = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+	mysqlDatabasePattern      = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+	mysqlUserPattern          = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+	mysqlTenantAccountPattern = regexp.MustCompile(`^t[0-9a-f]{16}_`)
 )
 
 func validateDBName(name string) error {
@@ -752,11 +770,50 @@ func validateDBName(name string) error {
 }
 
 func mysqlAccount(username string) (string, error) {
+	host := os.Getenv("HOSTKIT_MYSQL_INTERNAL_HOST")
+	if host == "" {
+		host = "172.30.%"
+	}
+	if !validMySQLNetworkHost(host) {
+		return "", fmt.Errorf("invalid internal MySQL account host")
+	}
+	network, err := mysqlAccountAtHost(username, host)
+	if err != nil {
+		return "", err
+	}
+	local, err := mysqlAccountAtHost(username, "localhost")
+	if err != nil {
+		return "", err
+	}
+	return network + ", " + local, nil
+}
+
+func validMySQLNetworkHost(host string) bool {
+	prefix, ok := strings.CutSuffix(host, ".%")
+	octets := strings.Split(prefix, ".")
+	if !ok || (len(octets) != 2 && len(octets) != 3) {
+		return false
+	}
+	for _, octet := range octets {
+		value, err := strconv.ParseUint(octet, 10, 8)
+		if err != nil || strconv.FormatUint(value, 10) != octet {
+			return false
+		}
+	}
+	return (octets[0] == "10") || (octets[0] == "192" && octets[1] == "168") ||
+		(octets[0] == "172" && octets[1] >= "16" && octets[1] <= "31" && len(octets[1]) == 2)
+}
+
+func mysqlAccountAtHost(username, host string) (string, error) {
 	if !mysqlUserPattern.MatchString(username) {
 		return "", fmt.Errorf("username must contain 1–32 lowercase letters, digits, or underscores")
 	}
-	// The account host is fixed to the existing wildcard. No host is accepted from the payload.
-	return "`" + username + "`@`%`", nil
+	if host != "localhost" && host != "%" && !validMySQLNetworkHost(host) {
+		if _, err := mysqlRemotePrefix(host); err != nil {
+			return "", fmt.Errorf("invalid MySQL account host")
+		}
+	}
+	return "`" + username + "`@`" + host + "`", nil
 }
 
 var mysqlEscapes = strings.NewReplacer(
@@ -768,25 +825,50 @@ var mysqlEscapes = strings.NewReplacer(
 	"\x1a", `\Z`,
 )
 
-func mysqlCreateUserSQL(username, password string) (string, error) {
+func validMySQLPassword(password string) bool {
+	if len(password) < 8 || !utf8.ValidString(password) {
+		return false
+	}
+	for _, r := range password {
+		if unicode.IsControl(r) && !strings.ContainsRune("\x00\n\r\x1a", r) {
+			return false
+		}
+	}
+	return true
+}
+
+func mysqlCreateUserSQL(username, password string, remoteHosts ...string) (string, error) {
 	account, err := mysqlAccount(username)
 	if err != nil {
 		return "", err
 	}
-	if len(password) < 8 {
-		return "", fmt.Errorf("password must be at least 8 characters")
-	}
-	if !utf8.ValidString(password) {
-		return "", fmt.Errorf("password must be valid UTF-8")
-	}
-	for _, r := range password {
-		if unicode.IsControl(r) && !strings.ContainsRune("\x00\n\r\x1a", r) {
-			return "", fmt.Errorf("password contains an unsupported control character")
-		}
+	if !validMySQLPassword(password) {
+		return "", fmt.Errorf("invalid MySQL password")
 	}
 	// Set the escaping mode on this connection before interpreting the password.
-	return fmt.Sprintf("SET SESSION sql_mode = '';\nCREATE USER IF NOT EXISTS %s IDENTIFIED BY '%s';\n",
-		account, mysqlEscapes.Replace(password)), nil
+	accounts := strings.Split(account, ", ")
+	for i := range accounts {
+		accounts[i] += " IDENTIFIED BY '" + mysqlEscapes.Replace(password) + "'"
+	}
+	sql := "SET SESSION sql_mode = '';\nCREATE USER IF NOT EXISTS " + strings.Join(accounts, ", ") + ";\n"
+	remote := make([]string, 0, len(remoteHosts))
+	remoteLogin := make([]string, 0, len(remoteHosts))
+	for _, host := range remoteHosts {
+		if _, err := mysqlRemotePrefix(host); err != nil {
+			return "", err
+		}
+		account, err := mysqlAccountAtHost(username, host)
+		if err != nil {
+			return "", err
+		}
+		remote = append(remote, account)
+		remoteLogin = append(remoteLogin, account+" IDENTIFIED BY '"+mysqlEscapes.Replace(password)+"'")
+	}
+	if len(remote) != 0 {
+		sql += "CREATE USER IF NOT EXISTS " + strings.Join(remoteLogin, ", ") + " REQUIRE SSL;\n"
+		sql += "ALTER USER " + strings.Join(remote, ", ") + " REQUIRE SSL;\n"
+	}
+	return sql, nil
 }
 
 func (e *Executor) mysqlCreateDatabase(payload json.RawMessage) (string, error) {
@@ -826,13 +908,18 @@ func (e *Executor) mysqlDropDatabase(payload json.RawMessage) (string, error) {
 
 func (e *Executor) mysqlCreateUser(payload json.RawMessage) (string, error) {
 	var req struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
+		Username    string   `json:"username"`
+		Password    string   `json:"password"`
+		RemoteCIDRs []string `json:"remote_cidrs"`
 	}
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	sql, err := mysqlCreateUserSQL(req.Username, req.Password)
+	hosts, err := mysqlRemoteHosts(req.RemoteCIDRs)
+	if err != nil {
+		return "", err
+	}
+	sql, err := mysqlCreateUserSQL(req.Username, req.Password, hosts...)
 	if err != nil {
 		return "", err
 	}
@@ -849,7 +936,7 @@ func (e *Executor) mysqlDropUser(payload json.RawMessage) (string, error) {
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	account, err := mysqlAccount(req.Username)
+	account, err := e.mysqlManagedAccounts(req.Username)
 	if err != nil {
 		return "", err
 	}
@@ -870,6 +957,7 @@ func (e *Executor) mysqlGrant(payload json.RawMessage) (string, error) {
 		DBName    string `json:"db_name"`
 		Username  string `json:"username"`
 		Privilege string `json:"privilege"`
+		OverQuota bool   `json:"over_quota"`
 	}
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
@@ -877,16 +965,22 @@ func (e *Executor) mysqlGrant(payload json.RawMessage) (string, error) {
 	if err := validateDBName(req.DBName); err != nil {
 		return "", err
 	}
-	account, err := mysqlAccount(req.Username)
-	if err != nil {
-		return "", err
-	}
 	priv := strings.ToUpper(strings.TrimSpace(req.Privilege))
 	allowed := map[string]bool{"ALL": true, "SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true, "CREATE": true, "DROP": true, "ALTER": true}
 	if !allowed[priv] {
 		return "", fmt.Errorf("privilege must be one of: ALL, SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER")
 	}
-	_, err = e.mysqlExec(fmt.Sprintf("GRANT %s ON `%s`.* TO %s; FLUSH PRIVILEGES;", priv, mysqlGrantDatabase(req.DBName), account))
+	if req.OverQuota {
+		priv = mysqlQuotaPrivilege(priv)
+		if priv == "" {
+			return "grant recorded while database is over quota", nil
+		}
+	}
+	account, err := e.mysqlManagedAccounts(req.Username)
+	if err != nil {
+		return "", err
+	}
+	_, err = e.mysqlExec(fmt.Sprintf("GRANT %s ON `%s`.* TO %s;", priv, mysqlGrantDatabase(req.DBName), account))
 	if err != nil {
 		return "", err
 	}
@@ -905,10 +999,6 @@ func (e *Executor) mysqlRevoke(payload json.RawMessage) (string, error) {
 	if err := validateDBName(req.DBName); err != nil {
 		return "", err
 	}
-	account, err := mysqlAccount(req.Username)
-	if err != nil {
-		return "", err
-	}
 	priv := strings.ToUpper(strings.TrimSpace(req.Privilege))
 	if priv == "" {
 		priv = "ALL"
@@ -917,7 +1007,11 @@ func (e *Executor) mysqlRevoke(payload json.RawMessage) (string, error) {
 	if !allowed[priv] {
 		return "", fmt.Errorf("privilege must be one of: ALL, SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER")
 	}
-	_, err = e.mysqlExec(fmt.Sprintf("REVOKE %s ON `%s`.* FROM %s; FLUSH PRIVILEGES;", priv, mysqlGrantDatabase(req.DBName), account))
+	account, err := e.mysqlManagedAccounts(req.Username)
+	if err != nil {
+		return "", err
+	}
+	_, err = e.mysqlExec(fmt.Sprintf("REVOKE IF EXISTS %s ON `%s`.* FROM %s IGNORE UNKNOWN USER;", priv, mysqlGrantDatabase(req.DBName), account))
 	if err != nil {
 		return "", err
 	}

@@ -1,6 +1,7 @@
 package actions
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"hash/crc32"
@@ -10,6 +11,10 @@ import (
 )
 
 func (e *Executor) Execute(action, tenant string, payload json.RawMessage) (string, error) {
+	return e.ExecuteContext(context.Background(), action, tenant, payload)
+}
+
+func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, payload json.RawMessage) (string, error) {
 	scope := e.registry.allowed[action]
 	if scope == 0 {
 		return "", fmt.Errorf("action not allowed: %s", action)
@@ -83,6 +88,18 @@ func (e *Executor) Execute(action, tenant string, payload json.RawMessage) (stri
 		if err := validateDatabaseScope(action, tenant, payload); err != nil {
 			return "", err
 		}
+		if action == "mysql_set_remote" {
+			return e.mysqlSetRemote(tenant, payload)
+		}
+		if action == "mysql_apply_quota" {
+			return e.applyMySQLQuota(tenant, payload)
+		}
+		if action == "mysql_database_usage" || action == "postgres_database_usage" {
+			return e.databaseUsage(action, payload)
+		}
+		if strings.HasPrefix(action, "postgres_") {
+			return e.postgresAction(ctx, action, tenant, payload)
+		}
 	case scopeMail:
 		if err := validateMailScope(action, payload); err != nil {
 			return "", err
@@ -93,7 +110,7 @@ func (e *Executor) Execute(action, tenant string, payload json.RawMessage) (stri
 
 func allowedDuringSuspension(action string) bool {
 	switch action {
-	case ActionSiteStatus, ActionSetDiskQuota, ActionCollectResourceUsage, ActionCollectAccessStats, ActionMysqlDropDatabase, ActionMysqlDropUser, ActionMailcowDeleteMailbox, ActionMailcowDeleteDomain:
+	case "postgres_database_usage", "postgres_apply_quota", ActionSiteStatus, ActionSetDiskQuota, ActionCollectResourceUsage, ActionCollectAccessStats, ActionMysqlDropDatabase, ActionMysqlDropUser, "postgres_drop_database", "postgres_drop_user", ActionMailcowDeleteMailbox, ActionMailcowDeleteDomain:
 		return true
 	default:
 		return false
@@ -162,20 +179,20 @@ func validateDatabaseScope(action, tenant string, payload json.RawMessage) error
 		return strings.HasPrefix(name, prefix) && len(name) > len(prefix)
 	}
 	switch action {
-	case ActionMysqlCreateDatabase, ActionMysqlDropDatabase:
+	case "mysql_database_usage", "postgres_database_usage", "postgres_apply_quota", "mysql_apply_quota", ActionMysqlCreateDatabase, ActionMysqlDropDatabase, "postgres_create_database", "postgres_drop_database":
 		if matches(input.Database) {
 			return nil
 		}
-	case ActionMysqlCreateUser, ActionMysqlDropUser:
+	case "mysql_set_remote", ActionMysqlCreateUser, ActionMysqlDropUser, "postgres_create_user", "postgres_drop_user", "postgres_set_password":
 		if matches(input.Username) {
 			return nil
 		}
-	case ActionMysqlGrant, ActionMysqlRevoke:
+	case ActionMysqlGrant, ActionMysqlRevoke, "postgres_grant", "postgres_revoke":
 		if matches(input.Database) && matches(input.Username) {
 			return nil
 		}
 	}
-	return fmt.Errorf("MySQL resource does not match tenant prefix")
+	return fmt.Errorf("database resource does not match tenant prefix")
 }
 
 func addressInDomain(address, domain string, allowCatchAll bool) bool {

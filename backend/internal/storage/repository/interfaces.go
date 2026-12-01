@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -24,6 +25,9 @@ type Store interface {
 	PasswordResetTokens() PasswordResetTokenRepository
 	RecoveryCodes() RecoveryCodeRepository
 	Agents() AgentRepository
+	WithDatabaseTransaction(context.Context, int64, func(context.Context) error) error
+	DatabaseOperation(context.Context, string, int64, int64) (DatabaseOperation, error)
+	SetDatabaseOperation(context.Context, string, int64, int64, DatabaseOperation) error
 	ManagedDatabases() ManagedDatabaseRepository
 	ManagedDatabaseUsers() ManagedDatabaseUserRepository
 	ManagedDatabaseGrants() ManagedDatabaseGrantRepository
@@ -144,16 +148,21 @@ type AgentRepository interface {
 	TouchLastSeen(context.Context, int64) error
 }
 
+var ErrDatabaseLimit = errors.New("database limit reached")
+
 type ManagedDatabaseRepository interface {
 	TenantIDByName(context.Context, string) (int64, error)
 	Create(context.Context, ManagedDatabase) (ManagedDatabase, error)
+	CreateWithinLimit(context.Context, ManagedDatabase, int) (ManagedDatabase, error)
 	ByID(context.Context, int64) (ManagedDatabase, error)
 	ListByTenantID(context.Context, int64) ([]ManagedDatabase, error)
+	// Update persists the size limit, measured usage, quota status and block limit.
 	Update(context.Context, ManagedDatabase) (ManagedDatabase, error)
 	DeleteByID(context.Context, int64) error
 }
 
 type ManagedDatabaseUserRepository interface {
+	SetRemoteCIDRs(context.Context, int64, string) error
 	TenantIDByName(context.Context, string) (int64, error)
 	Create(context.Context, ManagedDatabaseUser) (ManagedDatabaseUser, error)
 	ByID(context.Context, int64) (ManagedDatabaseUser, error)
@@ -162,6 +171,7 @@ type ManagedDatabaseUserRepository interface {
 }
 
 type ManagedDatabaseGrantRepository interface {
+	ByID(context.Context, int64) (ManagedDatabaseGrant, error)
 	Create(context.Context, ManagedDatabaseGrant) (ManagedDatabaseGrant, error)
 	ListByDatabaseID(context.Context, int64) ([]ManagedDatabaseGrant, error)
 	ListByUserID(context.Context, int64) ([]ManagedDatabaseGrant, error)

@@ -28,6 +28,7 @@ services:
             - /etc/hostkit/fpm.conf
         networks:
             - internal
+            - db
         volumes:
             - type: bind
               source: ./sites/42/public
@@ -109,6 +110,9 @@ services:
         depends_on:
             - site-42-fpm
 networks:
+    db:
+        name: hostkit-db
+        external: true
     edge:
         name: hostkit-edge
         external: true

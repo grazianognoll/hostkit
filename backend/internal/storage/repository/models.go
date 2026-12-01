@@ -206,25 +206,37 @@ type BackupLog struct {
 }
 
 type ManagedDatabase struct {
+	QuotaBlockLimitMB int `json:"-"`
+	LastJobID         int64
+	LastError         string
+	UsageBytes        int64
+	Engine            string
+	ID                int64
+	TenantID          int64
+	DBName            string
+	SizeLimitMB       int
+	Status            string
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
+type ManagedDatabaseUser struct {
+	LastJobID   int64
+	LastError   string
+	RemoteCIDRs string
+	Engine      string
 	ID          int64
 	TenantID    int64
-	DBName      string
-	SizeLimitMB int
+	Username    string
 	Status      string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 }
 
-type ManagedDatabaseUser struct {
-	ID        int64
-	TenantID  int64
-	Username  string
-	Status    string
-	CreatedAt time.Time
-	UpdatedAt time.Time
-}
-
 type ManagedDatabaseGrant struct {
+	LastJobID  int64
+	LastError  string
+	Status     string
 	ID         int64
 	DatabaseID int64
 	UserID     int64

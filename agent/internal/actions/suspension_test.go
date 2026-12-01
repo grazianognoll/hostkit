@@ -22,7 +22,7 @@ func TestSuspendTenantServicesAndRestore(t *testing.T) {
 	if err := os.Mkdir(home, 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("MYSQL_ROOT_PASSWORD", "test-db-secret")
+	t.Setenv("HOSTKIT_MYSQL_ADMIN_PASSWORD", "test-db-secret")
 	var mailMu sync.Mutex
 	mailCalls := map[string][]int{}
 	mail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +116,7 @@ func TestSuspendTenantServicesAndRestore(t *testing.T) {
 			sql := string(raw)
 			switch {
 			case strings.HasPrefix(sql, "SELECT User"):
-				if !strings.Contains(sql, "= '"+isolationTenant+"_' AND Host = '%'") {
+				if !strings.Contains(sql, "= '"+isolationTenant+"_'") {
 					t.Fatalf("unscoped account inventory: %s", sql)
 				}
 				if quitOnce {
@@ -127,9 +127,13 @@ func TestSuspendTenantServicesAndRestore(t *testing.T) {
 				if killed {
 					lock = "Y"
 				}
-				return []byte(user + "\t" + lock + "\n" + priorLocked + "\tY\n"), nil
-			case sql == "ALTER USER `"+user+"`@`%` ACCOUNT LOCK;", sql == "ALTER USER `"+priorLocked+"`@`%` ACCOUNT LOCK;":
-			case sql == "ALTER USER `"+user+"`@`%` ACCOUNT UNLOCK;":
+				return []byte(user + "\t%\t" + lock + "\n" + user + "\t172.30.%\t" + lock + "\n" + user + "\tlocalhost\tY\n" + priorLocked + "\t%\tY\n"), nil
+			case sql == "ALTER USER `"+user+"`@`%` ACCOUNT LOCK;",
+				sql == "ALTER USER `"+user+"`@`172.30.%` ACCOUNT LOCK;",
+				sql == "ALTER USER `"+user+"`@`localhost` ACCOUNT LOCK;",
+				sql == "ALTER USER `"+priorLocked+"`@`%` ACCOUNT LOCK;":
+			case sql == "ALTER USER `"+user+"`@`%` ACCOUNT UNLOCK;",
+				sql == "ALTER USER `"+user+"`@`172.30.%` ACCOUNT UNLOCK;":
 			case strings.HasPrefix(sql, "SELECT ID FROM information_schema.PROCESSLIST WHERE LEFT"):
 				if !strings.HasSuffix(sql, "= '"+isolationTenant+"_';") {
 					t.Fatalf("unscoped session inventory: %s", sql)
@@ -195,5 +199,25 @@ func TestSuspensionRejectsForeignAccountAndMailboxBeforeChangingServices(t *test
 		if _, err := e.Execute(ActionSetTenantSuspension, isolationTenant, json.RawMessage(input)); err == nil {
 			t.Errorf("accepted %s", input)
 		}
+	}
+}
+
+func TestMySQLSuspensionRejectsForeignAccount(t *testing.T) {
+	t.Setenv("HOSTKIT_MYSQL_ADMIN_PASSWORD", "test-db-secret")
+	executor := NewExecutor(NewRegistry(), t.TempDir(), nil)
+	executor.host = fakeHost(func(_ context.Context, _ string, input io.Reader, _ []string, _ string, _ ...string) ([]byte, error) {
+		sql, err := io.ReadAll(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(string(sql), "SELECT User, Host, account_locked") {
+			t.Fatalf("unexpected SQL after foreign inventory row: %s", sql)
+		}
+		return []byte("t0000000000000002_database\t172.30.%\tN\n"), nil
+	})
+	state := suspensionState{MySQLUsers: map[string]bool{}}
+	err := executor.applyMySQLSuspension(context.Background(), isolationTenant, true, &state)
+	if err == nil || len(state.MySQLUsers) != 0 {
+		t.Fatalf("accepted foreign inventory row: %v", err)
 	}
 }

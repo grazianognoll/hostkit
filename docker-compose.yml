@@ -8,8 +8,6 @@ services:
       POSTGRES_DB: hostkit
       POSTGRES_USER: hostkit
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
-    ports:
-      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "hostkit", "-d", "hostkit"]
       interval: 2s
@@ -18,34 +16,61 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
 
+  customer-postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: hostkit_agent
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: "${HOSTKIT_CUSTOMER_PG_PASSWORD:?Set HOSTKIT_CUSTOMER_PG_PASSWORD in .env}"
+      POSTGRES_INITDB_ARGS: "--auth=scram-sha-256"
+    command: ["postgres", "-c", "hba_file=/etc/hostkit/pg_hba.conf", "-c", "password_encryption=scram-sha-256"]
+    networks:
+      - db
+    volumes:
+      - customer-pgdata:/var/lib/postgresql/data
+      - ./deploy/customer-postgres/pg_hba.conf:/etc/hostkit/pg_hba.conf:ro
+
   mysql:
-    image: mysql:8
+    build: ./deploy/mysql
     environment:
       MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}"
-      MYSQL_DATABASE: hostkit_default
-    ports:
-      - "127.0.0.1:3306:3306"
+      MYSQL_ROOT_HOST: localhost
+      HOSTKIT_MYSQL_ADMIN_PASSWORD: "${HOSTKIT_MYSQL_ADMIN_PASSWORD:?Set HOSTKIT_MYSQL_ADMIN_PASSWORD in .env}"
+    command: ["--skip-name-resolve", "--partial-revokes=OFF"]
+    networks:
+      db:
+      db-admin:
+        aliases:
+          - mysql-admin
     volumes:
       - mysqldata:/var/lib/mysql
 
   agent:
-    image: golang:1.25
-    working_dir: /workspace
-    command: >
-      sh -c "mkdir -p /srv/clients &&
-             cd /workspace/agent &&
-             go run ./cmd/agent"
+    build:
+      context: ./deploy
+      dockerfile: agent.Dockerfile
+    working_dir: /workspace/agent
+    command: ["go", "run", "./cmd/agent"]
+    networks:
+      default:
+      db:
+        ipv4_address: 172.30.0.2
+      db-admin:
+        ipv4_address: 172.31.250.2
     environment:
       AGENT_ADDR: ":8081"
       AGENT_SHARED_TOKEN: "${AGENT_SHARED_TOKEN:?Set AGENT_SHARED_TOKEN in .env}"
       AGENT_SIGNING_KEY: "${AGENT_SIGNING_KEY:?Set AGENT_SIGNING_KEY in .env}"
       CLIENTS_ROOT: "/srv/clients"
       HOSTKIT_DELETE_SITE_FILES: "${HOSTKIT_DELETE_SITE_FILES:-0}"
-      MYSQL_HOST: "mysql"
+      HOSTKIT_CUSTOMER_PG_PASSWORD: "${HOSTKIT_CUSTOMER_PG_PASSWORD:?Set HOSTKIT_CUSTOMER_PG_PASSWORD in .env}"
+      MYSQL_HOST: "mysql-admin"
       MYSQL_PORT: "3306"
-      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}"
+      HOSTKIT_MYSQL_ADMIN_USER: "hostkit_agent"
+      HOSTKIT_MYSQL_ADMIN_PASSWORD: "${HOSTKIT_MYSQL_ADMIN_PASSWORD:?Set HOSTKIT_MYSQL_ADMIN_PASSWORD in .env}"
     depends_on:
       - mysql
+      - customer-postgres
     volumes:
       - ./:/workspace
       - /var/run/docker.sock:/var/run/docker.sock
@@ -63,6 +88,8 @@ services:
              go run ./cmd/api"
     environment:
       API_ADDR: ":8080"
+      HOSTKIT_DB_USAGE_INTERVAL: "${HOSTKIT_DB_USAGE_INTERVAL:-5m}"
+      HOSTKIT_DB_QUOTA_RESUME_PERCENT: "${HOSTKIT_DB_QUOTA_RESUME_PERCENT:-90}"
       DB_DSN: "postgresql://hostkit@postgres:5432/hostkit?sslmode=disable"
       PGPASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
       HOSTKIT_ADMIN_PASSWORD: "${HOSTKIT_ADMIN_PASSWORD:?Set HOSTKIT_ADMIN_PASSWORD in .env}"
@@ -111,3 +138,17 @@ volumes:
   node_modules:
   pgdata:
   mysqldata:
+  customer-pgdata:
+
+networks:
+  db:
+    name: hostkit-db
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/16
+  db-admin:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24

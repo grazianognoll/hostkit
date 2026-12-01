@@ -24,7 +24,7 @@ func TestMySQLIdentifiers(t *testing.T) {
 	if _, err := mysqlAccount(strings.Repeat("a", 33)); err == nil {
 		t.Fatal("accepted 33-byte username")
 	}
-	if got, err := mysqlAccount("tenant_123"); err != nil || got != "`tenant_123`@`%`" {
+	if got, err := mysqlAccount("tenant_123"); err != nil || got != "`tenant_123`@`172.30.%`, `tenant_123`@`localhost`" {
 		t.Fatalf("account = %q, err = %v", got, err)
 	}
 }
@@ -40,7 +40,7 @@ func TestMySQLCreateUserSQL(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := mysqlCreateUserSQL("tenant_user", tc.password)
-			want := "SET SESSION sql_mode = '';\nCREATE USER IF NOT EXISTS `tenant_user`@`%` IDENTIFIED BY '" + tc.escaped + "';\n"
+			want := "SET SESSION sql_mode = '';\nCREATE USER IF NOT EXISTS `tenant_user`@`172.30.%` IDENTIFIED BY '" + tc.escaped + "', `tenant_user`@`localhost` IDENTIFIED BY '" + tc.escaped + "';\n"
 			if err != nil || got != want {
 				t.Fatalf("SQL = %q, want %q, err = %v", got, want, err)
 			}
@@ -54,11 +54,11 @@ func TestMySQLCreateUserSQL(t *testing.T) {
 }
 
 func TestMySQLActionsUseStdinAndEnvironment(t *testing.T) {
-	t.Setenv("MYSQL_ROOT_PASSWORD", "root-secret")
+	t.Setenv("HOSTKIT_MYSQL_ADMIN_PASSWORD", "root-secret")
 	executor := NewExecutor(NewRegistry(), t.TempDir(), nil)
 	var captured string
 	executor.host = fakeHost(func(_ context.Context, _ string, input io.Reader, env []string, name string, args ...string) ([]byte, error) {
-		if name != "mysql" || !slices.Contains(env, "MYSQL_PWD=root-secret") || strings.Contains(strings.Join(args, " "), "secret") || strings.Contains(strings.Join(args, " "), "user-password") {
+		if name != "mysql" || !slices.Contains(args, "--user=hostkit_agent") || !slices.Contains(args, "--ssl-mode=REQUIRED") || !slices.Contains(env, "MYSQL_PWD=root-secret") || strings.Contains(strings.Join(args, " "), "secret") || strings.Contains(strings.Join(args, " "), "user-password") {
 			t.Fatal("MySQL credentials were not passed through the approved channels")
 		}
 		raw, err := io.ReadAll(input)
@@ -68,10 +68,10 @@ func TestMySQLActionsUseStdinAndEnvironment(t *testing.T) {
 	for _, tc := range []struct{ action, payload, want string }{
 		{ActionMysqlCreateDatabase, `{"db_name":"t0000000000000001_db"}`, "CREATE DATABASE IF NOT EXISTS `t0000000000000001_db` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"},
 		{ActionMysqlDropDatabase, `{"db_name":"t0000000000000001_db"}`, "DROP DATABASE IF EXISTS `t0000000000000001_db`;"},
-		{ActionMysqlCreateUser, `{"username":"t0000000000000001_user","password":"user-password"}`, "SET SESSION sql_mode = '';\nCREATE USER IF NOT EXISTS `t0000000000000001_user`@`%` IDENTIFIED BY 'user-password';\n"},
-		{ActionMysqlDropUser, `{"username":"t0000000000000001_user"}`, "DROP USER IF EXISTS `t0000000000000001_user`@`%`;"},
-		{ActionMysqlGrant, `{"db_name":"t0000000000000001_db","username":"t0000000000000001_user","privilege":"select"}`, "GRANT SELECT ON `t0000000000000001\\_db`.* TO `t0000000000000001_user`@`%`; FLUSH PRIVILEGES;"},
-		{ActionMysqlRevoke, `{"db_name":"t0000000000000001_db","username":"t0000000000000001_user"}`, "REVOKE ALL ON `t0000000000000001\\_db`.* FROM `t0000000000000001_user`@`%`; FLUSH PRIVILEGES;"},
+		{ActionMysqlCreateUser, `{"username":"t0000000000000001_user","password":"user-password"}`, "SET SESSION sql_mode = '';\nCREATE USER IF NOT EXISTS `t0000000000000001_user`@`172.30.%` IDENTIFIED BY 'user-password', `t0000000000000001_user`@`localhost` IDENTIFIED BY 'user-password';\n"},
+		{ActionMysqlDropUser, `{"username":"t0000000000000001_user"}`, "DROP USER IF EXISTS `t0000000000000001_user`@`172.30.%`, `t0000000000000001_user`@`localhost`;"},
+		{ActionMysqlGrant, `{"db_name":"t0000000000000001_db","username":"t0000000000000001_user","privilege":"select"}`, "GRANT SELECT ON `t0000000000000001\\_db`.* TO `t0000000000000001_user`@`172.30.%`, `t0000000000000001_user`@`localhost`;"},
+		{ActionMysqlRevoke, `{"db_name":"t0000000000000001_db","username":"t0000000000000001_user"}`, "REVOKE IF EXISTS ALL ON `t0000000000000001\\_db`.* FROM `t0000000000000001_user`@`172.30.%`, `t0000000000000001_user`@`localhost` IGNORE UNKNOWN USER;"},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
 			if _, err := executor.Execute(tc.action, "t0000000000000001", json.RawMessage(tc.payload)); err != nil {
@@ -86,7 +86,7 @@ func TestMySQLActionsUseStdinAndEnvironment(t *testing.T) {
 
 func TestMySQLActionsRejectInvalidInputs(t *testing.T) {
 	executor := NewExecutor(NewRegistry(), t.TempDir(), nil)
-	t.Setenv("MYSQL_ROOT_PASSWORD", "")
+	t.Setenv("HOSTKIT_MYSQL_ADMIN_PASSWORD", "")
 	for _, tc := range []struct{ action, payload, errorText string }{
 		{ActionMysqlCreateDatabase, `{"db_name":"t0000000000000001_bad` + "`" + `name"}`, "database name"},
 		{ActionMysqlDropDatabase, `{"db_name":"t0000000000000001_bad;name"}`, "database name"},
@@ -100,5 +100,22 @@ func TestMySQLActionsRejectInvalidInputs(t *testing.T) {
 				t.Fatalf("expected %s validation error, got %v", tc.errorText, err)
 			}
 		})
+	}
+}
+
+func TestMySQLNetworkHost(t *testing.T) {
+	for _, host := range []string{"172.30.%", "172.16.12.%", "192.168.5.%", "10.23.%"} {
+		if !validMySQLNetworkHost(host) {
+			t.Errorf("rejected internal host %q", host)
+		}
+	}
+	for _, host := range []string{"%", "localhost", "172.%", "172.32.%", "8.8.%", "10.001.%", "10.256.%", "10.1._", "10.1.%\n", "10.1.%`", "10.1.2.3.%"} {
+		if validMySQLNetworkHost(host) {
+			t.Errorf("accepted invalid internal host %q", host)
+		}
+	}
+	t.Setenv("HOSTKIT_MYSQL_INTERNAL_HOST", "%")
+	if _, err := mysqlCreateUserSQL("tenant_user", "test-password"); err == nil {
+		t.Fatal("created SQL for a wildcard-only account")
 	}
 }

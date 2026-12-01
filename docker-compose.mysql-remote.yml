@@ -1,0 +1,17 @@
+# Explicit opt-in. Bind to a specific operator-selected IPv4 interface.
+services:
+  mysql:
+    networks:
+      mysql-remote:
+        gw_priority: 1
+    ports:
+      - "${HOSTKIT_MYSQL_REMOTE_BIND:?Set HOSTKIT_MYSQL_REMOTE_BIND}:${HOSTKIT_MYSQL_REMOTE_PORT:-13306}:3306/tcp"
+  agent:
+    environment:
+      HOSTKIT_MYSQL_REMOTE_ENABLED: "1"
+  backend:
+    environment:
+      HOSTKIT_MYSQL_REMOTE_ENABLED: "1"
+
+networks:
+  mysql-remote:
