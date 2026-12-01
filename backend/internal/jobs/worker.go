@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -19,7 +18,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
 
-const agentCallTimeout = 60 * time.Second
+const agentCallTimeout = 3 * time.Minute
 
 type Worker struct {
 	store        repository.Store
@@ -59,17 +58,6 @@ func (w *Worker) Start(ctx context.Context, interval time.Duration) {
 	}
 }
 
-func (w *Worker) agentForTenant(ctx context.Context, tenant repository.Tenant) (*agentclient.Client, error) {
-	if tenant.AgentID == nil {
-		return w.defaultAgent, nil
-	}
-	agent, err := w.store.Agents().ByID(ctx, *tenant.AgentID)
-	if err != nil || agent.Status != "active" {
-		return nil, fmt.Errorf("assigned tenant agent unavailable")
-	}
-	return agentclient.New(agent.URL, agent.Token), nil
-}
-
 func (w *Worker) ProcessOnce(ctx context.Context) error {
 	job, err := w.store.Jobs().ClaimNextPending(ctx)
 	if err != nil {
@@ -87,13 +75,25 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	if err != nil {
 		return w.handleFailure(ctx, job, err.Error())
 	}
-	client, err := w.agentForTenant(callCtx, tenant)
+	client, err := agentclient.ForTenant(callCtx, w.store, w.defaultAgent, tenant)
 	if err != nil {
 		return w.handleFailure(ctx, job, err.Error())
 	}
 	input, sensitive, err := payload.openSecrets(w.secrets, job.TenantID)
 	if err != nil {
 		return w.finish(ctx, job, repository.JobFailed, "unable to decrypt job payload")
+	}
+	var serviceStatus string
+	if payload.Action == "set_tenant_suspension" {
+		if tenant.ServiceStatusJobID > job.ID {
+			return w.finish(ctx, job, repository.JobFailed, "tenant service status job superseded")
+		}
+		input, serviceStatus, err = w.suspensionInput(callCtx, tenant, job.ID, input)
+		if err != nil {
+			return w.handleFailure(ctx, job, err.Error())
+		}
+	} else if tenant.Status == "suspended" && !allowedDuringSuspension(tenant, payload.Action) {
+		return w.handleFailure(ctx, job, "tenant services are suspended")
 	}
 	result, err := client.Execute(callCtx, agentclient.ExecuteRequest{
 		Action:  payload.Action,
@@ -103,6 +103,34 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	})
 	if err != nil {
 		return w.handleFailure(ctx, job, err.Error())
+	}
+	if payload.Action == "collect_resource_usage" {
+		var measured struct {
+			DiskBytes      *int64 `json:"disk_bytes"`
+			ContainerCount int    `json:"container_count"`
+		}
+		var requested struct {
+			DiskLimitMB int64 `json:"disk_limit_mb"`
+		}
+		if result.Status != "ok" || json.Unmarshal([]byte(result.Output), &measured) != nil ||
+			measured.DiskBytes == nil || *measured.DiskBytes < 0 || measured.ContainerCount < 0 ||
+			json.Unmarshal(input, &requested) != nil {
+			return w.handleFailure(ctx, job, "invalid agent resource usage")
+		}
+		if _, err := w.store.ResourceUsages().Create(ctx, repository.ResourceUsage{
+			TenantID: tenant.ID, DiskBytes: *measured.DiskBytes, DiskLimitBytes: requested.DiskLimitMB * 1024 * 1024,
+			ContainerCount: measured.ContainerCount, MeasuredAt: time.Now().UTC(),
+		}); err != nil {
+			return w.handleFailure(ctx, job, err.Error())
+		}
+	}
+	if serviceStatus != "" {
+		if result.Status != "ok" {
+			return w.handleFailure(ctx, job, "agent did not confirm tenant service status")
+		}
+		if err := w.store.Tenants().ConfirmServiceStatus(ctx, tenant.ID, job.ID, serviceStatus); err != nil {
+			return w.handleFailure(ctx, job, err.Error())
+		}
 	}
 	if sensitive {
 		result.Output = redacted
@@ -115,6 +143,19 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	}
 	w.fireWebhooks(ctx, job, "job.succeeded", result.Output)
 	return nil
+}
+
+func allowedDuringSuspension(tenant repository.Tenant, action string) bool {
+	switch action {
+	case "set_disk_quota", "collect_resource_usage", "collect_access_stats", "mysql_drop_database", "mysql_drop_user", "mailcow_delete_mailbox", "mailcow_delete_domain":
+		return true
+	case "create_linux_user":
+		// Legacy panel-only suspension has no confirmed host transition. Allow
+		// account provisioning so the operator can enforce it on the new host.
+		return tenant.ServiceStatusJobID == 0
+	default:
+		return false
+	}
 }
 
 func (w *Worker) handleFailure(ctx context.Context, job repository.Job, errMsg string) error {

@@ -14,7 +14,6 @@ export default function AdminTenantsPage() {
   const [tenants, setTenants] = useState([]);
   const [loading, setLoading] = useState(false);
   const [clientName, setClientName] = useState("");
-  const [linuxUser, setLinuxUser] = useState("");
   const [password, setPassword] = useState("");
   const [status, setStatus] = useState("");
 
@@ -39,12 +38,12 @@ export default function AdminTenantsPage() {
       const res = await fetch(`${API}/api/admin/tenants`, {
         method: "POST", credentials: "include",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({ client_name: clientName, linux_user: linuxUser, password }),
+        body: JSON.stringify({ client_name: clientName, password }),
       });
       const data = await res.json();
       if (!res.ok) { setStatus(`Error: ${data.error}`); return; }
       job.trackJob(data.job_id);
-      setClientName(""); setLinuxUser(""); setPassword("");
+      setClientName(""); setPassword("");
       loadTenants();
     } catch (err) { setStatus(`Error: ${err.message}`); }
   }
@@ -56,7 +55,6 @@ export default function AdminTenantsPage() {
           <h2>Create Tenant</h2>
           <form onSubmit={handleCreate}>
             <label>Client Name<input className="ui-input" value={clientName} onChange={(e) => setClientName(e.target.value)} required /></label>
-            <label>Linux User<input className="ui-input" value={linuxUser} onChange={(e) => setLinuxUser(e.target.value)} required /></label>
             <label>Password<input className="ui-input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} /></label>
             <button type="submit" className="ui-button">Create Tenant</button>
           </form>

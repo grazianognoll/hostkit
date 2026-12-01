@@ -1,0 +1,23 @@
+[Unit]
+Description=HostKit privileged tenant agent
+Wants=network-online.target
+After=network-online.target docker.service ssh.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+Environment=AGENT_ADDR=127.0.0.1:8081
+Environment=CLIENTS_ROOT=/srv/clients
+Environment=HOSTKIT_SSHD_TENANTS_DIR=/etc/ssh/hostkit-tenants
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+EnvironmentFile=/etc/hostkit/agent.env
+ExecStartPre=/usr/bin/install -d -o root -g root -m 0755 -- ${CLIENTS_ROOT}
+ExecStartPre=/usr/bin/install -d -o root -g root -m 0700 -- ${HOSTKIT_SSHD_TENANTS_DIR}
+ExecStart=/usr/local/sbin/hostkit-agent
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -6,14 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -28,6 +27,8 @@ type Executor struct {
 	clientsRoot string
 	files       *os.Root
 	mailcow     *mailcow.Client
+	host        hostCommand
+	operations  *[64]sync.Mutex
 }
 
 func NewExecutor(registry Registry, clientsRoot string, mc *mailcow.Client) *Executor {
@@ -35,10 +36,12 @@ func NewExecutor(registry Registry, clientsRoot string, mc *mailcow.Client) *Exe
 		registry:    registry,
 		clientsRoot: clientsRoot,
 		mailcow:     mc,
+		host:        linuxHost{},
+		operations:  &[64]sync.Mutex{},
 	}
 }
 
-var tenantLinuxUserPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_-]*$`)
+var tenantLinuxUserPattern = regexp.MustCompile(`^t[0-9a-f]{16}$`)
 
 func validateLinuxUser(user string) error {
 	if user == "" {
@@ -61,15 +64,21 @@ func (e *Executor) execute(action string, payload json.RawMessage) (string, erro
 	case ActionUpdateDomainRouting:
 		return e.updateDomainRouting(payload)
 	case ActionDeployTenantStack:
-		return e.deployTenantStack(payload)
+		return e.deployTenantStack(payload, false)
+	case ActionSetTenantSuspension:
+		return e.setSuspension(payload)
+	case ActionDeleteLinuxUser:
+		return e.deleteLinuxUser(payload)
 	case ActionCreateLinuxUser:
 		return e.createLinuxUser(payload)
 	case ActionScaffoldTenantFiles:
 		return e.scaffoldTenantFiles(payload)
+	case ActionSetDiskQuota:
+		return e.setDiskQuota(payload)
 	case ActionCollectResourceUsage:
 		return e.collectResourceUsage(payload)
 	case ActionSetContainerLimits:
-		return e.setContainerLimits(payload)
+		return e.deployTenantStack(payload, true)
 	case ActionCollectAccessStats:
 		return e.collectAccessStats(payload)
 	case ActionMysqlCreateDatabase:
@@ -99,85 +108,6 @@ func (e *Executor) execute(action string, payload json.RawMessage) (string, erro
 	default:
 		return "", fmt.Errorf("action not implemented: %s", action)
 	}
-}
-
-func (e *Executor) rotateSFTPPassword(payload json.RawMessage) (string, error) {
-	var req struct {
-		TenantLinuxUser string `json:"tenant_linux_user"`
-		PasswordHash    string `json:"password_hash"`
-	}
-	if err := json.Unmarshal(payload, &req); err != nil {
-		return "", err
-	}
-	if err := validateLinuxUser(req.TenantLinuxUser); err != nil {
-		return "", err
-	}
-	if req.PasswordHash == "" {
-		return "", fmt.Errorf("password_hash is required")
-	}
-	if err := ensureClientDir(e.files); err != nil {
-		return "", err
-	}
-	path := filepath.Join(".hostkit", "sftp_password_hash")
-	if err := e.files.WriteFile(path, []byte(req.PasswordHash+"\n"), 0o600); err != nil {
-		return "", err
-	}
-	return "password hash updated", nil
-}
-
-func (e *Executor) setSFTPPasswordAuth(payload json.RawMessage) (string, error) {
-	var req struct {
-		TenantLinuxUser     string `json:"tenant_linux_user"`
-		PasswordAuthEnabled bool   `json:"password_auth_enabled"`
-	}
-	if err := json.Unmarshal(payload, &req); err != nil {
-		return "", err
-	}
-	if err := validateLinuxUser(req.TenantLinuxUser); err != nil {
-		return "", err
-	}
-	if err := ensureClientDir(e.files); err != nil {
-		return "", err
-	}
-	state := "disabled"
-	if req.PasswordAuthEnabled {
-		state = "enabled"
-	}
-	record := map[string]any{
-		"password_auth_enabled": req.PasswordAuthEnabled,
-		"updated_at":            time.Now().UTC().Format(time.RFC3339),
-	}
-	body, _ := json.Marshal(record)
-	path := filepath.Join(".hostkit", "sftp_auth.json")
-	if err := e.files.WriteFile(path, append(body, '\n'), 0o600); err != nil {
-		return "", err
-	}
-	return "password auth " + state, nil
-}
-
-func (e *Executor) syncAuthorizedKeys(payload json.RawMessage) (string, error) {
-	var req struct {
-		TenantLinuxUser string   `json:"tenant_linux_user"`
-		Keys            []string `json:"keys"`
-	}
-	if err := json.Unmarshal(payload, &req); err != nil {
-		return "", err
-	}
-	if err := validateLinuxUser(req.TenantLinuxUser); err != nil {
-		return "", err
-	}
-	if err := ensureClientDir(e.files); err != nil {
-		return "", err
-	}
-	path := filepath.Join("public", ".ssh", "authorized_keys")
-	content := strings.TrimSpace(strings.Join(req.Keys, "\n"))
-	if content != "" {
-		content += "\n"
-	}
-	if err := e.files.WriteFile(path, []byte(content), 0o600); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("authorized_keys synced (%d keys)", len(req.Keys)), nil
 }
 
 func (e *Executor) updateDomainRouting(payload json.RawMessage) (string, error) {
@@ -217,71 +147,79 @@ func (e *Executor) updateDomainRouting(payload json.RawMessage) (string, error) 
 	return fmt.Sprintf("routing updated for %d domains", len(req.Domains)), nil
 }
 
-func (e *Executor) deployTenantStack(payload json.RawMessage) (string, error) {
-	var req struct {
-		TenantLinuxUser string `json:"tenant_linux_user"`
-	}
+func (e *Executor) deployTenantStack(payload json.RawMessage, update bool) (string, error) {
+	var req containerInput
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	if err := validateLinuxUser(req.TenantLinuxUser); err != nil {
+	tenantDir, err := e.trustedTenantPath(req.Tenant)
+	if err != nil {
+		return "", err
+	}
+	if err := e.checkComposeFile(); err != nil {
+		return "", err
+	}
+	if err := e.host.checkChroot(tenantDir); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	project := composeProject(req.Tenant)
+	if err := e.checkComposeProject(ctx, project, tenantDir); err != nil {
+		return "", err
+	}
+	if err := e.requireAccount(ctx, req.AccountInput); err != nil {
+		return "", err
+	}
+	if !update {
+		if err := e.checkDiskLimit(req.DiskLimitMB); err != nil {
+			return "", err
+		}
+	}
+	const composePath = "compose.yml"
+	original, err := e.files.ReadFile(composePath)
+	if err != nil {
+		return "", err
+	}
+	content, err := hardenedCompose(original, req, update && !req.KeepLower)
+	if err != nil {
 		return "", err
 	}
 	if err := ensureClientDir(e.files); err != nil {
 		return "", err
 	}
-
-	tenantDir, err := e.trustedTenantPath(req.TenantLinuxUser)
+	files, err := e.siteComposeFiles(content, req.SiteIDs)
 	if err != nil {
 		return "", err
 	}
-	composePath := "compose.yml"
-	hostkitDir := ".hostkit"
-	logPath := filepath.Join(hostkitDir, "deploy.log")
-	statusPath := filepath.Join(hostkitDir, "stack_status")
-
-	// Verify compose.yml exists
-	if err := e.checkComposeFile(); err != nil {
+	if err := atomicWrite(e.files, composePath, content, 0600); err != nil {
 		return "", err
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	project := composeProject(req.TenantLinuxUser)
-	if err := checkComposeProject(ctx, project, tenantDir); err != nil {
-		return "", err
+	args := []string{"compose", "--project-name", project, "--env-file", os.DevNull}
+	for _, file := range files {
+		args = append(args, "-f", file)
 	}
-
+	args = append(args, "--project-directory", tenantDir, "up", "-d", "--wait", "--remove-orphans")
+	logPath := filepath.Join(".hostkit", "deploy.log")
+	statusPath := filepath.Join(".hostkit", "stack_status")
 	now := time.Now().UTC().Format(time.RFC3339)
-	e.appendLog(logPath, fmt.Sprintf("%s deploy started\n", now))
 	e.writeStatus(statusPath, "deploying", now)
-
-	cmd := exec.CommandContext(ctx, "docker", "compose", "--project-name", project, "--env-file", os.DevNull, "-f", composePath, "up", "-d", "--remove-orphans")
-	cmd.Dir = tenantDir
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	err = cmd.Run()
-
-	// Log result regardless of outcome
+	_, err = e.host.run(ctx, tenantDir, nil, nil, "docker", args...)
+	if err == nil {
+		var out []byte
+		out, err = e.listContainers(ctx, req.Tenant, tenantDir, "--no-trunc", "-q")
+		if err == nil && len(bytes.Fields(out)) == 0 {
+			err = fmt.Errorf("no running tenant containers after Compose up")
+		}
+	}
 	if err != nil {
-		e.appendLog(logPath, fmt.Sprintf("%s deploy failed: %s\nstderr: %s\n", time.Now().UTC().Format(time.RFC3339), err, stderr.String()))
-		e.writeStatus(statusPath, "failed", time.Now().UTC().Format(time.RFC3339))
-		return "", fmt.Errorf("docker compose up failed: %s — %s", err, stderr.String())
+		e.appendLog(logPath, fmt.Sprintf("%s deploy failed: %v\n", now, err))
+		e.writeStatus(statusPath, "failed", now)
+		return "", err
 	}
-
-	e.appendLog(logPath, fmt.Sprintf("%s deploy succeeded\n%s\n", time.Now().UTC().Format(time.RFC3339), stdout.String()))
-	e.writeStatus(statusPath, "deployed", time.Now().UTC().Format(time.RFC3339))
-
-	// Verify containers are running
-	psCmd := listContainers(ctx, req.TenantLinuxUser, tenantDir, "--format", "{{json .}}")
-	psOut, psErr := psCmd.Output()
-	if psErr != nil {
-		return fmt.Sprintf("deployed but could not verify: %v", psErr), nil
-	}
-
-	return fmt.Sprintf("stack deployed for %s\n%s", req.TenantLinuxUser, string(psOut)), nil
+	e.appendLog(logPath, fmt.Sprintf("%s deploy succeeded\n", now))
+	e.writeStatus(statusPath, "deployed", now)
+	return fmt.Sprintf("stack deployed for %s", req.Tenant), nil
 }
 
 func (e *Executor) appendLog(path, line string) {
@@ -365,38 +303,15 @@ func renderComposeExtension(compose, key string, value any) (string, error) {
 }
 
 func defaultComposeTemplate() string {
-	return "services:\n  web:\n    image: nginx:alpine\n"
-}
-
-func (e *Executor) createLinuxUser(payload json.RawMessage) (string, error) {
-	var req struct {
-		TenantLinuxUser string `json:"tenant_linux_user"`
-	}
-	if err := json.Unmarshal(payload, &req); err != nil {
-		return "", err
-	}
-	if err := validateLinuxUser(req.TenantLinuxUser); err != nil {
-		return "", err
-	}
-	if err := ensureClientDir(e.files); err != nil {
-		return "", err
-	}
-	marker := filepath.Join(".hostkit", "user_created")
-	content := fmt.Sprintf("created_at=%s\nlinux_user=%s\n", time.Now().UTC().Format(time.RFC3339), req.TenantLinuxUser)
-	if err := e.files.WriteFile(marker, []byte(content), 0o600); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("linux user directory created for %s", req.TenantLinuxUser), nil
+	return "services:\n  web:\n    image: nginxinc/nginx-unprivileged:alpine\n"
 }
 
 func (e *Executor) scaffoldTenantFiles(payload json.RawMessage) (string, error) {
-	var req struct {
-		TenantLinuxUser string `json:"tenant_linux_user"`
-	}
+	var req AccountInput
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	if err := validateLinuxUser(req.TenantLinuxUser); err != nil {
+	if err := e.checkDiskLimit(req.DiskLimitMB); err != nil {
 		return "", err
 	}
 	if err := ensureClientDir(e.files); err != nil {
@@ -439,16 +354,7 @@ func (e *Executor) scaffoldTenantFiles(payload json.RawMessage) (string, error) 
 		}
 	}
 
-	// .ssh/authorized_keys
-	sshDir := filepath.Join("public", ".ssh")
-	authKeysPath := filepath.Join(sshDir, "authorized_keys")
-	if _, err := e.files.Stat(authKeysPath); os.IsNotExist(err) {
-		if err := e.files.WriteFile(authKeysPath, []byte(""), 0o600); err != nil {
-			return "", err
-		}
-	}
-
-	return fmt.Sprintf("tenant files scaffolded for %s", req.TenantLinuxUser), nil
+	return fmt.Sprintf("tenant files scaffolded for %s", req.Tenant), nil
 }
 
 // --- Mailcow actions ---
@@ -748,23 +654,16 @@ func (e *Executor) collectResourceUsage(payload json.RawMessage) (string, error)
 		return "", err
 	}
 
-	// Measure disk usage via du
-	var diskBytes int64
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	duCmd := exec.CommandContext(ctx, "du", "-sb", tenantDir)
-	duOut, err := duCmd.Output()
-	if err == nil {
-		parts := strings.Fields(string(duOut))
-		if len(parts) > 0 {
-			fmt.Sscanf(parts[0], "%d", &diskBytes)
-		}
+	diskBytes, err := e.diskUsage()
+	if err != nil {
+		return "", err
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
 	// Count running containers via docker compose
 	var containerCount int
-	psCmd := listContainers(ctx, req.TenantLinuxUser, tenantDir, "-q")
-	psOut, err := psCmd.Output()
+	psOut, err := e.listContainers(ctx, req.TenantLinuxUser, tenantDir, "--no-trunc", "-q")
 	if err == nil {
 		lines := strings.Split(strings.TrimSpace(string(psOut)), "\n")
 		for _, line := range lines {
@@ -776,87 +675,6 @@ func (e *Executor) collectResourceUsage(payload json.RawMessage) (string, error)
 
 	result := fmt.Sprintf(`{"disk_bytes":%d,"container_count":%d}`, diskBytes, containerCount)
 	return result, nil
-}
-
-// --- Container resource limits ---
-
-func (e *Executor) setContainerLimits(payload json.RawMessage) (string, error) {
-	var req struct {
-		TenantLinuxUser string  `json:"tenant_linux_user"`
-		CPUCores        float64 `json:"cpu_cores"`
-		MemoryMB        int     `json:"memory_mb"`
-	}
-	if err := json.Unmarshal(payload, &req); err != nil {
-		return "", err
-	}
-	if err := validateLinuxUser(req.TenantLinuxUser); err != nil {
-		return "", err
-	}
-	if req.CPUCores <= 0 {
-		req.CPUCores = 1.0
-	}
-	if req.MemoryMB <= 0 {
-		req.MemoryMB = 512
-	}
-
-	tenantDir, err := e.trustedTenantPath(req.TenantLinuxUser)
-	if err != nil {
-		return "", err
-	}
-	composePath := "compose.yml"
-	if err := e.checkComposeFile(); err != nil {
-		return "", err
-	}
-
-	original, err := e.files.ReadFile(composePath)
-	if err != nil {
-		return "", err
-	}
-	content, err := renderComposeExtension(string(original), "x-hostkit-resources", struct {
-		CPUCores float64 `yaml:"cpu_cores"`
-		MemoryMB int     `yaml:"memory_mb"`
-	}{math.Round(req.CPUCores*100) / 100, req.MemoryMB})
-	if err != nil {
-		return "", err
-	}
-	_ = e.files.WriteFile(composePath+".bak", original, 0o600)
-
-	if err := e.files.WriteFile(composePath, []byte(content), 0o600); err != nil {
-		_ = e.files.WriteFile(composePath, original, 0o600)
-		return "", err
-	}
-
-	// Apply limits via docker compose update (recreate with new resource constraints)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-
-	// Docker compose supports deploy.resources in swarm mode, but for standalone
-	// we use --memory and --cpus flags via docker update on running containers
-	psCmd := listContainers(ctx, req.TenantLinuxUser, tenantDir, "-q")
-	psOut, err := psCmd.Output()
-	if err != nil {
-		return fmt.Sprintf("limits written to compose.yml but no running containers to update: %v", err), nil
-	}
-
-	containerIDs := strings.Fields(strings.TrimSpace(string(psOut)))
-	var updated int
-	for _, cid := range containerIDs {
-		if cid == "" {
-			continue
-		}
-		updateCmd := exec.CommandContext(ctx, "docker", "update",
-			"--memory", fmt.Sprintf("%dm", req.MemoryMB),
-			"--cpus", fmt.Sprintf("%.2f", req.CPUCores),
-			cid)
-		if err := updateCmd.Run(); err != nil {
-			e.appendLog(filepath.Join(".hostkit", "deploy.log"),
-				fmt.Sprintf("%s container limit update failed for %s: %v\n", time.Now().UTC().Format(time.RFC3339), cid, err))
-		} else {
-			updated++
-		}
-	}
-
-	return fmt.Sprintf("resource limits set: %.2f CPU, %dMB RAM — %d containers updated", req.CPUCores, req.MemoryMB, updated), nil
 }
 
 // --- Access stats collection ---
@@ -951,7 +769,11 @@ func (e *Executor) collectAccessStats(payload json.RawMessage) (string, error) {
 
 // --- MySQL management actions ---
 
-func (e *Executor) mysqlExec(sql string, sensitive bool) (string, error) {
+func (e *Executor) mysqlExec(sql string) (string, error) {
+	return e.mysqlExecContext(context.Background(), sql)
+}
+
+func (e *Executor) mysqlExecContext(parent context.Context, sql string) (string, error) {
 	host := os.Getenv("MYSQL_HOST")
 	if host == "" {
 		host = "mysql"
@@ -964,23 +786,14 @@ func (e *Executor) mysqlExec(sql string, sensitive bool) (string, error) {
 	if rootPass == "" {
 		return "", fmt.Errorf("MYSQL_ROOT_PASSWORD not configured")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "mysql", "--batch", "--binary-mode", "--skip-force", "--default-character-set=utf8mb4", "-h", host, "-P", port, "-u", "root")
-	cmd.Env = append(cmd.Environ(), "MYSQL_PWD="+rootPass)
-	cmd.Stdin = strings.NewReader(sql)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	if !sensitive {
-		cmd.Stderr = &stderr
+	if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 || strings.ContainsAny(host, "\r\n\x00") {
+		return "", fmt.Errorf("invalid MySQL connection configuration")
 	}
-	if err := cmd.Run(); err != nil {
-		if stderr.Len() > 0 {
-			return "", fmt.Errorf("mysql exec: %w — %s", err, stderr.String())
-		}
-		return "", fmt.Errorf("mysql exec: %w", err)
-	}
-	return stdout.String(), nil
+	output, err := e.host.run(ctx, "", strings.NewReader(sql), []string{"MYSQL_PWD=" + rootPass}, "mysql",
+		"--no-defaults", "--batch", "--skip-column-names", "--binary-mode", "--skip-force", "--default-character-set=utf8mb4", "--host="+host, "--port="+port, "--user=root")
+	return string(output), err
 }
 
 var (
@@ -1044,7 +857,7 @@ func (e *Executor) mysqlCreateDatabase(payload json.RawMessage) (string, error) 
 	if err := validateDBName(req.DBName); err != nil {
 		return "", err
 	}
-	_, err := e.mysqlExec(fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;", req.DBName), false)
+	_, err := e.mysqlExec(fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;", req.DBName))
 	if err != nil {
 		return "", err
 	}
@@ -1061,7 +874,7 @@ func (e *Executor) mysqlDropDatabase(payload json.RawMessage) (string, error) {
 	if err := validateDBName(req.DBName); err != nil {
 		return "", err
 	}
-	_, err := e.mysqlExec(fmt.Sprintf("DROP DATABASE IF EXISTS `%s`;", req.DBName), false)
+	_, err := e.mysqlExec(fmt.Sprintf("DROP DATABASE IF EXISTS `%s`;", req.DBName))
 	if err != nil {
 		return "", err
 	}
@@ -1080,7 +893,7 @@ func (e *Executor) mysqlCreateUser(payload json.RawMessage) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := e.mysqlExec(sql, true); err != nil {
+	if _, err := e.mysqlExec(sql); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("user %s created", req.Username), nil
@@ -1097,7 +910,7 @@ func (e *Executor) mysqlDropUser(payload json.RawMessage) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, err = e.mysqlExec(fmt.Sprintf("DROP USER IF EXISTS %s;", account), false)
+	_, err = e.mysqlExec(fmt.Sprintf("DROP USER IF EXISTS %s;", account))
 	if err != nil {
 		return "", err
 	}
@@ -1130,7 +943,7 @@ func (e *Executor) mysqlGrant(payload json.RawMessage) (string, error) {
 	if !allowed[priv] {
 		return "", fmt.Errorf("privilege must be one of: ALL, SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER")
 	}
-	_, err = e.mysqlExec(fmt.Sprintf("GRANT %s ON `%s`.* TO %s; FLUSH PRIVILEGES;", priv, mysqlGrantDatabase(req.DBName), account), false)
+	_, err = e.mysqlExec(fmt.Sprintf("GRANT %s ON `%s`.* TO %s; FLUSH PRIVILEGES;", priv, mysqlGrantDatabase(req.DBName), account))
 	if err != nil {
 		return "", err
 	}
@@ -1161,7 +974,7 @@ func (e *Executor) mysqlRevoke(payload json.RawMessage) (string, error) {
 	if !allowed[priv] {
 		return "", fmt.Errorf("privilege must be one of: ALL, SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER")
 	}
-	_, err = e.mysqlExec(fmt.Sprintf("REVOKE %s ON `%s`.* FROM %s; FLUSH PRIVILEGES;", priv, mysqlGrantDatabase(req.DBName), account), false)
+	_, err = e.mysqlExec(fmt.Sprintf("REVOKE %s ON `%s`.* FROM %s; FLUSH PRIVILEGES;", priv, mysqlGrantDatabase(req.DBName), account))
 	if err != nil {
 		return "", err
 	}
@@ -1170,12 +983,16 @@ func (e *Executor) mysqlRevoke(payload json.RawMessage) (string, error) {
 
 func ensureClientDir(root *os.Root) error {
 	hostkitDir := ".hostkit"
-	sshDir := filepath.Join("public", ".ssh")
-	if err := root.MkdirAll(hostkitDir, 0o700); err != nil {
+
+	if err := root.Mkdir(hostkitDir, 0o700); err != nil && !os.IsExist(err) {
 		return err
 	}
-	if err := root.MkdirAll(sshDir, 0o700); err != nil {
+	info, err := root.Lstat(hostkitDir)
+	if err != nil {
 		return err
+	}
+	if !info.IsDir() || !trustedOwner(info) || info.Mode().Perm() != 0700 {
+		return fmt.Errorf("invalid agent tenant state directory")
 	}
 	return nil
 }

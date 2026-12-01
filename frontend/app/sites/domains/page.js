@@ -15,6 +15,8 @@ const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
 export default function SitesDomainsPage() {
   const csrfToken = useCsrf();
   const job = useJobStatus();
+  const [usage, setUsage] = useState(null);
+  const [usageUnavailable, setUsageUnavailable] = useState(false);
   const [sites, setSites] = useState([]);
   const [sitesLoading, setSitesLoading] = useState(false);
   const [siteName, setSiteName] = useState("");
@@ -25,7 +27,20 @@ export default function SitesDomainsPage() {
   const [dnsInfo, setDNSInfo] = useState(null);
   const [status, setStatus] = useState("");
 
-  useEffect(() => { loadSites(); }, []);
+  useEffect(() => { loadSites(); loadUsage(); }, []);
+
+  async function loadUsage() {
+    try {
+      const response = await fetch(`${API_BASE}/api/me/resource-usage`, { credentials: "include" });
+      if (!response.ok) throw new Error("Usage unavailable");
+      const payload = await response.json();
+      setUsage(payload.usage);
+      setUsageUnavailable(false);
+    } catch {
+      setUsage(null);
+      setUsageUnavailable(true);
+    }
+  }
 
   async function loadSites() {
     setSitesLoading(true);
@@ -47,9 +62,9 @@ export default function SitesDomainsPage() {
       body: JSON.stringify({ name: siteName })
     });
     const payload = await response.json();
-    if (!response.ok) { setStatus(`Create site failed: ${payload.error}`); return; }
+    if (!response.ok) { setStatus(`Create site failed: ${payload.error}`); await loadUsage(); return; }
     setSiteName("");
-    await loadSites();
+    await Promise.all([loadSites(), loadUsage()]);
   }
 
   async function loadDomains(siteID) {
@@ -107,10 +122,17 @@ export default function SitesDomainsPage() {
           <CardDescription>Create tenant sites, then attach domains.</CardDescription>
         </CardHeader>
         <CardContent>
+          {usage?.disk_limit_bytes > 0 && (
+            <p role="status">
+              Disk usage {formatMiB(usage.disk_bytes)} of {formatMiB(usage.disk_limit_bytes)} MiB.
+              {usage.over_quota && " Disk limit reached. Free space to create a site."}
+            </p>
+          )}
+          {usageUnavailable && <p role="status">Disk usage unavailable.</p>}
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
             <Input placeholder="Site name" value={siteName} onChange={(e) => setSiteName(e.target.value)} />
-            <Button onClick={createSite}>Create Site</Button>
-            <Button variant="secondary" onClick={loadSites}>Refresh Sites</Button>
+            <Button disabled={usage?.over_quota} onClick={createSite}>Create Site</Button>
+            <Button variant="secondary" onClick={() => { loadSites(); loadUsage(); }}>Refresh Sites</Button>
           </div>
         </CardContent>
       </Card>
@@ -171,4 +193,8 @@ export default function SitesDomainsPage() {
       </Card>
     </AppShell>
   );
+}
+
+function formatMiB(bytes) {
+  return (bytes / 1048576).toLocaleString(undefined, { maximumFractionDigits: 2 });
 }

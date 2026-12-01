@@ -14,9 +14,9 @@ const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
 
 export default function AdminJobsPage() {
   const csrfToken = useCsrf();
-  const [action, setAction] = useState("rotate_sftp_password");
+  const [action, setAction] = useState("create_linux_user");
   const [tenantId, setTenantId] = useState("");
-  const [input, setInput] = useState('{"tenant_linux_user":"client1"}');
+  const [input, setInput] = useState("{}");
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState("");

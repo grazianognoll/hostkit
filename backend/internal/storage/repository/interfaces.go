@@ -44,6 +44,7 @@ type UserRepository interface {
 type TenantRepository interface {
 	Create(context.Context, Tenant) (Tenant, error)
 	Update(context.Context, Tenant) (Tenant, error)
+	ConfirmServiceStatus(ctx context.Context, tenantID, jobID int64, status string) error
 	ByID(context.Context, int64) (Tenant, error)
 	ByClientName(context.Context, string) (Tenant, error)
 	List(context.Context) ([]Tenant, error)
@@ -154,6 +155,7 @@ type ManagedDatabaseGrantRepository interface {
 }
 
 type ResourceUsageRepository interface {
+	// Create stores the disk limit effective when the usage was measured.
 	Create(context.Context, ResourceUsage) (ResourceUsage, error)
 	LatestByTenantID(context.Context, int64) (ResourceUsage, error)
 	DeleteOlderThanDays(context.Context, int) (int64, error)

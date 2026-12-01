@@ -3,13 +3,10 @@ package actions
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"syscall"
 )
 
@@ -55,19 +52,12 @@ func trustedOwner(info os.FileInfo) bool {
 	return ok && (stat.Uid == 0 || stat.Uid == uint32(os.Geteuid())) && info.Mode().Perm()&0o022 == 0
 }
 
-func composeProject(tenant string) string {
-	const encodedPrefix = "hostkit-encoded-"
-	if tenant == strings.ToLower(tenant) && tenant[0] != '_' && !strings.HasPrefix(tenant, encodedPrefix) {
-		return tenant
-	}
-	return encodedPrefix + hex.EncodeToString([]byte(tenant))
-}
+func composeProject(tenant string) string { return tenant }
 
-func checkComposeProject(ctx context.Context, project, tenantDir string) error {
-	cmd := exec.CommandContext(ctx, "docker", "ps", "-a",
+func (e *Executor) checkComposeProject(ctx context.Context, project, tenantDir string) error {
+	output, err := e.host.run(ctx, "", nil, nil, "docker", "ps", "-a",
 		"--filter", "label=com.docker.compose.project="+project,
 		"--format", "{{json (.Label \"com.docker.compose.project.working_dir\")}}")
-	output, err := cmd.Output()
 	if err != nil {
 		return fmt.Errorf("check Docker Compose project ownership: %w", err)
 	}
@@ -83,8 +73,8 @@ func checkComposeProject(ctx context.Context, project, tenantDir string) error {
 	return nil
 }
 
-func listContainers(ctx context.Context, tenant, tenantDir string, options ...string) *exec.Cmd {
+func (e *Executor) listContainers(ctx context.Context, tenant, tenantDir string, options ...string) ([]byte, error) {
 	args := []string{"ps", "--filter", "label=com.docker.compose.project=" + composeProject(tenant),
 		"--filter", "label=com.docker.compose.project.working_dir=" + tenantDir}
-	return exec.CommandContext(ctx, "docker", append(args, options...)...)
+	return e.host.run(ctx, "", nil, nil, "docker", append(args, options...)...)
 }

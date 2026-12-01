@@ -6,6 +6,8 @@ import (
 )
 
 const (
+	ActionSetTenantSuspension = "set_tenant_suspension"
+	ActionDeleteLinuxUser     = "delete_linux_user"
 	ActionCreateLinuxUser     = "create_linux_user"
 	ActionScaffoldTenantFiles = "scaffold_tenant_files"
 	ActionDeployTenantStack   = "deploy_tenant_stack"
@@ -14,6 +16,7 @@ const (
 	ActionSyncAuthorizedKeys  = "sync_authorized_keys"
 	ActionUpdateDomainRouting = "update_domain_routing"
 
+	ActionSetDiskQuota         = "set_disk_quota"
 	ActionCollectResourceUsage = "collect_resource_usage"
 	ActionSetContainerLimits   = "set_container_limits"
 	ActionCollectAccessStats   = "collect_access_stats"
@@ -46,6 +49,8 @@ type Registry struct {
 
 func NewRegistry() Registry {
 	return Registry{allowed: map[string]actionScope{
+		ActionSetTenantSuspension:  scopeFilesystem,
+		ActionDeleteLinuxUser:      scopeFilesystem,
 		ActionCreateLinuxUser:      scopeFilesystem,
 		ActionScaffoldTenantFiles:  scopeFilesystem,
 		ActionDeployTenantStack:    scopeFilesystem,
@@ -53,6 +58,7 @@ func NewRegistry() Registry {
 		ActionSetSFTPPasswordAuth:  scopeFilesystem,
 		ActionSyncAuthorizedKeys:   scopeFilesystem,
 		ActionUpdateDomainRouting:  scopeFilesystem,
+		ActionSetDiskQuota:         scopeFilesystem,
 		ActionCollectResourceUsage: scopeFilesystem,
 		ActionSetContainerLimits:   scopeFilesystem,
 		ActionCollectAccessStats:   scopeFilesystem,

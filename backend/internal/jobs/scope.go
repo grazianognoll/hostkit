@@ -22,11 +22,77 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 		return repository.Tenant{}, "", fmt.Errorf("load job tenant: %w", err)
 	}
 
-	if strings.HasPrefix(payload.Action, "mysql_") {
-		if err := w.scopeMySQLJob(ctx, tenant.ID, payload); err != nil {
+	switch payload.Action {
+	case "set_disk_quota", "scaffold_tenant_files", "deploy_tenant_stack", "set_container_limits", "collect_resource_usage", "create_linux_user", "delete_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys":
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(payload.Input, &fields); err != nil || fields == nil {
+			return repository.Tenant{}, "", fmt.Errorf("invalid account job input")
+		}
+		setField := func(name string, value any) {
+			for key := range fields {
+				if strings.EqualFold(key, name) {
+					delete(fields, key)
+				}
+			}
+			fields[name], _ = json.Marshal(value)
+		}
+		if supplied, ok := fields["tenant_linux_user"]; ok {
+			var user string
+			if json.Unmarshal(supplied, &user) != nil || user != tenant.SystemID {
+				return repository.Tenant{}, "", fmt.Errorf("account user does not match job tenant")
+			}
+		}
+		setField("tenant_linux_user", tenant.SystemID)
+		setField("unix_uid", tenant.UnixUID)
+		switch payload.Action {
+		case "create_linux_user", "set_disk_quota", "scaffold_tenant_files", "deploy_tenant_stack", "set_container_limits", "collect_resource_usage":
+			limits, err := repository.TenantResourceLimits(ctx, w.store, tenant.ID)
+			if err != nil {
+				return repository.Tenant{}, "", err
+			}
+			setField("disk_limit_mb", limits.DiskMB)
+			if payload.Action == "deploy_tenant_stack" || payload.Action == "set_container_limits" {
+				sites, err := w.store.Sites().ListByTenantID(ctx, tenant.ID)
+				if err != nil {
+					return repository.Tenant{}, "", err
+				}
+				ids := make([]int64, 0, len(sites))
+				for _, site := range sites {
+					ids = append(ids, site.ID)
+				}
+				setField("site_ids", ids)
+				setField("keep_lower_limits", fields["cpu_cores"] == nil && fields["memory_mb"] == nil)
+				var cpu float64
+				var memory int
+				if payload.Action == "set_container_limits" {
+					if value := fields["cpu_cores"]; value != nil && json.Unmarshal(value, &cpu) != nil {
+						return repository.Tenant{}, "", fmt.Errorf("invalid CPU limit")
+					}
+					if value := fields["memory_mb"]; value != nil && json.Unmarshal(value, &memory) != nil {
+						return repository.Tenant{}, "", fmt.Errorf("invalid memory limit")
+					}
+				}
+				if cpu <= 0 {
+					cpu = float64(limits.CPU)
+				}
+				if memory <= 0 {
+					memory = limits.MemoryMB
+				}
+				setField("cpu_cores", max(.01, min(cpu, float64(limits.CPU))))
+				setField("memory_mb", max(16, min(memory, limits.MemoryMB)))
+				setField("pids_limit", limits.PIDs)
+			}
+		}
+		payload.Input, err = json.Marshal(fields)
+		if err != nil {
 			return repository.Tenant{}, "", err
 		}
-		return tenant, tenant.ClientName, nil
+	}
+	if strings.HasPrefix(payload.Action, "mysql_") {
+		if err := w.scopeMySQLJob(ctx, tenant, payload); err != nil {
+			return repository.Tenant{}, "", err
+		}
+		return tenant, tenant.SystemID, nil
 	}
 	if payload.Action == "update_domain_routing" {
 		if err := w.scopeRoutingJob(ctx, tenant.ID, payload.Input); err != nil {
@@ -38,7 +104,7 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 			return repository.Tenant{}, "", err
 		}
 	}
-	return tenant, tenant.LinuxUser, nil
+	return tenant, tenant.SystemID, nil
 }
 
 func (w *Worker) scopeMailJob(ctx context.Context, tenantID int64, payload *JobPayload) error {
@@ -82,9 +148,8 @@ func (w *Worker) scopeMailJob(ctx context.Context, tenantID int64, payload *JobP
 	return nil
 }
 
-// The agent checks the name prefix. The job worker also checks managed
-// ownership because prefixes can overlap after normalization.
-func (w *Worker) scopeMySQLJob(ctx context.Context, tenantID int64, payload *JobPayload) error {
+// Require managed ownership where the action operates on stored resources.
+func (w *Worker) scopeMySQLJob(ctx context.Context, tenant repository.Tenant, payload *JobPayload) error {
 	var input struct {
 		Database string `json:"db_name"`
 		Username string `json:"username"`
@@ -98,17 +163,19 @@ func (w *Worker) scopeMySQLJob(ctx context.Context, tenantID int64, payload *Job
 		if errors.Is(err, sql.ErrNoRows) {
 			return allowUnmanaged
 		}
-		return err == nil && owner == tenantID
+		return err == nil && owner == tenant.ID
 	}
+	prefix := tenant.SystemID + "_"
+	scoped := func(name string) bool { return strings.HasPrefix(name, prefix) && len(name) > len(prefix) }
 	switch payload.Action {
 	case "mysql_create_database", "mysql_drop_database", "mysql_grant", "mysql_revoke":
-		if !checkOwner(w.store.ManagedDatabases().TenantIDByName(ctx, input.Database)) {
+		if !scoped(input.Database) || !checkOwner(w.store.ManagedDatabases().TenantIDByName(ctx, input.Database)) {
 			return fmt.Errorf("MySQL database does not belong to job tenant")
 		}
 	}
 	switch payload.Action {
 	case "mysql_create_user", "mysql_drop_user", "mysql_grant", "mysql_revoke":
-		if !checkOwner(w.store.ManagedDatabaseUsers().TenantIDByName(ctx, input.Username)) {
+		if !scoped(input.Username) || !checkOwner(w.store.ManagedDatabaseUsers().TenantIDByName(ctx, input.Username)) {
 			return fmt.Errorf("MySQL user does not belong to job tenant")
 		}
 	}

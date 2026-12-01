@@ -24,11 +24,12 @@ func TestExecuteAuthenticationAndScope(t *testing.T) {
 	const token = "shared-token"
 	handler := New(actions.NewRegistry(), token).Handler()
 
-	const valid = `{"action":"create_linux_user","tenant":"alice","job_id":1,"payload":{"tenant_linux_user":"alice"}}`
-	const mismatch = `{"action":"create_linux_user","tenant":"alice","payload":{"tenant_linux_user":"bob"}}`
-	const traversal = `{"action":"create_linux_user","tenant":"../bob","payload":{"tenant_linux_user":"../bob"}}`
-	const noTenant = `{"action":"create_linux_user","payload":{"tenant_linux_user":"bob"}}`
-	const unknown = `{"action":"unknown","tenant":"alice","payload":{}}`
+	const valid = `{"action":"scaffold_tenant_files","tenant":"t0000000000000001","job_id":1,"payload":{"tenant_linux_user":"t0000000000000001","disk_limit_mb":10240}}`
+	const mismatch = `{"action":"scaffold_tenant_files","tenant":"t0000000000000001","payload":{"tenant_linux_user":"t0000000000000002"}}`
+	const traversal = `{"action":"scaffold_tenant_files","tenant":"../t0000000000000002","payload":{"tenant_linux_user":"../t0000000000000002"}}`
+	const noTenant = `{"action":"scaffold_tenant_files","payload":{"tenant_linux_user":"t0000000000000002"}}`
+	const unknown = `{"action":"unknown","tenant":"t0000000000000001","payload":{}}`
+	const badSuspensionID = `{"action":"set_tenant_suspension","tenant":"t0000000000000001","job_id":4,"payload":{"tenant_linux_user":"t0000000000000001","job_id":3,"suspended":true}}`
 	for i, tc := range []struct {
 		name, credential, key, body, signedBody string
 		age                                     time.Duration
@@ -44,6 +45,7 @@ func TestExecuteAuthenticationAndScope(t *testing.T) {
 		{"traversal", token, "independent-signing-key", traversal, traversal, 0, 400},
 		{"missing tenant", token, "independent-signing-key", noTenant, noTenant, 0, 400},
 		{"unknown action", token, "independent-signing-key", unknown, unknown, 0, 403},
+		{"suspension job ID mismatch", token, "independent-signing-key", badSuspensionID, badSuspensionID, 0, 400},
 		{"valid", token, "independent-signing-key", valid, valid, 0, 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -73,10 +75,10 @@ func TestExecuteAuthenticationAndScope(t *testing.T) {
 			}
 		})
 	}
-	if _, err := os.Stat(filepath.Join(root, "alice", ".hostkit", "user_created")); err != nil {
+	if _, err := os.Stat(filepath.Join(root, "t0000000000000001", "compose.yml")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "bob")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, "t0000000000000002")); !os.IsNotExist(err) {
 		t.Fatalf("wrong tenant touched: %v", err)
 	}
 }

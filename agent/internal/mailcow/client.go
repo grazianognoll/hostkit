@@ -21,7 +21,8 @@ func NewClient(baseURL, apiKey string) *Client {
 		baseURL: baseURL,
 		apiKey:  apiKey,
 		httpClient: &http.Client{
-			Timeout: 10 * time.Second,
+			Timeout:       10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
 }
@@ -82,7 +83,7 @@ func (c *Client) AddDomain(ctx context.Context, req AddDomainRequest) error {
 }
 
 func (c *Client) EditDomain(ctx context.Context, req EditDomainRequest) error {
-	return c.post(ctx, "/edit/domain", req)
+	return c.postConfirmed(ctx, "/edit/domain", req)
 }
 
 func (c *Client) DeleteDomain(ctx context.Context, domain string) error {
@@ -102,7 +103,7 @@ func (c *Client) AddMailbox(ctx context.Context, req AddMailboxRequest) error {
 }
 
 func (c *Client) EditMailbox(ctx context.Context, req EditMailboxRequest) error {
-	return c.post(ctx, "/edit/mailbox", req)
+	return c.postConfirmed(ctx, "/edit/mailbox", req)
 }
 
 func (c *Client) DeleteMailbox(ctx context.Context, mailbox string) error {
@@ -139,6 +140,14 @@ func (c *Client) Ping(ctx context.Context) error {
 // --- HTTP helpers ---
 
 func (c *Client) post(ctx context.Context, path string, body interface{}) error {
+	return c.postJSON(ctx, path, body, false)
+}
+
+func (c *Client) postConfirmed(ctx context.Context, path string, body interface{}) error {
+	return c.postJSON(ctx, path, body, true)
+}
+
+func (c *Client) postJSON(ctx context.Context, path string, body interface{}, confirm bool) error {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("marshal request: %w", err)
@@ -157,18 +166,23 @@ func (c *Client) post(ctx context.Context, path string, body interface{}) error 
 	defer resp.Body.Close()
 
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		return fmt.Errorf("mailcow %s returned %d: %s", path, resp.StatusCode, string(respBody))
 	}
 
 	// mailcow returns JSON arrays with status objects; check for errors
 	var results []map[string]interface{}
-	if json.Unmarshal(respBody, &results) == nil {
-		for _, r := range results {
-			if t, ok := r["type"].(string); ok && t == "danger" {
-				msg, _ := r["msg"].(string)
-				return fmt.Errorf("mailcow error: %s", msg)
-			}
+	if json.Unmarshal(respBody, &results) != nil || len(results) == 0 {
+		if confirm {
+			return fmt.Errorf("mailcow %s did not acknowledge the edit", path)
+		}
+		return nil
+	}
+	for _, result := range results {
+		status, _ := result["type"].(string)
+		if status == "danger" || confirm && status != "success" {
+			msg, _ := result["msg"].(string)
+			return fmt.Errorf("mailcow error: %s", msg)
 		}
 	}
 	return nil
@@ -187,7 +201,7 @@ func (c *Client) get(ctx context.Context, path string, out interface{}) error {
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return fmt.Errorf("mailcow %s returned %d: %s", path, resp.StatusCode, string(body))
 	}

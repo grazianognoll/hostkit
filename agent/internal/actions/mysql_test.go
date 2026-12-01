@@ -1,9 +1,10 @@
 package actions
 
 import (
+	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
+	"io"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -53,41 +54,31 @@ func TestMySQLCreateUserSQL(t *testing.T) {
 }
 
 func TestMySQLActionsUseStdinAndEnvironment(t *testing.T) {
-	dir := t.TempDir()
-	script := `#!/bin/sh
-[ "$MYSQL_PWD" = "root-secret" ] || exit 1
-for arg do
-  case "$arg" in
-    *root-secret*|*user-password*) exit 1 ;;
-  esac
-done
-/bin/cat > "$HOSTKIT_TEST_SQL"
-`
-	if err := os.WriteFile(filepath.Join(dir, "mysql"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	capture := filepath.Join(dir, "stdin")
-	t.Setenv("PATH", dir)
-	t.Setenv("HOSTKIT_TEST_SQL", capture)
 	t.Setenv("MYSQL_ROOT_PASSWORD", "root-secret")
-	t.Setenv("MYSQL_PWD", "old-secret")
-
-	executor := NewExecutor(NewRegistry(), dir, nil)
+	executor := NewExecutor(NewRegistry(), t.TempDir(), nil)
+	var captured string
+	executor.host = fakeHost(func(_ context.Context, _ string, input io.Reader, env []string, name string, args ...string) ([]byte, error) {
+		if name != "mysql" || !slices.Contains(env, "MYSQL_PWD=root-secret") || strings.Contains(strings.Join(args, " "), "secret") || strings.Contains(strings.Join(args, " "), "user-password") {
+			t.Fatal("MySQL credentials were not passed through the approved channels")
+		}
+		raw, err := io.ReadAll(input)
+		captured = string(raw)
+		return nil, err
+	})
 	for _, tc := range []struct{ action, payload, want string }{
-		{ActionMysqlCreateDatabase, `{"db_name":"tenant_db"}`, "CREATE DATABASE IF NOT EXISTS `tenant_db` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"},
-		{ActionMysqlDropDatabase, `{"db_name":"tenant_db"}`, "DROP DATABASE IF EXISTS `tenant_db`;"},
-		{ActionMysqlCreateUser, `{"username":"tenant_user","password":"user-password"}`, "SET SESSION sql_mode = '';\nCREATE USER IF NOT EXISTS `tenant_user`@`%` IDENTIFIED BY 'user-password';\n"},
-		{ActionMysqlDropUser, `{"username":"tenant_user"}`, "DROP USER IF EXISTS `tenant_user`@`%`;"},
-		{ActionMysqlGrant, `{"db_name":"tenant_db","username":"tenant_user","privilege":"select"}`, "GRANT SELECT ON `tenant\\_db`.* TO `tenant_user`@`%`; FLUSH PRIVILEGES;"},
-		{ActionMysqlRevoke, `{"db_name":"tenant_db","username":"tenant_user"}`, "REVOKE ALL ON `tenant\\_db`.* FROM `tenant_user`@`%`; FLUSH PRIVILEGES;"},
+		{ActionMysqlCreateDatabase, `{"db_name":"t0000000000000001_db"}`, "CREATE DATABASE IF NOT EXISTS `t0000000000000001_db` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"},
+		{ActionMysqlDropDatabase, `{"db_name":"t0000000000000001_db"}`, "DROP DATABASE IF EXISTS `t0000000000000001_db`;"},
+		{ActionMysqlCreateUser, `{"username":"t0000000000000001_user","password":"user-password"}`, "SET SESSION sql_mode = '';\nCREATE USER IF NOT EXISTS `t0000000000000001_user`@`%` IDENTIFIED BY 'user-password';\n"},
+		{ActionMysqlDropUser, `{"username":"t0000000000000001_user"}`, "DROP USER IF EXISTS `t0000000000000001_user`@`%`;"},
+		{ActionMysqlGrant, `{"db_name":"t0000000000000001_db","username":"t0000000000000001_user","privilege":"select"}`, "GRANT SELECT ON `t0000000000000001\\_db`.* TO `t0000000000000001_user`@`%`; FLUSH PRIVILEGES;"},
+		{ActionMysqlRevoke, `{"db_name":"t0000000000000001_db","username":"t0000000000000001_user"}`, "REVOKE ALL ON `t0000000000000001\\_db`.* FROM `t0000000000000001_user`@`%`; FLUSH PRIVILEGES;"},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
-			if _, err := executor.Execute(tc.action, "tenant", json.RawMessage(tc.payload)); err != nil {
+			if _, err := executor.Execute(tc.action, "t0000000000000001", json.RawMessage(tc.payload)); err != nil {
 				t.Fatal(err)
 			}
-			got, err := os.ReadFile(capture)
-			if err != nil || string(got) != tc.want {
-				t.Fatalf("stdin = %q, want %q, err = %v", got, tc.want, err)
+			if captured != tc.want {
+				t.Fatalf("stdin = %q, want %q", captured, tc.want)
 			}
 		})
 	}
@@ -97,15 +88,15 @@ func TestMySQLActionsRejectInvalidInputs(t *testing.T) {
 	executor := NewExecutor(NewRegistry(), t.TempDir(), nil)
 	t.Setenv("MYSQL_ROOT_PASSWORD", "")
 	for _, tc := range []struct{ action, payload, errorText string }{
-		{ActionMysqlCreateDatabase, `{"db_name":"tenant_bad` + "`" + `name"}`, "database name"},
-		{ActionMysqlDropDatabase, `{"db_name":"tenant_bad;name"}`, "database name"},
-		{ActionMysqlCreateUser, `{"username":"tenant_bad@host","password":"valid-password"}`, "username"},
-		{ActionMysqlDropUser, `{"username":"tenant_bad\nuser"}`, "username"},
-		{ActionMysqlGrant, `{"db_name":"tenant_db","username":"tenant_user","privilege":"SELECT;--"}`, "privilege"},
-		{ActionMysqlRevoke, `{"db_name":"tenant_db","username":"tenant_user","privilege":"SELECT/*"}`, "privilege"},
+		{ActionMysqlCreateDatabase, `{"db_name":"t0000000000000001_bad` + "`" + `name"}`, "database name"},
+		{ActionMysqlDropDatabase, `{"db_name":"t0000000000000001_bad;name"}`, "database name"},
+		{ActionMysqlCreateUser, `{"username":"t0000000000000001_bad@host","password":"valid-password"}`, "username"},
+		{ActionMysqlDropUser, `{"username":"t0000000000000001_bad\nuser"}`, "username"},
+		{ActionMysqlGrant, `{"db_name":"t0000000000000001_db","username":"t0000000000000001_user","privilege":"SELECT;--"}`, "privilege"},
+		{ActionMysqlRevoke, `{"db_name":"t0000000000000001_db","username":"t0000000000000001_user","privilege":"SELECT/*"}`, "privilege"},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
-			if _, err := executor.Execute(tc.action, "tenant", json.RawMessage(tc.payload)); err == nil || !strings.Contains(err.Error(), tc.errorText) {
+			if _, err := executor.Execute(tc.action, "t0000000000000001", json.RawMessage(tc.payload)); err == nil || !strings.Contains(err.Error(), tc.errorText) {
 				t.Fatalf("expected %s validation error, got %v", tc.errorText, err)
 			}
 		})

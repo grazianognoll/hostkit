@@ -7,7 +7,7 @@ Current state: ~85% to v1.0.0. Architecture, security model, and core flows are 
 - [x] **Password reset flow** — Admin generates reset token via `POST /api/admin/password-reset`, client consumes it via `POST /api/auth/reset-password`. Frontend page at `/auth/reset-password`.
 - [x] **Feature limit enforcement** — Site creation checks `max_sites` toggle, domain creation checks `max_domains` toggle, mailbox creation checks `max_mailboxes` per domain. Returns 403 when limit reached.
 - [x] **Client password change** — `POST /api/me/password` endpoint with current password verification. Frontend page at `/settings/password`.
-- [x] **Tenant suspension/deactivation** — `POST /api/admin/tenants/status` to set active/suspended/provisioning. Auth middleware blocks suspended tenants with 403.
+- [x] **Managed service suspension** — `POST /api/admin/tenants/status` queues a change and updates panel access after agent confirmation. On a configured host it stops tenant Compose containers, locks Unix and MySQL access, and disables managed Mailcow domains and mailboxes. See [Tenant isolation](docs/ISOLATION.md).
 - [x] **TOTP recovery codes** — `POST /api/auth/mfa/recovery-codes` generates 8 one-time codes. Login accepts `recovery_code` field as MFA fallback. Codes are hashed, single-use.
 
 ## P1 — Release Quality
@@ -22,7 +22,10 @@ Current state: ~85% to v1.0.0. Architecture, security model, and core flows are 
 ## P2 — Operational
 
 - [x] **SSL/TLS certificate management** — Handled automatically by Traefik's ACME resolver. No HostKit-side implementation needed.
-- [x] **Resource usage tracking** — Agent action `collect_resource_usage` measures disk (via `du`) and container count (via `docker compose ps`). `resource_usage` table stores snapshots. `GET /api/me/resource-usage` returns latest. Auto-cleaned after 90 days.
+- [x] **Tenant home isolation** — OpenSSH SFTP chroots with a group fallback, per-user password controls, and managed public keys.
+- [x] **Persistent container limits** — The agent applies a hardening profile and CPU, memory and PID caps to each service in the generated per-site Compose manifests.
+- [x] **Home disk quotas and usage** — XFS project and ext4 user/project backends apply hard block limits. The panel shows live usage versus limit, and usage jobs store snapshots. See [Tenant isolation](docs/ISOLATION.md).
+- [ ] **File upload enforcement in measurement-only mode** — Site creation is gated by measured home usage. SFTP writes require kernel quotas for enforcement. There is no panel upload endpoint.
 - [x] **Automated backups** — Daily SQLite backup via file copy to `$BACKUP_DIR`. 7-day retention with automatic cleanup. Backup log stored in `backup_log` table. `GET /api/admin/backups` lists recent backups.
 - [x] **Webhook/event system** — `webhooks` table with CRUD via `GET/POST/DELETE /api/me/webhooks`. Worker fires `job.succeeded`/`job.failed` webhooks with HMAC-SHA256 signatures. Best-effort delivery with 10s timeout.
 - [x] **Per-tenant API rate limiting** — Token bucket rate limiter (100 burst, 5 req/s refill) in auth middleware. Per-tenant key. Returns 429 when exceeded.
