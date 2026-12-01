@@ -9,6 +9,7 @@
 - Restic backup runs, retention, history and restore for managed webroots, customer database dumps and Maildir. Web replacement automatically recreates and verifies active site containers and rolls back on failure. Database imports stage into a fresh managed database. Mail import records per-mailbox completion and reports partial results.
 - Job leases, retries, dead letters, idempotency for supported operations, tenant drift inventory and limited repairs, including PostgreSQL table, sequence and default-privilege grants, audit, monitoring, plans, tenant overrides, daily usage summaries and signed billing webhook delivery and public HTTPS tenant job webhooks. Admin views cover global health, tenant details, plans and billing delivery.
 - Optional Stripe subscriptions with hosted Checkout and Customer Portal, linked plan prices, and billing-specific grace, suspension and recovery.
+- Opt-in recreation for missing managed databases, logins, grants, mail resources and routes on running sites. Manual recreation uses the same tenant safeguards. Recovery creates empty databases and mailboxes, and affected users must set a new password.
 - Production installation and upgrade instructions, secret generation, doctor, SQLite/PostgreSQL migration parity and a disposable Compose smoke workflow.
 
 ## Requires operator setup and verification
@@ -18,12 +19,13 @@
 - Production mail deployment and external delivery verification, Cloudflare credentials if using managed DNS, and Prometheus targets and alert recipients.
 - Off-host repository storage, backup key escrow, panel database and arbitrary container-volume recovery. Database staging needs scoped credentials and an operator-approved cutover. Mail import needs Dovecot staging. Interrupted mailbox appends can require operator review. Encrypted Mailcow archives also require the corresponding encryption keys.
 - Stripe sandbox and deployment acceptance, Customer Portal configuration, webhook delivery and dunning settings. [Stripe setup](docs/BILLING.md)
+- Agent-mediated PostgreSQL cleanup windows should be verified on a live customer PostgreSQL instance.
 - Production acceptance checks for SFTP, quota enforcement, public TLS, mail delivery, live customer PostgreSQL and remote MySQL. The fresh-install test exercises local restic recovery in a disposable Linux container stack.
 
 ## Still missing
 
 - End-to-end SMTP delivery probes, generic DNS zone management and certificate issuance or expiry reporting in the panel.
 - Stripe metered billing and HostKit-generated invoices. Customers can access Stripe invoices through the Customer Portal.
-- Temporary PostgreSQL cleanup access for quota-blocked customers, an automated database rename or swap workflow, and general managed database credential rotation.
-- Automatic recreation of missing customer databases, full automatic drift repair, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
+- An automated database rename or swap after a staged restore, and a general managed database credential-rotation workflow.
+- Automatic recovery of quota-blocked databases and remaining unmanaged drift, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
 - Tenant API keys and team roles, browser file management, full access-log viewer, cron management, one-click installs, Git deploy and staging workflows.

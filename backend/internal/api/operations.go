@@ -71,7 +71,7 @@ func (s *Server) ConfigureOperations(repo repository.OperationsRepository, notif
 	m.addMetric("cert_probe_success", "Whether the last HTTPS certificate probe could read a matching leaf.", "domain_id")
 	m.addMetric("tenants_over_quota", "Number of tenants observed over a quota by resource kind.", "kind")
 	m.addMetric("operations_snapshot_timestamp_seconds", "Last successful collection time by probe group.", "group")
-	m.registry.MustRegister(m, m.requests, m.latency, m.stripeWebhookFailures, prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
+	m.registry.MustRegister(jobs.RecreationMetrics, m, m.requests, m.latency, m.stripeWebhookFailures, prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
 	s.operations = m
 }
 

@@ -185,3 +185,61 @@ func (e *Executor) mysqlSetRemote(tenant string, payload json.RawMessage) (strin
 	}
 	return "MySQL remote access confirmed", nil
 }
+
+// mysqlRecreationAccount resolves an inventory host to an explicitly reserved account.
+func mysqlRecreationAccount(username, host string, remote []string) (string, bool, error) {
+	switch host {
+	case "internal":
+		host = os.Getenv("HOSTKIT_MYSQL_INTERNAL_HOST")
+		if host == "" {
+			host = "172.30.%"
+		}
+		if !validMySQLNetworkHost(host) {
+			return "", false, fmt.Errorf("invalid internal MySQL account host")
+		}
+	case "localhost":
+	default:
+		if !slices.Contains(remote, host) {
+			return "", false, fmt.Errorf("MySQL recreation host is outside the reservation")
+		}
+		account, err := mysqlAccountAtHost(username, host)
+		return account, true, err
+	}
+	account, err := mysqlAccountAtHost(username, host)
+	return account, false, err
+}
+
+func (e *Executor) mysqlResetPassword(ctx context.Context, payload json.RawMessage) (string, error) {
+	var req struct {
+		Username    string   `json:"username"`
+		Password    string   `json:"password"`
+		RemoteCIDRs []string `json:"remote_cidrs"`
+	}
+	if json.Unmarshal(payload, &req) != nil || !validMySQLPassword(req.Password) {
+		return "", fmt.Errorf("invalid MySQL password reset")
+	}
+	hosts, err := mysqlRemoteHosts(req.RemoteCIDRs)
+	if err != nil {
+		return "", err
+	}
+	base, err := mysqlAccount(req.Username)
+	if err != nil {
+		return "", err
+	}
+	accounts := strings.Split(base, ", ")
+	for _, host := range hosts {
+		account, err := mysqlAccountAtHost(req.Username, host)
+		if err != nil {
+			return "", err
+		}
+		accounts = append(accounts, account)
+	}
+	for i := range accounts {
+		accounts[i] += " IDENTIFIED BY '" + mysqlEscapes.Replace(req.Password) + "'"
+	}
+	_, err = e.mysqlExecContext(ctx, "SET SESSION sql_mode = '';\nALTER USER "+strings.Join(accounts, ", ")+" ACCOUNT UNLOCK;")
+	if err != nil {
+		return "", fmt.Errorf("MySQL password reset failed")
+	}
+	return "MySQL password reset confirmed", nil
+}

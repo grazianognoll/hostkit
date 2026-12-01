@@ -121,6 +121,9 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		if err := validateDatabaseScope(action, tenant, payload); err != nil {
 			return "", err
 		}
+		if action == "mysql_set_password" {
+			return e.mysqlResetPassword(ctx, payload)
+		}
 		if action == "mysql_set_remote" {
 			return e.mysqlSetRemote(tenant, payload)
 		}
@@ -213,11 +216,11 @@ func validateDatabaseScope(action, tenant string, payload json.RawMessage) error
 		return strings.HasPrefix(name, prefix) && len(name) > len(prefix)
 	}
 	switch action {
-	case "mysql_database_usage", "postgres_database_usage", "postgres_apply_quota", "mysql_apply_quota", ActionMysqlCreateDatabase, ActionMysqlDropDatabase, "postgres_create_database", "postgres_drop_database":
+	case ActionPostgresCleanup, "mysql_database_usage", "postgres_database_usage", "postgres_apply_quota", "mysql_apply_quota", ActionMysqlCreateDatabase, ActionMysqlDropDatabase, "postgres_create_database", "postgres_drop_database":
 		if matches(input.Database) {
 			return nil
 		}
-	case "mysql_set_remote", ActionMysqlCreateUser, ActionMysqlDropUser, "postgres_create_user", "postgres_drop_user", "postgres_set_password":
+	case "mysql_set_password", "mysql_set_remote", ActionMysqlCreateUser, ActionMysqlDropUser, "postgres_create_user", "postgres_drop_user", "postgres_set_password":
 		if matches(input.Username) {
 			return nil
 		}

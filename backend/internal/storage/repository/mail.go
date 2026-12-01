@@ -89,3 +89,16 @@ func ConfirmedMailLocalParts(ctx context.Context, db *sql.DB, tenantID, domainID
 	}
 	return names, rows.Err()
 }
+
+func ReplaceManagedMailAlias(ctx context.Context, db *sql.DB, tenantID, domainID int64, source string, providerID int) error {
+	result, err := DatabaseConn(ctx, db).ExecContext(ctx, `UPDATE mailcow_managed_aliases SET mailcow_id=$1
+ WHERE domain_id=$2 AND source=$3 AND EXISTS (SELECT 1 FROM mailcow_domains WHERE id=$2 AND tenant_id=$4)`, providerID, domainID, source, tenantID)
+	if err != nil {
+		return err
+	}
+	changed, err := result.RowsAffected()
+	if err == nil && changed != 1 {
+		return sql.ErrNoRows
+	}
+	return err
+}

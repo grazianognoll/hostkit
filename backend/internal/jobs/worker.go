@@ -25,6 +25,8 @@ import (
 const agentCallTimeout = 3 * time.Minute
 
 type Worker struct {
+	recreation         RecreationConfig
+	recreationNotifier *alerting.Notifier
 	store              repository.Store
 	defaultAgent       *agentclient.Client
 	logger             *slog.Logger
@@ -96,9 +98,15 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	}
 
 	switch payload.Action {
-	case PlanMailQuotaAction, "mailcow_add_domain", "mailcow_delete_domain", "mailcow_sync_aliases", "mailcow_add_mailbox", "mailcow_edit_mailbox", "mailcow_delete_mailbox", "mysql_grant", "mysql_revoke", "mysql_set_remote", "postgres_grant", "postgres_revoke":
+	case RecreateMissingAction, "mysql_set_password", "postgres_set_password", PlanMailQuotaAction, "mailcow_add_domain", "mailcow_delete_domain", "mailcow_sync_aliases", "mailcow_add_mailbox", "mailcow_edit_mailbox", "mailcow_delete_mailbox", "mysql_grant", "mysql_revoke", "mysql_set_remote", "postgres_grant", "postgres_revoke":
 		if job.TenantID == nil {
 			break
+		}
+		if payload.Action == RecreateMissingAction {
+			reserved, err := w.reserveRecreation(ctx, job, payload)
+			if err != nil || !reserved {
+				return err
+			}
 		}
 		var notification *jobNotification
 		err := w.store.WithDatabaseTransaction(ctx, *job.TenantID, func(ctx context.Context) error {
@@ -106,6 +114,9 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 			notification, err = w.process(ctx, job, payload)
 			return err
 		})
+		if err == nil && payload.Action == RecreateMissingAction {
+			w.recreationAlerts(ctx, job, payload, notification)
+		}
 		if err == nil && notification != nil {
 			w.fireWebhooks(ctx, job, notification.event, notification.detail)
 		}
@@ -139,10 +150,14 @@ func (w *Worker) process(ctx context.Context, job repository.Job, payload JobPay
 	if err != nil {
 		return w.handleFailure(ctx, job, err.Error())
 	}
+	if payload.Action == RecreateMissingAction {
+		return w.recreateMissing(ctx, job, tenant, client, payload)
+	}
 	if payload.Action == TenantInventoryAction {
 		if err := w.reconcileTenant(callCtx, job, tenant, client); err != nil {
 			return w.handleFailure(ctx, job, "tenant inventory failed")
 		}
+		w.recreationAlerts(ctx, job, payload, nil)
 		return nil, nil
 	}
 
@@ -394,6 +409,14 @@ func (w *Worker) finish(ctx context.Context, job repository.Job, status reposito
 		if err != nil {
 			return err
 		}
+		if metadata.Action == RecreateMissingAction && status == repository.JobDead && job.TenantID != nil {
+			d, loadErr := w.store.Drift().ByID(ctx, *job.TenantID, metadata.ReconcileDriftID)
+			if loadErr == nil && (d.RecreateStatus == "queued" || d.RecreateStatus == "attempting") {
+				if err := w.store.Drift().SetRecreation(ctx, *job.TenantID, d.ID, "failed", false); err != nil {
+					return err
+				}
+			}
+		}
 		finished, err := w.store.Jobs().ByID(ctx, job.ID)
 		if err != nil {
 			return err
@@ -503,7 +526,7 @@ func ActionMaxAttempts(action string) int {
 		return 5
 	case "create_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys",
 		"set_disk_quota", "set_container_limits", "set_tenant_suspension", "site_start", "site_stop", "site_deploy",
-		"mysql_create_database", "mysql_drop_database", "mysql_create_user", "mysql_drop_user", "mysql_grant", "mysql_revoke",
+		"mysql_create_database", "mysql_drop_database", "mysql_create_user", "mysql_set_password", "postgres_set_password", "mysql_drop_user", "mysql_grant", "mysql_revoke",
 		"postgres_create_database", "postgres_drop_database", "postgres_create_user", "postgres_drop_user", "postgres_grant", "postgres_revoke",
 		"mailcow_add_domain", "mailcow_edit_mailbox", "mailcow_delete_mailbox":
 		return 3

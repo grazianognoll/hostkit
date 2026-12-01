@@ -113,7 +113,7 @@ func (e *Executor) tenantInventory(ctx context.Context, tenant string, raw json.
 			}
 			return inventorySection{"services": value}, nil
 		})
-		containers, routes, err := scoped.inventoryContainers(ctx, tenant)
+		containers, routes, err := scoped.inventoryContainers(ctx, tenant, false)
 		if err != nil {
 			problems["containers"] = "probe unavailable"
 			problems["routes"] = "probe unavailable"
@@ -168,7 +168,7 @@ func (e *Executor) inventoryAccount(ctx context.Context, input AccountInput, hom
 	return data, nil
 }
 
-func (e *Executor) inventoryContainers(ctx context.Context, tenant string) (inventorySection, inventorySection, error) {
+func (e *Executor) inventoryContainers(ctx context.Context, tenant string, strictRoutes bool) (inventorySection, inventorySection, error) {
 	home, err := e.trustedTenantPath(tenant)
 	if err != nil {
 		return nil, nil, err
@@ -198,6 +198,9 @@ func (e *Executor) inventoryContainers(ctx context.Context, tenant string) (inve
 		for key, value := range row.Labels {
 			if !strings.HasPrefix(key, "traefik.http.routers.") || !strings.HasSuffix(key, ".rule") {
 				continue
+			}
+			if strictRoutes && (!strings.HasPrefix(key, "traefik.http.routers."+row.Service+"-d") || !strings.HasPrefix(value, "Host(`")) {
+				return nil, nil, fmt.Errorf("routing recreation found an unmanaged router")
 			}
 			// Export hostname presence and section ownership, never arbitrary
 			// label values, which can contain credentials.

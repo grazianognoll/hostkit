@@ -327,6 +327,10 @@ func (e *Executor) inventoryMail(ctx context.Context, tenant string, domains []i
 		}
 		for _, alias := range aliases {
 			address := strings.ToLower(alias.Address)
+			if domain.Aliases[address] > 0 && domain.Aliases[address] != alias.ID && addressInDomain(address, domain.Name, true) {
+				out["alias:"+address] = "ownership_unverified"
+				continue
+			}
 			if alias.ID > 0 && domain.Aliases[address] == alias.ID && addressInDomain(address, domain.Name, true) {
 				state := "inactive"
 				if alias.Active == 1 {

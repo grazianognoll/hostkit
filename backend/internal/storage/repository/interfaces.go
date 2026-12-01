@@ -35,6 +35,7 @@ type Store interface {
 	DatabaseOperation(context.Context, string, int64, int64) (DatabaseOperation, error)
 	SetDatabaseOperation(context.Context, string, int64, int64, DatabaseOperation) error
 	ManagedDatabases() ManagedDatabaseRepository
+	PostgresCleanup() CleanupRepository
 	ManagedDatabaseUsers() ManagedDatabaseUserRepository
 	ManagedDatabaseGrants() ManagedDatabaseGrantRepository
 	ResourceUsages() ResourceUsageRepository
@@ -228,6 +229,7 @@ type MailcowDomainRepository interface {
 	VerifiedOwnership(ctx context.Context, tenantID int64, hostname string, fresh bool) (bool, error)
 	ManagedAliases(ctx context.Context, domainID int64) (map[string]int, error)
 	SaveManagedAliases(ctx context.Context, tenantID, domainID int64, aliases map[string]int) error
+	ReplaceManagedAlias(ctx context.Context, tenantID, domainID int64, source string, providerID int) error
 	Create(context.Context, MailcowDomain) (MailcowDomain, error)
 	Update(context.Context, MailcowDomain) (MailcowDomain, error)
 	ByID(context.Context, int64) (MailcowDomain, error)

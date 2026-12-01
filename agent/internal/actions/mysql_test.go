@@ -121,3 +121,69 @@ func TestMySQLNetworkHost(t *testing.T) {
 		t.Fatal("created SQL for a wildcard-only account")
 	}
 }
+
+func TestRecreateMySQLUserCreatesOnlyTheReservedLockedHost(t *testing.T) {
+	t.Setenv("HOSTKIT_DB_ALLOW_UNVERIFIED_TLS", "1")
+	t.Setenv("HOSTKIT_MYSQL_ADMIN_PASSWORD", "root-secret")
+	t.Setenv("HOSTKIT_MYSQL_REMOTE_ENABLED", "1")
+	e := NewExecutor(NewRegistry(), t.TempDir(), nil)
+	calls := 0
+	e.host = fakeHost(func(_ context.Context, _ string, stdin io.Reader, _ []string, name string, args ...string) ([]byte, error) {
+		calls++
+		sql, err := io.ReadAll(stdin)
+		want := "SET SESSION sql_mode = '';\nCREATE USER `" + isolationTenant + "_login`@`203.0.113.5` IDENTIFIED BY 'new-password' REQUIRE SSL ACCOUNT LOCK;"
+		if string(sql) != want || name != "mysql" || strings.Contains(strings.Join(args, " "), "new-password") {
+			t.Fatalf("unexpected SQL or secret transport: %s", sql)
+		}
+		return nil, err
+	})
+	for _, tc := range []struct {
+		username, host string
+		valid          bool
+	}{
+		{isolationTenant + "_login", "%", false},
+		{isolationTenant + "_login", "203.0.113.6", false},
+		{isolationTenant + "_login", "203.0.113.5`;", false},
+		{"t0000000000000002_login", "203.0.113.5", false},
+		{isolationTenant + "_login", "203.0.113.5", true},
+	} {
+		input, _ := json.Marshal(map[string]any{"username": tc.username, "recreate_host": tc.host, "recreate_only": true, "password": "new-password", "remote_cidrs": []string{"203.0.113.5/32"}})
+		_, err := e.Execute(ActionMysqlCreateUser, isolationTenant, input)
+		if (err == nil) != tc.valid {
+			t.Errorf("host %q, username %q: %v", tc.host, tc.username, err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("CLI calls: %d", calls)
+	}
+}
+
+func TestRecreateMySQLDatabaseRefusesResidualACLs(t *testing.T) {
+	t.Setenv("HOSTKIT_DB_ALLOW_UNVERIFIED_TLS", "1")
+	t.Setenv("HOSTKIT_MYSQL_ADMIN_PASSWORD", "root-secret")
+	e := NewExecutor(NewRegistry(), t.TempDir(), nil)
+	name := isolationTenant + "_db"
+	creates := 0
+	found := "1"
+	e.host = fakeHost(func(_ context.Context, _ string, stdin io.Reader, _ []string, _ string, _ ...string) ([]byte, error) {
+		sql, err := io.ReadAll(stdin)
+		switch string(sql) {
+		case "SELECT EXISTS(SELECT 1 FROM mysql.db WHERE BINARY '" + name + "' LIKE BINARY Db);":
+			return []byte(found + "\n"), err
+		case "CREATE DATABASE `" + name + "` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;":
+			creates++
+			return nil, err
+		default:
+			t.Fatalf("unexpected SQL: %s", sql)
+			return nil, err
+		}
+	})
+	input, _ := json.Marshal(map[string]any{"db_name": name, "recreate_only": true})
+	if _, err := e.Execute(ActionMysqlCreateDatabase, isolationTenant, input); err == nil || creates != 0 {
+		t.Fatalf("residual grants reactivated: %v", err)
+	}
+	found = "0"
+	if _, err := e.Execute(ActionMysqlCreateDatabase, isolationTenant, input); err != nil || creates != 1 {
+		t.Fatalf("clean database was not created: %v", err)
+	}
+}

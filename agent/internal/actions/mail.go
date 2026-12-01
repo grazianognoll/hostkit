@@ -309,12 +309,13 @@ func (e *Executor) mailcowAddMailbox(ctx context.Context, payload json.RawMessag
 		return "", err
 	}
 	var req struct {
-		LocalPart string `json:"local_part"`
-		Domain    string `json:"domain"`
-		Name      string `json:"name"`
-		Password  string `json:"password"`
-		QuotaMB   int    `json:"quota_mb"`
-		Active    *bool  `json:"active"`
+		RecreateOnly bool   `json:"recreate_only"`
+		LocalPart    string `json:"local_part"`
+		Domain       string `json:"domain"`
+		Name         string `json:"name"`
+		Password     string `json:"password"`
+		QuotaMB      int    `json:"quota_mb"`
+		Active       *bool  `json:"active"`
 	}
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
@@ -326,10 +327,20 @@ func (e *Executor) mailcowAddMailbox(ctx context.Context, payload json.RawMessag
 	if req.Active != nil && !*req.Active {
 		active = 0
 	}
+	if req.RecreateOnly {
+		reader, ok := e.mailcow.(mailInventoryReader)
+		if !ok {
+			return "", fmt.Errorf("mailbox inventory unavailable")
+		}
+		existing, err := reader.MailboxState(ctx, req.LocalPart+"@"+req.Domain)
+		if err != nil || existing.Exists {
+			return "", fmt.Errorf("mailbox absence could not be confirmed")
+		}
+	}
 	if err := e.mailcow.AddMailbox(ctx, mailcow.AddMailboxRequest{
 		LocalPart: req.LocalPart, Domain: req.Domain, Name: req.Name, Password: req.Password, Quota: req.QuotaMB, Active: active,
 	}); err != nil {
-		return "", fmt.Errorf("mailcow add mailbox: %w", err)
+		return "", fmt.Errorf("mailbox creation failed")
 	}
 	return fmt.Sprintf("mailbox %s@%s created", req.LocalPart, req.Domain), nil
 }
@@ -339,10 +350,11 @@ func (e *Executor) mailcowEditMailbox(ctx context.Context, payload json.RawMessa
 		return "", err
 	}
 	var req struct {
-		Mailbox string `json:"mailbox"`
-		Name    string `json:"name"`
-		QuotaMB *int   `json:"quota_mb"`
-		Active  *bool  `json:"active"`
+		Password string `json:"password"`
+		Mailbox  string `json:"mailbox"`
+		Name     string `json:"name"`
+		QuotaMB  *int   `json:"quota_mb"`
+		Active   *bool  `json:"active"`
 	}
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
@@ -351,6 +363,12 @@ func (e *Executor) mailcowEditMailbox(ctx context.Context, payload json.RawMessa
 		return "", err
 	}
 	attr := map[string]any{}
+	if req.Password != "" {
+		if len(req.Password) < 8 || len(req.Password) > 1024 || strings.ContainsRune(req.Password, 0) {
+			return "", fmt.Errorf("invalid mailbox password")
+		}
+		attr["password"], attr["password2"] = req.Password, req.Password
+	}
 	if req.Name != "" {
 		attr["name"] = req.Name
 	}
@@ -370,6 +388,9 @@ func (e *Executor) mailcowEditMailbox(ctx context.Context, payload json.RawMessa
 		return "no changes", nil
 	}
 	if err := e.mailcow.EditMailbox(ctx, mailcow.EditMailboxRequest{Items: []string{req.Mailbox}, Attr: attr}); err != nil {
+		if req.Password != "" {
+			return "", fmt.Errorf("mailbox password reset failed")
+		}
 		return "", fmt.Errorf("mailcow edit mailbox: %w", err)
 	}
 	return fmt.Sprintf("mailbox %s updated", req.Mailbox), nil
@@ -396,9 +417,11 @@ func (e *Executor) mailcowDeleteMailbox(ctx context.Context, payload json.RawMes
 
 func (e *Executor) mailcowSyncAliases(ctx context.Context, payload json.RawMessage) (string, error) {
 	var req struct {
-		Domain  string         `json:"domain"`
-		Managed map[string]int `json:"managed_aliases"`
-		Aliases []struct {
+		RecreateOnly   bool           `json:"recreate_only"`
+		RecreateSource string         `json:"recreate_source"`
+		Domain         string         `json:"domain"`
+		Managed        map[string]int `json:"managed_aliases"`
+		Aliases        []struct {
 			Source      string `json:"source"`
 			Destination string `json:"destination"`
 			Active      bool   `json:"active"`
@@ -431,6 +454,23 @@ func (e *Executor) mailcowSyncAliases(ctx context.Context, payload json.RawMessa
 	current, err := e.mailcow.GetAliases(ctx, req.Domain)
 	if err != nil {
 		return "", err
+	}
+	if req.RecreateOnly {
+		want, ok := desired[req.RecreateSource]
+		if !ok || req.Managed[req.RecreateSource] <= 0 || !addressInDomain(req.RecreateSource, req.Domain, true) {
+			return "", fmt.Errorf("alias is outside the managed reservation")
+		}
+		for _, alias := range current {
+			if strings.EqualFold(alias.Address, req.RecreateSource) {
+				return "", fmt.Errorf("alias already exists")
+			}
+		}
+		id, err := e.mailcow.AddAlias(ctx, want)
+		if err != nil || id <= 0 {
+			return "", fmt.Errorf("alias creation could not be confirmed")
+		}
+		output, err := json.Marshal(map[string]any{"managed_aliases": map[string]int{req.RecreateSource: id}})
+		return string(output), err
 	}
 	_, dmsManaged := e.mailcow.(*dmsBackend)
 	existing := make(map[string]mailcow.Alias)

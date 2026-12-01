@@ -23,6 +23,7 @@ type containerInput struct {
 	Memory        int              `json:"memory_mb"`
 	PIDs          int              `json:"pids_limit"`
 	Sites         []siteDeployment `json:"sites"`
+	RecreateOnly  bool             `json:"recreate_only"`
 	SiteID        int64            `json:"site_id"`
 	HasPanelSites bool             `json:"has_panel_sites"`
 	Retry         bool             `json:"retry"`

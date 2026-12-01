@@ -14,6 +14,8 @@
 - [x] Install and upgrade guides, production overlay, secret generator and doctor.
 - [x] CI formatting, vet, race tests, frontend lint/test/build, logical schema parity and disposable Compose restore workflow.
 
+- [x] Opt-in and on-demand recreation of missing managed resources with throttling, alerts, auditing and password resets.
+
 ## Operator acceptance
 
 - [ ] Run the production guide with the systemd agent on Debian or Ubuntu and validate host firewall, SFTP, quotas and public HTTPS.
@@ -27,7 +29,8 @@
 
 ## Open engineering work
 
-- [ ] Temporary PostgreSQL cleanup access, general database credential rotation and table-level PostgreSQL ACL drift.
+- [x] Agent-mediated PostgreSQL cleanup windows for hard-blocked databases.
+- [ ] General database credential rotation and table-level PostgreSQL ACL drift.
 - [ ] Certificate status and automated SMTP delivery probes.
 - [x] Stripe Checkout, Customer Portal, subscription lifecycle and billing enforcement.
 - [ ] Stripe metered usage and HostKit-generated invoices.

@@ -607,8 +607,9 @@ func mysqlCreateUserSQL(username, password string, remoteHosts ...string) (strin
 
 func (e *Executor) mysqlCreateDatabase(payload json.RawMessage) (string, error) {
 	var req struct {
-		DBName      string `json:"db_name"`
-		SizeLimitMB int    `json:"size_limit_mb"`
+		RecreateOnly bool   `json:"recreate_only"`
+		DBName       string `json:"db_name"`
+		SizeLimitMB  int    `json:"size_limit_mb"`
 	}
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
@@ -616,7 +617,17 @@ func (e *Executor) mysqlCreateDatabase(payload json.RawMessage) (string, error) 
 	if err := validateDBName(req.DBName); err != nil {
 		return "", err
 	}
-	_, err := e.mysqlExec(fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;", req.DBName))
+	ifNotExists := " IF NOT EXISTS"
+	if req.RecreateOnly {
+		// MySQL can retain database ACLs after a database is dropped.
+		// Creating the name would make these grants effective again.
+		acl, err := e.mysqlExec("SELECT EXISTS(SELECT 1 FROM mysql.db WHERE BINARY '" + req.DBName + "' LIKE BINARY Db);")
+		if err != nil || strings.TrimSpace(acl) != "0" {
+			return "", fmt.Errorf("MySQL database recreation requires a clean grant inventory")
+		}
+		ifNotExists = ""
+	}
+	_, err := e.mysqlExec(fmt.Sprintf("CREATE DATABASE%s `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;", ifNotExists, req.DBName))
 	if err != nil {
 		return "", err
 	}
@@ -642,9 +653,11 @@ func (e *Executor) mysqlDropDatabase(payload json.RawMessage) (string, error) {
 
 func (e *Executor) mysqlCreateUser(payload json.RawMessage) (string, error) {
 	var req struct {
-		Username    string   `json:"username"`
-		Password    string   `json:"password"`
-		RemoteCIDRs []string `json:"remote_cidrs"`
+		RecreateOnly bool     `json:"recreate_only"`
+		RecreateHost string   `json:"recreate_host"`
+		Username     string   `json:"username"`
+		Password     string   `json:"password"`
+		RemoteCIDRs  []string `json:"remote_cidrs"`
 	}
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
@@ -652,6 +665,21 @@ func (e *Executor) mysqlCreateUser(payload json.RawMessage) (string, error) {
 	hosts, err := mysqlRemoteHosts(req.RemoteCIDRs)
 	if err != nil {
 		return "", err
+	}
+	if req.RecreateOnly {
+		account, remote, err := mysqlRecreationAccount(req.Username, req.RecreateHost, hosts)
+		if err != nil || !validMySQLPassword(req.Password) {
+			return "", fmt.Errorf("invalid locked MySQL account reservation")
+		}
+		tls := ""
+		if remote {
+			tls = " REQUIRE SSL"
+		}
+		statement := "SET SESSION sql_mode = '';\nCREATE USER " + account + " IDENTIFIED BY '" + mysqlEscapes.Replace(req.Password) + "'" + tls + " ACCOUNT LOCK;"
+		if _, err := e.mysqlExec(statement); err != nil {
+			return "", fmt.Errorf("locked MySQL account creation failed")
+		}
+		return "locked MySQL account confirmed", nil
 	}
 	sql, err := mysqlCreateUserSQL(req.Username, req.Password, hosts...)
 	if err != nil {
@@ -688,10 +716,13 @@ func mysqlGrantDatabase(name string) string {
 
 func (e *Executor) mysqlGrant(payload json.RawMessage) (string, error) {
 	var req struct {
-		DBName    string `json:"db_name"`
-		Username  string `json:"username"`
-		Privilege string `json:"privilege"`
-		OverQuota bool   `json:"over_quota"`
+		RecreateOnly bool     `json:"recreate_only"`
+		RecreateHost string   `json:"recreate_host"`
+		RemoteCIDRs  []string `json:"remote_cidrs"`
+		DBName       string   `json:"db_name"`
+		Username     string   `json:"username"`
+		Privilege    string   `json:"privilege"`
+		OverQuota    bool     `json:"over_quota"`
 	}
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
@@ -710,7 +741,17 @@ func (e *Executor) mysqlGrant(payload json.RawMessage) (string, error) {
 			return "grant recorded while database is over quota", nil
 		}
 	}
-	account, err := e.mysqlManagedAccounts(req.Username)
+	var account string
+	var err error
+	if req.RecreateOnly {
+		hosts, hostErr := mysqlRemoteHosts(req.RemoteCIDRs)
+		if hostErr != nil {
+			return "", hostErr
+		}
+		account, _, err = mysqlRecreationAccount(req.Username, req.RecreateHost, hosts)
+	} else {
+		account, err = e.mysqlManagedAccounts(req.Username)
+	}
 	if err != nil {
 		return "", err
 	}

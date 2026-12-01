@@ -122,7 +122,7 @@ All mutating infrastructure actions must execute as async jobs through the agent
 - Client compose updates must preserve valid YAML and only modify managed sections
 - Traefik routing labels must be generated deterministically from hostnames validated by the API and revalidated by the agent
 - The agent allowlists MySQL database and account names and sends statements to the MySQL client on stdin
-- Customer MySQL and PostgreSQL use a private Docker network, separate administration credentials, and tenant-prefixed identities. The tenant database count cap spans both engines and is enforced atomically. Provisioning status follows agent confirmation. MySQL supports opt-in TLS remote allowlists and usage-based privilege restrictions. PostgreSQL enforces size limits by revoking tenant CONNECT, disconnecting existing tenant sessions, and setting the database read-only by default until recovery.
+- Customer MySQL and PostgreSQL use a private Docker network, separate administration credentials, and tenant-prefixed identities. The tenant database count cap spans both engines and is enforced atomically. Provisioning status follows agent confirmation. MySQL supports opt-in TLS remote allowlists and usage-based privilege restrictions. PostgreSQL enforces size limits by revoking tenant CONNECT, disconnecting existing tenant sessions, and setting the database read-only by default until recovery. An admin or the owning customer can open an audited cleanup window for agent-mediated table listing, truncation, dropping, and vacuuming while customer connections remain blocked.
 - Expose public process liveness and sanitized backend readiness. Serve metrics on separate listeners and protect the operations console with admin authentication and MFA.
 - Operations must be idempotent (safe to retry)
 - Failed operations must return structured errors and avoid partial silent failure
@@ -246,3 +246,7 @@ The production Compose overlay uses the matching Linux systemd agent on a privat
 ### Managed site networking and agent transport
 
 Generated websites use dedicated site edge and internal DB bridges. Only matching Nginx and PHP-FPM services share the site FastCGI socket. The production API and agent use TLS 1.3 with client authentication, scoped signed requests, and responses signed over the request ID, status and body. Production customer database administration verifies server certificates and endpoint identities.
+
+### Missing resource recreation
+
+Recreation is off by default and supports report-only and per-class automatic enrollment. An administrator can request recreation of a selected drift item. The worker verifies fresh absence against current tenant reservations and enforces an hourly per-tenant limit and a missing-entry circuit breaker. Successful confirmation resolves the drift with reason `recreated`. Recreated databases and mailboxes are empty, database logins are locked, and affected credentials require a customer reset. See [operations](docs/OPERATIONS.md#recreate-missing-resources).
