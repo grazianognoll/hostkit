@@ -1,0 +1,54 @@
+#!/bin/sh
+set -eu
+umask 022
+state=/etc/hostkit-sftp
+status=/run/hostkit-sftp/loaded
+config=/etc/ssh/hostkit_sshd_config
+pidfile=/run/sshd.pid
+rm -f "$status"
+mkdir -p /run/sshd
+if [ ! -s /var/lib/hostkit-sftp/ssh_host_ed25519_key ]; then
+    ssh-keygen -q -t ed25519 -N '' -f /var/lib/hostkit-sftp/ssh_host_ed25519_key
+fi
+/usr/sbin/sshd -t -f "$config"
+/usr/sbin/sshd -D -e -f "$config" &
+sshd=$!
+trap 'kill -TERM "$sshd"; wait "$sshd" || true; rm -f "$status"; exit' INT TERM
+wait_for_listener() {
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        if [ "$(cat "$pidfile" 2>/dev/null || true)" = "$sshd" ]; then
+            return 0
+        fi
+        sleep 0.1
+    done
+    return 1
+}
+wait_for_listener
+loaded=invalid
+while kill -0 "$sshd" 2>/dev/null; do
+    current=$(readlink "$state/current" || true)
+    if [ "$current" != "$loaded" ]; then
+        rm -f "$status"
+        if /usr/sbin/sshd -t -f "$config"; then
+            rm -f "$pidfile"
+            kill -HUP "$sshd"
+            wait_for_listener
+            loaded=$current
+        fi
+    fi
+    if [ "$current" = "$loaded" ]; then
+        if [ -f "$state/$loaded/revoked" ]; then
+            while IFS= read -r uid; do
+                case "$uid" in ""|*[!0-9]*) exit 1 ;; esac
+                [ "$uid" -ge 20000 ] && [ "$uid" -ne 65534 ] || exit 1
+                pkill -KILL -u "$uid" || test "$?" -eq 1
+            done < "$state/$loaded/revoked"
+        fi
+        printf '%s\n' "$loaded" > "$status.next"
+        mv -f "$status.next" "$status"
+    fi
+    # The timeout also refreshes health and covers a rename between watches.
+    inotifywait -qq -t 2 -e moved_to "$state" || true
+done
+rm -f "$status"
+wait "$sshd"

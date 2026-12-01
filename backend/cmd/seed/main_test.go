@@ -39,6 +39,12 @@ func TestSeedAdminFromEnvironment(t *testing.T) {
 	if err := seedAdmin(context.Background(), db, "sqlite", "admin", hash); err != nil {
 		t.Fatal(err)
 	}
+	if err := seedAdminWithOptions(t.Context(), db, "sqlite", "client", hash, true); err == nil {
+		t.Fatal("idempotent seed accepted a non-admin username")
+	}
+	if err := seedAdminWithOptions(t.Context(), db, "sqlite", "admin", "different", true); err != nil {
+		t.Fatal(err)
+	}
 	var stored string
 	if err := db.QueryRow(`SELECT password_hash FROM users WHERE username='admin' AND tenant_id IS NULL`).Scan(&stored); err != nil || stored != hash {
 		t.Fatalf("unexpected stored hash or error: %v", err)

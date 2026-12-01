@@ -2,6 +2,10 @@
 set -eu
 cd "$(dirname "$0")/.."
 umask 077
+case "${1:-}" in
+    ""|--standalone) ;;
+    *) echo "Usage: $0 [--standalone]" >&2; exit 2 ;;
+esac
 if [ -e .env ] || [ -L .env ]; then
     echo '.env already exists' >&2
     exit 1
@@ -18,6 +22,9 @@ while IFS= read -r line || [ -n "$line" ]; do
         *) printf '%s\n' "$line" ;;
     esac
 done < .env.example > "$temp"
+if [ "${1:-}" = --standalone ]; then
+    printf '\nHOSTKIT_HOST_MODE=container\n' >> "$temp"
+fi
 # A hard link publishes the completed file atomically and fails if another writer won.
 ln -- "$temp" .env
 echo 'Created .env with mode 0600. Set the deployment-specific options before starting.'

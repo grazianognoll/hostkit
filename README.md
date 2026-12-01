@@ -5,7 +5,7 @@ HostKit is a multi-tenant hosting panel with a Go API, a Next.js frontend, and a
 ## Features
 
 - Tenant provisioning, service suspension, scoped admin and client tools, and default-required admin MFA.
-- SFTP chroots on a configured Linux host, hard filesystem quotas for production readiness, and static, PHP and Node.js hosting with tenant-wide runtime budgets and per-service caps.
+- SFTP chroots and hard filesystem limits in systemd and Compose-only deployments, and static, PHP and Node.js hosting with tenant-wide runtime budgets and per-service caps.
 - Recurring DNS ownership verification, website lifecycle and redirects, and Traefik routing and ACME on a configured edge. [Website hosting](docs/WEBSITES.md)
 - Credential revocation on password reset, recent sign-in for factor changes, and guarded tenant job webhooks. [Security upgrade](docs/RUNBOOK.md#credential-and-webhook-security-upgrade)
 - Managed MySQL and PostgreSQL databases, users, grants, usage, size limit enforcement, and agent-mediated PostgreSQL quota cleanup. [Databases](docs/DATABASES.md)
@@ -25,3 +25,5 @@ Use `make lint`, `make test`, `make test-integration` and `make dev`. Run `make 
 ## Production
 
 Use the [Debian/Ubuntu installation guide](docs/INSTALL.md) to set up the root systemd agent, production Compose overlay, ingress, data stores and monitoring. The production agent channel uses TLS 1.3 mutual authentication and signed responses. The agent verifies customer MySQL and PostgreSQL server identities. Follow the [upgrade and rollback guide](docs/UPGRADE.md) for version changes.
+
+For a Docker-only installation with a dedicated SFTP service, use the [Compose-only install](docs/INSTALL.md#compose-only-install). Generate standalone configuration with `scripts/gen-env.sh --standalone`, set `HOSTKIT_ACME_EMAIL` in `.env`, and start the stack with `make compose-standalone`. Run `make doctor` to confirm SFTP health and whether loop limits or measurement are active.

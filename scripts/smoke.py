@@ -17,8 +17,10 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
-COMPOSE = ["docker", "compose", "-p", os.getenv("HOSTKIT_SMOKE_PROJECT", "hostkitsmoke"),
-           "-f", "docker-compose.yml", "-f", "deploy/compose.smoke.yml"]
+STANDALONE = os.getenv("HOSTKIT_SMOKE_STANDALONE") == "1"
+COMPOSE = ["docker", "compose", "-p", os.getenv("HOSTKIT_SMOKE_PROJECT", "hostkitsmoke")]
+for compose_file in os.getenv("COMPOSE_FILE", "docker-compose.yml:deploy/compose.smoke.yml").split(":"):
+    COMPOSE += ["-f", compose_file]
 BASE = os.getenv("HOSTKIT_SMOKE_URL", "http://localhost:3000")
 ORIGIN = "http://localhost:3000"
 
@@ -71,11 +73,12 @@ def totp(secret):
     return f"{(int.from_bytes(mac[offset:offset+4], 'big') & 0x7fffffff) % 1000000:06d}"
 
 
-def container(service, *args, stdin=None, env=None):
+def container(service, *args, stdin=None, env=None, check=True):
     variables = [flag for key in (env or {}) for flag in ("-e", key)]
-    return subprocess.run(COMPOSE + ["exec", "-T", *variables, service, *args], input=stdin,
-                          cwd=ROOT, env={**os.environ, **(env or {})}, stdout=subprocess.PIPE,
-                          timeout=60, check=True).stdout
+    result = subprocess.run(COMPOSE + ["exec", "-T", *variables, service, *args], input=stdin,
+                            cwd=ROOT, env={**os.environ, **(env or {})}, stdout=subprocess.PIPE,
+                            stderr=None if check else subprocess.PIPE, timeout=60, check=check)
+    return result.stdout if check else result
 
 
 def main():
@@ -85,9 +88,13 @@ def main():
             if line.startswith(name + "="))
 
     password = setting("HOSTKIT_ADMIN_PASSWORD")
-    print("Skipping host useradd, kernel quotas, sshd and ACME. The disposable agent keeps signed scope checks enabled.", flush=True)
-    for path in ("/healthz", "/readyz"):
-        API(os.getenv("HOSTKIT_SMOKE_API_URL", "http://127.0.0.1:8080")).request(path)
+    if not STANDALONE:
+        print("The disposable development agent runs without host accounts, quotas, sshd or ACME.", flush=True)
+    health = API(os.getenv("HOSTKIT_SMOKE_API_URL", "http://127.0.0.1:8080"))
+    health.request("/healthz")
+    readiness = health.request("/readyz")
+    if STANDALONE and (readiness["host_mode"] != "container" or readiness["checks"]["sftp"] != "ok"):
+        raise RuntimeError("standalone readiness did not report healthy SFTP")
     admin = API()
     login = {"username": "admin", "password": password}
     admin.request("/api/admin/plans", 401)
@@ -100,6 +107,9 @@ def main():
     admin.request("/api/auth/login", 401, "POST", login)
     admin.csrf = admin.request("/api/auth/login", method="POST",
                                body={**login, "totp_code": totp(factor["secret"])})["csrf_token"]
+    if STANDALONE:
+        admin.request("/api/admin/plans/1", 200, "PUT",
+                      {"name": "Default", "slug": "default", "limits": {"max_disk_mb": 32}})
     tenant_password = secrets.token_hex(24)
     tenant_name = "ci-smoke"
     created = admin.request("/api/admin/tenants", 202, "POST",
@@ -124,6 +134,8 @@ def main():
     if admin.request(tenant_path)["Status"] != "active":
         raise RuntimeError("tenant did not reach active status")
     plan_body = {"name": "Smoke plan", "slug": "ci-smoke-plan", "limits": {"max_sites": 4}}
+    if STANDALONE:
+        plan_body["limits"]["max_disk_mb"] = 32
     admin.request("/api/admin/plans", 400, "POST", {**plan_body, "slug": "../invalid"})
     plan = admin.request("/api/admin/plans", 201, "POST", plan_body)
     plan_path = f"/api/admin/plans/{plan['id']}"
@@ -148,7 +160,15 @@ def main():
     site_path = f"/api/me/sites/{site['ID']}"
     try:
         client.poll("me", client.request(site_path + "/deploy", 202, "POST")["job_id"])
-        home = f"{os.getenv('HOSTKIT_SMOKE_CLIENTS_ROOT', '/srv/clients')}/{system_id}"
+        if STANDALONE:
+            from smoke_standalone_sftp import verify_sftp
+            other = admin.request("/api/admin/tenants", 202, "POST",
+                                  {"client_name": "ci-other", "password": secrets.token_hex(24)})
+            admin.poll("admin", other["job_id"])
+            verify_sftp(admin, client, tenant_id, system_id, other["tenant"]["SystemID"],
+                        readiness, container)
+        root = os.getenv("HOSTKIT_CLIENTS_ROOT" if STANDALONE else "HOSTKIT_SMOKE_CLIENTS_ROOT", "/srv/clients")
+        home = f"{root}/{system_id}"
         index = f"{home}/sites/{site['ID']}/public/index.html"
         fixture = b"hostkit-restic-round-trip\n"
         container("agent", "tee", "--", index, stdin=fixture)

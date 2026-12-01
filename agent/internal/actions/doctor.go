@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -56,7 +57,13 @@ func (e *Executor) prerequisites(ctx context.Context, payload json.RawMessage) (
 	if err := e.checkRestic(ctx); err != nil {
 		result["restic"] = err.Error()
 	}
+	result["host_mode"] = HostMode()
 	result["quota"] = e.checkQuotaMount(ctx)
+	if containerMode() {
+		for name, status := range e.containerReadiness() {
+			result[name] = status
+		}
+	}
 	result["backup_targets"] = "not_configured"
 	if root := os.Getenv("BACKUP_ROOT"); root != "" {
 		result["backup_targets"] = "ok"
@@ -76,6 +83,12 @@ func (e *Executor) prerequisites(ctx context.Context, payload json.RawMessage) (
 }
 
 func (e *Executor) checkQuotaMount(ctx context.Context) string {
+	if containerMode() {
+		if e.loops != nil && e.loops.status == "ok" {
+			return "ok"
+		}
+		return "measurement_only"
+	}
 	backend, err := configuredQuota()
 	if err != nil {
 		return err.Error()
@@ -115,4 +128,30 @@ func (e *Executor) checkQuotaMount(ctx context.Context) string {
 		}
 	}
 	return "ok"
+}
+
+func (e *Executor) containerReadiness() map[string]string {
+	result := map[string]string{
+		"host_mode": HostMode(), "quota_backend": "measure", "quota": "measurement_only",
+		"mount_propagation": "false", "sftp": "unavailable",
+	}
+	if e.loops != nil {
+		result["mount_propagation"] = strconv.FormatBool(e.loops.propagation)
+		if e.loops.unavailable > 0 {
+			result["volumes_unavailable_at_startup"] = strconv.Itoa(e.loops.unavailable)
+		}
+		if e.loops.status == "ok" {
+			result["quota"], result["quota_backend"] = "ok", "loop"
+		} else {
+			result["quota_detail"] = e.loops.status
+		}
+	}
+	if root, err := sftpRoot(); err == nil {
+		defer root.Close()
+		version, err := currentSFTPGeneration(root)
+		if err == nil && sftpHealthy(version) {
+			result["sftp"] = "ok"
+		}
+	}
+	return result
 }

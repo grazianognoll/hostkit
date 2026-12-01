@@ -118,3 +118,62 @@ Preserve the agent's root-controlled tenant state, service environments, and Tra
 ## Fresh-install smoke on macOS
 
 Docker Desktop's virtiofs host bind mounts can return `EIO` when restic reads the tenant filesystem. Run `scripts/smoke-dind.sh` from the checkout to run the CI fresh-install flow in a disposable privileged `docker:dind` container. The script streams the checkout into the container, generates fresh secrets, and runs Compose, doctor and `scripts/smoke.py` against its inner Docker daemon. Tenant files and restic repositories stay on the Linux side. The script removes its containers and volumes on exit. It requires a running Docker daemon with privileged containers enabled.
+
+## Compose-only install
+
+Use Docker Engine **28.0 or later** and Docker Compose **2.24.4 or later** on a dedicated Debian or Ubuntu Docker host. The Engine baseline includes the fix for localhost-published ports being reachable from the same network segment. The standalone overlay builds the panel, API, agent and SFTP images, migrates the control PostgreSQL database, and seeds the initial administrator. It also starts the customer PostgreSQL and MySQL services. The agent includes restic and uses a persistent local repository volume by default. This deployment runs without systemd, host Unix tenant users, host sshd configuration or host user/project quotas. [Docker loopback publishing](https://docs.docker.com/engine/network/port-publishing/#publishing-ports) · [Compose file overrides](https://docs.docker.com/reference/compose-file/merge/#replace-value)
+
+Run these commands from the checkout.
+
+```sh
+scripts/gen-env.sh --standalone
+# Set HOSTKIT_ACME_EMAIL in .env and set other options before first boot.
+make compose-standalone
+make doctor
+```
+
+The helper creates the external `hostkit-edge` network, attempts shared-mount setup and starts the stack. The base file already includes Traefik and its read-only Docker API proxy. The local panel listens on `http://localhost:3000` and the API on `127.0.0.1:8080`. Sign in as `admin` using `HOSTKIT_ADMIN_PASSWORD` once, then enroll MFA. Restarting the API preserves an existing administrator password and status. SFTP listens on TCP `2222` by default. Change the published port with `HOSTKIT_SFTP_PORT`. Connect with `sftp -P 2222 <tenant-system-id>@<host>` using the password or public key configured in the panel.
+
+To start without mount privileges, set `HOSTKIT_QUOTA_BACKEND=measure` in `.env` and use the helper, or run the two-file configuration directly.
+
+```sh
+docker network inspect hostkit-edge >/dev/null 2>&1 || docker network create hostkit-edge
+docker compose -f docker-compose.yml -f docker-compose.standalone.yml up -d --build --wait
+docker compose -f docker-compose.yml -f docker-compose.standalone.yml exec -T backend hostkit-doctor
+```
+
+### Loop disk limits
+
+`loop` is the default for container mode. Use a dedicated root-owned `HOSTKIT_CLIENTS_ROOT` directory (default `/srv/clients`) on the Docker Engine host. Export the path if calling the mount helper directly. The helper runs `scripts/prepare-standalone-mount.sh` on the Linux Docker host, via root or non-interactive sudo. It creates a bind mount if needed and marks it recursively shared. To prepare it yourself, run `sudo env CLIENTS_ROOT=/srv/clients scripts/prepare-standalone-mount.sh`. Reestablish shared propagation after a host reboot before starting the stack. A dedicated filesystem already mounted at that path can also be made recursively shared.
+
+When the host exposes the required nodes, the helper adds `deploy/compose.standalone-loop.yml` and a generated overlay mapping the available devices from `/dev/loop0` through `/dev/loop15`. The agent gets `SYS_ADMIN`, `/dev/loop-control` and that device range. The supplied loop overlay relaxes seccomp and AppArmor for the agent so it can mount and resize ext4. Operators can replace those settings with local profiles that permit the needed mount and loop operations. SFTP never gets these capabilities or a Docker socket. The agent uses an `rshared` bind and SFTP and loop-backed site binds consume it with `rslave`.
+
+The agent preallocates one ext4 image per tenant with `fallocate` in `HOSTKIT_VOLUME_ROOT` (default `/var/lib/hostkit/volumes` inside the agent, backed by the `tenant-volumes` Docker volume), then attaches and mounts it at the tenant home. Set `HOSTKIT_VOLUME_STORAGE` to an absolute host path to keep images on a dedicated filesystem. Leave room for ext4 metadata and the initially provisioned capacity of every tenant. Loop limits range from 16 MiB to 1 TiB. Increases grow the mounted filesystem. Reductions and migration of a nonempty measured home require a maintenance window, backup and restore into a newly sized filesystem. Set `HOSTKIT_LOOP_SPARSE=1` only in disposable development, since sparse backing files can exhaust host storage before they reach their advertised limits. Docker's driver-specific on-disk `size` support depends on the storage driver and backing filesystem, such as overlay on XFS with `pquota`. The ext4 image makes the limit independent of Docker's volume sizing support.
+
+Doctor reports `loop` or `measure`, shared propagation and SFTP readiness. When the loop probe fails, new tenants use the measurement policy. It blocks panel site creation and agent deployments at the tenant limit. SFTP and application writes can still use available disk space. Existing loop data stays on the image and requests for it fail until the image is mounted. If loop devices are exhausted during provisioning, free a device, extend the controlled mapping, or move the tenant before retrying. Keep images and the SFTP state and host-key volumes across container replacement. Account deletion revokes SFTP and removes its credentials while retaining tenant storage for the operator. Stop affected site and SFTP containers and unmount retained homes before removing their backing images or destroying the stack with `down -v`.
+
+Docker Desktop runs the daemon in a Linux VM. Use a daemon-native data directory for testing so chroot ownership and site bind paths agree. If `/srv/clients` is unavailable, this is one way to locate a named volume inside the VM for a disposable measurement-mode run.
+
+```sh
+docker volume create hostkit-clients-dev
+export HOSTKIT_CLIENTS_ROOT="$(docker volume inspect hostkit-clients-dev --format '{{.Mountpoint}}')"
+export HOSTKIT_QUOTA_BACKEND=measure
+make compose-standalone
+```
+
+Bind propagation and loop devices vary by Desktop version and mount location. Use a Linux Docker Engine host for production hard limits. [Docker bind mounts and propagation](https://docs.docker.com/engine/storage/bind-mounts/#configure-bind-propagation)
+
+### Public edge, backups and mail
+
+Set `HOSTKIT_PANEL_HOST=panel.example.com` and `HOSTKIT_ACME_EMAIL` in `.env`, then launch with `HOSTKIT_STANDALONE_EDGE=1 make compose-standalone`. The file list is `docker-compose.yml`, `docker-compose.standalone.yml`, the optional loop/device overlays, then `deploy/compose.standalone-edge.yml`. The last overlay connects the panel to Traefik, enables secure cookies and removes the direct API and frontend port bindings. Configure hostname DNS, firewall ports 80/443 and the selected SFTP port, and verify the Let's Encrypt certificate externally. Keep the agent and database ports private. The standalone defaults use signed agent HTTP over a private bridge and customer database connections without verified server identity. Use the systemd deployment when you require the shipped agent mTLS and verified database TLS setup. The agent has read-write access to the raw Docker socket for scoped site deployment, network management and operations such as DMS. Treat the agent as host-trusted. Traefik retains its filtered proxy, and SFTP and the frontend have no socket access.
+
+For off-host restic backups configure `BACKUP_S3_*` and escrow the keys as described in the backup guide. Verify an actual off-host restore. Public DNS, ACME, SMTP delivery and PTR, Cloudflare permissions, S3 and firewall rules require deployment-specific verification. [Backup operations](BACKUP.md)
+
+For external Mailcow set `HOSTKIT_MAIL_BACKEND=mailcow`, `HOSTKIT_MAIL_HOST`, `MAILCOW_URL` and `MAILCOW_API_KEY`. For Docker Mailserver, set `HOSTKIT_MAIL_BACKEND=docker-mailserver`, `HOSTKIT_MAIL_HOST`, `HOSTKIT_DMS_POSTMASTER` and the TLS and storage options. Start the mail project separately and run the standalone helper again. The helper adds `deploy/compose.standalone-mail.yml`, which shares the config, mail data and import paths with the agent.
+
+```sh
+docker compose --env-file .env -p hostkit-mail -f deploy/docker-mailserver/compose.yml up -d --build
+make compose-standalone
+```
+
+Docker Mailserver publishes SMTP 25, submission 587 and IMAPS 993 by default. Persist its mail data, state and config and provide the certificates through its TLS volume. Configure MX, SPF, DKIM, DMARC, PTR and provider SMTP rules on the real host. [Mail setup and verification](EMAIL.md)

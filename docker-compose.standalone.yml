@@ -1,0 +1,111 @@
+# Apply after docker-compose.yml with Compose v2.24.4+.
+services:
+  agent:
+    build:
+      context: .
+      dockerfile: deploy/agent-standalone.Dockerfile
+    working_dir: /tmp
+    command: ["hostkit-agent"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp:mode=1777]
+    environment:
+      HOSTKIT_HOST_MODE: "${HOSTKIT_HOST_MODE:-container}"
+      HOSTKIT_QUOTA_BACKEND: "${HOSTKIT_QUOTA_BACKEND:-loop}"
+      HOSTKIT_VOLUME_ROOT: "${HOSTKIT_VOLUME_ROOT:-/var/lib/hostkit/volumes}"
+      HOSTKIT_LOOP_SPARSE: "${HOSTKIT_LOOP_SPARSE:-0}"
+      BACKUP_ROOT: /var/lib/hostkit-backups
+      BACKUP_DB_IMPORT_CREDENTIALS: /var/lib/hostkit-backups/import
+      BACKUP_S3_ENDPOINT: "${BACKUP_S3_ENDPOINT:-}"
+      BACKUP_S3_BUCKET: "${BACKUP_S3_BUCKET:-}"
+      BACKUP_S3_REGION: "${BACKUP_S3_REGION:-}"
+      BACKUP_S3_ACCESS_KEY: "${BACKUP_S3_ACCESS_KEY:-}"
+      BACKUP_S3_SECRET_KEY: "${BACKUP_S3_SECRET_KEY:-}"
+      BACKUP_S3_PREFIX: "${BACKUP_S3_PREFIX:-}"
+      CLIENTS_ROOT: "${HOSTKIT_CLIENTS_ROOT:-/srv/clients}"
+    networks: !override
+      agent-control:
+      agent-egress:
+      db:
+        ipv4_address: 172.30.0.2
+      db-admin:
+        ipv4_address: 172.31.250.2
+    depends_on:
+      sftp:
+        condition: service_healthy
+    volumes: !override
+      - /var/run/docker.sock:/var/run/docker.sock
+      - "${HOSTKIT_CLIENTS_ROOT:-/srv/clients}:${HOSTKIT_CLIENTS_ROOT:-/srv/clients}"
+      - sftp-state:/etc/hostkit-sftp
+      - sftp-status:/run/hostkit-sftp:ro
+      - "${HOSTKIT_VOLUME_STORAGE:-tenant-volumes}:${HOSTKIT_VOLUME_ROOT:-/var/lib/hostkit/volumes}"
+      - standalone-backups:/var/lib/hostkit-backups
+
+  sftp:
+    build: ./deploy/sftp
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETUID, SETGID, SYS_CHROOT, NET_BIND_SERVICE, KILL]
+    security_opt: [no-new-privileges:true]
+    networks: [sftp-ingress]
+    tmpfs: [/run:mode=0755, /tmp:mode=1777]
+    ports:
+      - "${HOSTKIT_SFTP_PORT:-2222}:22"
+    volumes:
+      - "${HOSTKIT_CLIENTS_ROOT:-/srv/clients}:${HOSTKIT_CLIENTS_ROOT:-/srv/clients}"
+      - sftp-state:/etc/hostkit-sftp:ro
+      - sftp-status:/run/hostkit-sftp
+      - sftp-host-keys:/var/lib/hostkit-sftp
+    healthcheck:
+      test: [CMD, /usr/local/bin/hostkit-sftp-health]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  backend:
+    build:
+      context: .
+      dockerfile: deploy/backend.Dockerfile
+    image: hostkit-standalone-backend:local
+    working_dir: /srv/hostkit
+    command: ["/usr/local/bin/hostkit-compose-backend"]
+    restart: unless-stopped
+    environment:
+      HOSTKIT_HOST_MODE: "${HOSTKIT_HOST_MODE:-container}"
+      HOSTKIT_BACKUPS_ENABLED: "${HOSTKIT_BACKUPS_ENABLED:-1}"
+      CLIENTS_ROOT: "${HOSTKIT_CLIENTS_ROOT:-/srv/clients}"
+      COOKIE_INSECURE: "${HOSTKIT_STANDALONE_COOKIE_INSECURE:-1}"
+      WEBAUTHN_RPID: "${HOSTKIT_PANEL_HOST:-localhost}"
+      WEBAUTHN_ORIGIN: "${HOSTKIT_PANEL_ORIGIN:-http://localhost:3000}"
+    networks: [default, agent-control]
+    volumes: !reset []
+
+  frontend:
+    build:
+      context: .
+      dockerfile: deploy/frontend.Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE: "${HOSTKIT_PANEL_ORIGIN:-http://localhost:3000}"
+        HOSTKIT_API_UPSTREAM: http://backend:8080
+    image: hostkit-standalone-frontend:local
+    working_dir: /app
+    command: ["npm", "start", "--", "--hostname", "0.0.0.0"]
+    restart: unless-stopped
+    volumes: !reset []
+
+networks:
+  agent-control:
+    internal: true
+  agent-egress:
+  sftp-ingress:
+
+volumes:
+  sftp-state:
+  sftp-status:
+  sftp-host-keys:
+  tenant-volumes:
+  standalone-backups:

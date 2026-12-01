@@ -47,6 +47,9 @@ func (e *Executor) account(ctx context.Context, a AccountInput, home string) (bo
 	if err != nil {
 		return false, err
 	}
+	if containerMode() {
+		return e.containerAccount(a)
+	}
 	output, err := e.host.run(ctx, "", nil, nil, "getent", "--", "passwd", a.Tenant)
 	if exited(err, 2) {
 		return false, nil
@@ -65,6 +68,9 @@ func (e *Executor) group(ctx context.Context, a AccountInput) (bool, error) {
 	uid, err := a.uid()
 	if err != nil {
 		return false, err
+	}
+	if containerMode() {
+		return e.containerAccount(a)
 	}
 	output, err := e.host.run(ctx, "", nil, nil, "getent", "--", "group", a.Tenant)
 	if exited(err, 2) {
@@ -95,10 +101,25 @@ func (e *Executor) createLinuxUser(payload json.RawMessage) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if !developmentAccounts {
+	if !containerMode() && !developmentAccounts {
 		if err := e.ensureUnixAccount(ctx, a, home, uid); err != nil {
 			return "", err
 		}
+	}
+	if containerMode() {
+		if _, err := e.containerAccount(a); err != nil {
+			return "", err
+		}
+		if err := e.prepareTenantVolume(ctx, a, initialDiskLimit(a), true); err != nil {
+			return "", err
+		}
+		// Reopen after mounting so os.Root refers to the filesystem on the loop.
+		files, err := e.openTenant(a.Tenant, false)
+		if err != nil {
+			return "", err
+		}
+		defer files.Close()
+		e.files = files
 	}
 	if err := e.host.chown(e.files, ".", 0, 0); err != nil {
 		return "", err
@@ -133,16 +154,17 @@ func (e *Executor) createLinuxUser(payload json.RawMessage) (string, error) {
 	if err := ensureClientDir(e.files); err != nil {
 		return "", err
 	}
-	if a.DiskLimitMB == 0 {
-		a.DiskLimitMB = 10240
-	}
-	if developmentAccounts {
+	if developmentAccounts && !containerMode() {
 		if err := atomicWrite(e.files, ".hostkit/development-uid", []byte(uid), 0600); err != nil {
 			return "", err
 		}
 		return "development tenant directories provisioned (Unix account, quota and SSH skipped)", nil
 	}
-	if err := e.applyDiskQuota(ctx, a, a.DiskLimitMB); err != nil {
+	if containerMode() {
+		err := e.updateContainerAccount(ctx, a, true, false, nil)
+		return "container SFTP account provisioned", err
+	}
+	if err := e.applyDiskQuota(ctx, a, initialDiskLimit(a)); err != nil {
 		return "", err
 	}
 	if err := e.configureSSH(ctx, a.Tenant, nil); err != nil {
@@ -152,6 +174,9 @@ func (e *Executor) createLinuxUser(payload json.RawMessage) (string, error) {
 }
 
 func (e *Executor) ensureUnixAccount(ctx context.Context, a AccountInput, home, uid string) error {
+	if containerMode() {
+		return fmt.Errorf("host Unix accounts require systemd host mode")
+	}
 	if err := e.host.checkChroot(home); err != nil {
 		return err
 	}
@@ -192,6 +217,9 @@ func (e *Executor) deleteLinuxUser(payload json.RawMessage) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	if containerMode() {
+		return "container SFTP account removed", e.updateContainerAccount(ctx, a, false, true, nil)
+	}
 	exists, err := e.account(ctx, a, home)
 	if err != nil {
 		return "", err
@@ -275,13 +303,22 @@ func (e *Executor) rotateSFTPPassword(payload json.RawMessage) (string, error) {
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	if len(req.Password) < 12 || strings.ContainsAny(req.Password, "\r\n\x00") {
+	if len(req.Password) < 12 || containerMode() && len(req.Password) > 1024 || strings.ContainsAny(req.Password, "\r\n\x00") {
 		return "", fmt.Errorf("invalid SFTP password")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := e.requireAccount(ctx, req.AccountInput); err != nil {
 		return "", err
+	}
+	if containerMode() {
+		hash, err := hashSFTPPassword(req.Password)
+		if err != nil {
+			return "", err
+		}
+		return "SFTP password updated", e.updateContainerAccount(ctx, req.AccountInput, false, false, func(account *sftpAccount) {
+			account.Hash, account.PasswordAuth = hash, true
+		})
 	}
 	if _, err := e.host.run(ctx, "", strings.NewReader(req.Tenant+":"+req.Password+"\n"), nil, "chpasswd"); err != nil {
 		return "", err
@@ -294,7 +331,7 @@ func (e *Executor) rotateSFTPPassword(payload json.RawMessage) (string, error) {
 }
 
 func (e *Executor) requireAccount(ctx context.Context, a AccountInput) error {
-	if developmentAccounts {
+	if developmentAccounts && !containerMode() {
 		uid, err := a.uid()
 		if err != nil {
 			return err
@@ -338,6 +375,11 @@ func (e *Executor) setSFTPPasswordAuth(payload json.RawMessage) (string, error) 
 	if err := e.requireAccount(ctx, req.AccountInput); err != nil {
 		return "", err
 	}
+	if containerMode() {
+		return "SFTP password authentication updated", e.updateContainerAccount(ctx, req.AccountInput, false, false, func(account *sftpAccount) {
+			account.PasswordAuth = *req.Enabled
+		})
+	}
 	return "SFTP password authentication updated", e.configureSSH(ctx, req.Tenant, req.Enabled)
 }
 
@@ -358,6 +400,11 @@ func (e *Executor) syncAuthorizedKeys(payload json.RawMessage) (string, error) {
 	defer cancel()
 	if err := e.requireAccount(ctx, req.AccountInput); err != nil {
 		return "", err
+	}
+	if containerMode() {
+		return "authorized keys updated", e.updateContainerAccount(ctx, req.AccountInput, false, false, func(account *sftpAccount) {
+			account.Keys = req.Keys
+		})
 	}
 	info, err := e.files.Lstat(".ssh")
 	if err != nil || !info.IsDir() || !trustedOwner(info) {
@@ -417,6 +464,9 @@ func sshConfigRoot() (*os.Root, error) {
 }
 
 func (e *Executor) reloadSSH(ctx context.Context) error {
+	if containerMode() {
+		return waitForSFTP(ctx)
+	}
 	if _, err := e.host.run(ctx, "", nil, nil, "/usr/sbin/sshd", "-t"); err != nil {
 		return err
 	}
@@ -425,6 +475,9 @@ func (e *Executor) reloadSSH(ctx context.Context) error {
 }
 
 func (e *Executor) verifyTenantSSH(ctx context.Context, tenant, password string) error {
+	if containerMode() {
+		return e.reloadSSH(ctx)
+	}
 	out, err := e.host.run(ctx, "", nil, nil, "/usr/sbin/sshd", "-T", "-C", "user="+tenant+",host=localhost,addr=127.0.0.1")
 	if err != nil {
 		return err
@@ -439,6 +492,9 @@ func (e *Executor) verifyTenantSSH(ctx context.Context, tenant, password string)
 }
 
 func (e *Executor) configureSSH(ctx context.Context, tenant string, enabled *bool) error {
+	if containerMode() {
+		return fmt.Errorf("host sshd policy requires systemd host mode")
+	}
 	sshPolicyMu.Lock()
 	defer sshPolicyMu.Unlock()
 	root, err := sshConfigRoot()
@@ -484,6 +540,9 @@ func (e *Executor) configureSSH(ctx context.Context, tenant string, enabled *boo
 }
 
 func (e *Executor) removeSSH(ctx context.Context, tenant string) error {
+	if containerMode() {
+		return fmt.Errorf("host sshd policy requires systemd host mode")
+	}
 	sshPolicyMu.Lock()
 	defer sshPolicyMu.Unlock()
 	root, err := sshConfigRoot()

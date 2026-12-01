@@ -111,7 +111,7 @@ All mutating infrastructure actions must execute as async jobs through the agent
   - Queue a separate deployment job to deploy/update the client stack
 - Queue tenant suspension or restoration and update panel status only after the host agent confirms. See [Tenant isolation](docs/ISOLATION.md).
 - Clamp site container CPU, memory, and PID limits from tenant features and apply them through a hardened per-site Compose manifest within the tenant project.
-- Apply tenant home disk limits through XFS project or ext4 user quotas, with ext4 project quotas on supported mounts. Display live home usage and gate panel site creation in measurement-only mode. Production doctor and API readiness require hard quotas unless the agent explicitly opts into measurement-only mode. Plan-level runtime budgets cap aggregate site CPU, memory and PIDs.
+- Apply tenant home disk limits through XFS project or ext4 user quotas, with ext4 project quotas on supported mounts. Display live home usage and gate panel site creation in measurement-only mode. Systemd doctor and API readiness require hard quotas unless the agent explicitly opts into measurement-only mode. Compose-only uses ext4 loop volumes when available and reports measurement fallback otherwise. Plan-level runtime budgets cap aggregate site CPU, memory and PIDs.
 - Configure per-client feature toggles:
   - Runtime options: PHP, Node.js, MySQL, email forwarding
   - Limits: CPU, RAM, storage, site/domain count
@@ -250,3 +250,5 @@ Generated websites use dedicated site edge and internal DB bridges. Only matchin
 ### Missing resource recreation
 
 Recreation is off by default and supports report-only and per-class automatic enrollment. An administrator can request recreation of a selected drift item. The worker verifies fresh absence against current tenant reservations and enforces an hourly per-tenant limit and a missing-entry circuit breaker. Successful confirmation resolves the drift with reason `recreated`. Recreated databases and mailboxes are empty, database logins are locked, and affected credentials require a customer reset. See [operations](docs/OPERATIONS.md#recreate-missing-resources).
+
+`HOSTKIT_HOST_MODE=container` selects the standalone Compose agent and OpenSSH SFTP service. It stores managed accounts in a shared volume and uses the same tenant identity and signed job scope. The default remains `systemd`.

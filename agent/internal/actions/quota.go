@@ -38,11 +38,25 @@ type linuxQuota struct {
 var quotaPath = regexp.MustCompile(`^/[a-zA-Z0-9_./-]*$`)
 
 func configuredQuota() (quotaBackend, error) {
+	if containerMode() {
+		switch os.Getenv("HOSTKIT_QUOTA_BACKEND") {
+		case "", "loop", "measure":
+			return measureQuota{}, nil // Loop enrollment uses the volume manager.
+		default:
+			return nil, fmt.Errorf("container mode supports only loop or measure quota")
+		}
+	}
 	mode := os.Getenv("HOSTKIT_QUOTA_BACKEND")
 	switch mode {
-	case "", "none":
+	case "", "none", "measure":
 		return measureQuota{}, nil
-	case "xfs", "ext4":
+	case "linux", "xfs", "ext4":
+		if mode == "linux" {
+			mode = os.Getenv("HOSTKIT_QUOTA_FILESYSTEM")
+			if mode != "xfs" && mode != "ext4" {
+				return nil, fmt.Errorf("HOSTKIT_QUOTA_FILESYSTEM must be xfs or ext4")
+			}
+		}
 		mount := os.Getenv("HOSTKIT_QUOTA_MOUNT")
 		if !quotaPath.MatchString(mount) || filepath.Clean(mount) != mount {
 			return nil, fmt.Errorf("HOSTKIT_QUOTA_MOUNT must be a clean absolute mount path")
@@ -127,6 +141,9 @@ func (e *Executor) setDiskQuota(payload json.RawMessage) (string, error) {
 	defer cancel()
 	if err := e.requireAccount(ctx, req); err != nil {
 		return "", err
+	}
+	if containerMode() {
+		return "container disk limit configured", e.prepareTenantVolume(ctx, req, req.DiskLimitMB, false)
 	}
 	if err := e.applyDiskQuota(ctx, req, req.DiskLimitMB); err != nil {
 		return "", err

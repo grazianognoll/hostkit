@@ -23,6 +23,7 @@ type Executor struct {
 	files           *os.Root
 	mailcow         MailBackend
 	host            hostCommand
+	loops           *loopVolumes
 	postgres        postgresHost
 	operations      *[64]sync.Mutex
 	deleteSiteFiles bool

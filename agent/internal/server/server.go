@@ -58,6 +58,8 @@ func New(registry actions.Registry, sharedToken string) *Server {
 	}
 }
 
+func (s *Server) PrepareHost(ctx context.Context) error { return s.executor.PrepareHost(ctx) }
+
 func configuredMailBackend() actions.MailBackend {
 	switch os.Getenv("HOSTKIT_MAIL_BACKEND") {
 	case "docker-mailserver":

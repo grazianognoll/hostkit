@@ -103,3 +103,46 @@ jobs:
         run: |
           if [ -f .env ]; then docker compose down -v; fi
           if docker network inspect hostkit-edge >/dev/null 2>&1; then docker network rm hostkit-edge; fi
+
+  standalone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE_PROJECT_NAME: hostkitstandalonesmoke
+      HOSTKIT_SMOKE_PROJECT: hostkitstandalonesmoke
+      HOSTKIT_SMOKE_STANDALONE: "1"
+      HOSTKIT_CLIENTS_ROOT: /srv/hostkit-ci-clients
+      HOSTKIT_SFTP_PORT: "2222"
+      HOSTKIT_RECONCILE_INTERVAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate disposable configuration and select quota capabilities
+        run: |
+          scripts/gen-env.sh --standalone
+          echo HOSTKIT_ACME_EMAIL=ci@example.invalid >> .env
+          docker network create hostkit-edge
+          files=$(scripts/compose-standalone.sh --print-files)
+          echo "COMPOSE_FILE=$files" >> "$GITHUB_ENV"
+      - name: Boot the standalone panel, databases, agent, and SFTP
+        run: docker compose up -d --build --wait --wait-timeout 600 postgres backend frontend mysql customer-postgres agent sftp
+      - name: Check doctor and exercise SFTP isolation, quota, provisioning, and restores
+        run: |
+          docker compose exec -T backend hostkit-doctor
+          python3 scripts/smoke.py
+      - name: Collect container diagnostics
+        if: failure()
+        run: docker compose logs --no-color --tail=100
+      - name: Remove disposable volumes and mounts
+        if: always()
+        run: |
+          if [ -f .env ]; then
+            docker compose stop || true
+            if mountpoint -q -- "$HOSTKIT_CLIENTS_ROOT"; then
+              for directory in "$HOSTKIT_CLIENTS_ROOT"/t*; do
+                if mountpoint -q -- "$directory"; then sudo umount -- "$directory" || true; fi
+              done
+              sudo umount -- "$HOSTKIT_CLIENTS_ROOT" || true
+            fi
+            docker compose down -v
+          fi
+          if docker network inspect hostkit-edge >/dev/null 2>&1; then docker network rm hostkit-edge; fi

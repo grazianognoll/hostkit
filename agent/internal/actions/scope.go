@@ -31,6 +31,10 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 			if json.Unmarshal(payload, &fields) != nil || fields == nil || len(fields) != 0 {
 				return "", fmt.Errorf("expected empty diagnostics object")
 			}
+			if containerMode() {
+				body, err := json.Marshal(e.containerReadiness())
+				return string(body), err
+			}
 			status := e.checkQuotaMount(ctx)
 			if status != "ok" && status != "measurement_only" {
 				return "", fmt.Errorf("quota prerequisite failed")
@@ -60,6 +64,12 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		lock.Lock()
 	}
 	defer lock.Unlock()
+	if containerMode() && action != ActionCreateLinuxUser && action != ActionDeleteLinuxUser &&
+		(scope == scopeFilesystem || scope == scopeBackup || action == ActionTenantInventory) {
+		if err := e.checkTenantVolume(ctx, tenant); err != nil {
+			return "", err
+		}
+	}
 	if action == ActionTenantInventory {
 		return e.tenantInventory(ctx, tenant, payload)
 	}
@@ -147,6 +157,9 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 
 func allowedDuringSuspension(action string) bool {
 	switch action {
+	case ActionDeleteLinuxUser:
+		// A container account can be removed without changing the suspended home.
+		return containerMode()
 	case ActionBackupRun, ActionBackupList, ActionBackupUsage, ActionBackupRestore, ActionMailcowUsage, ActionMailcowApplyPlanQuota, "postgres_database_usage", "postgres_apply_quota", ActionSiteStatus, ActionSetDiskQuota, ActionCollectResourceUsage, ActionCollectAccessStats, ActionMysqlDropDatabase, ActionMysqlDropUser, "postgres_drop_database", "postgres_drop_user", ActionMailcowDeleteMailbox, ActionMailcowDeleteDomain:
 		return true
 	default:
