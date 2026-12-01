@@ -808,6 +808,9 @@ func (s *Server) handleMeSites(w http.ResponseWriter, r *http.Request) {
 			if limit := min(256, limits.Get("max_sites")); len(existing) >= limit {
 				return mailRequestError{http.StatusForbidden, fmt.Sprintf("site limit reached (%d)", limit)}
 			}
+			if !limits.FitsSiteServices(repository.SiteServiceCount(existing) + repository.RuntimeServices(req.Runtime)) {
+				return mailRequestError{http.StatusForbidden, "tenant runtime budget cannot accommodate another site service"}
+			}
 			tenant, err := s.store.Tenants().ByID(ctx, tenantID)
 			if err != nil {
 				return err

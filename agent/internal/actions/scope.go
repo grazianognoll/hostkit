@@ -26,6 +26,17 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		if tenant != "hostkit-doctor" {
 			return "", fmt.Errorf("%w: diagnostics require the service identity", ErrScope)
 		}
+		if action == ActionQuotaReadiness {
+			var fields map[string]json.RawMessage
+			if json.Unmarshal(payload, &fields) != nil || fields == nil || len(fields) != 0 {
+				return "", fmt.Errorf("expected empty diagnostics object")
+			}
+			status := e.checkQuotaMount(ctx)
+			if status != "ok" && status != "measurement_only" {
+				return "", fmt.Errorf("quota prerequisite failed")
+			}
+			return status, nil
+		}
 		return e.prerequisites(ctx, payload)
 	}
 	if action == ActionMailcowHealth {

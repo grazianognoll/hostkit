@@ -2,6 +2,7 @@ package actions
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"math"
@@ -11,6 +12,12 @@ import (
 )
 
 type containerInput struct {
+	TotalCPU        int `json:"total_cpu_cores"`
+	TotalMemory     int `json:"total_memory_mb"`
+	TotalPIDs       int `json:"total_pids"`
+	RuntimeSlots    int `json:"runtime_slots"`
+	RuntimeServices int `json:"runtime_services"`
+	allocated       *runtimeShare
 	AccountInput
 	CPU           float64          `json:"cpu_cores"`
 	Memory        int              `json:"memory_mb"`
@@ -111,4 +118,34 @@ func limitedService(image, uid string, cpu float64, memory, pids int) composeSer
 		Drop: []string{"ALL"}, Tmpfs: []string{"/tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m"},
 		Logging: composeLogging{Driver: "local", Options: map[string]string{"max-size": "10m", "max-file": "3"}},
 	}
+}
+
+func (e *Executor) limitLegacyRuntime(ctx context.Context, home string, req containerInput, content []byte) ([]byte, error) {
+	var manifest composeManifest
+	if err := yaml.Unmarshal(content, &manifest); err != nil {
+		return nil, err
+	}
+	services := make(map[string]bool, len(manifest.Services))
+	for name := range manifest.Services {
+		services[name] = true
+	}
+	share, stop, err := e.allocateRuntime(ctx, home, req, services, nil, len(services))
+	if err != nil {
+		return nil, err
+	}
+	for name, service := range manifest.Services {
+		var memory int
+		if _, err := fmt.Sscanf(service.Memory, "%dm", &memory); err != nil {
+			return nil, err
+		}
+		service.CPU = min(service.CPU, share.cpu)
+		service.PIDs = min(service.PIDs, share.pids)
+		service.Memory = fmt.Sprintf("%dm", min(memory, share.memory))
+		service.Swap = service.Memory
+		manifest.Services[name] = service
+	}
+	if err := e.stopRuntimeTransition(ctx, stop); err != nil {
+		return nil, err
+	}
+	return yaml.Marshal(manifest)
 }

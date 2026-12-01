@@ -275,6 +275,11 @@ func (e *Executor) siteComposeFiles(policy []byte, req containerInput) ([]string
 		}
 		cpu, memory, pids = min(cpu, service.CPU), min(memory, mb), min(pids, service.PIDs)
 	}
+	if req.allocated != nil {
+		cpu = min(cpu, req.allocated.cpu)
+		memory = min(memory, req.allocated.memory)
+		pids = min(pids, req.allocated.pids)
+	}
 	sites := slices.Clone(req.Sites)
 	slices.SortFunc(sites, func(a, b siteDeployment) int { return cmp.Compare(a.ID, b.ID) })
 	type renderedSite struct {

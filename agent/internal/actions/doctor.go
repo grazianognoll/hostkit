@@ -12,6 +12,7 @@ import (
 )
 
 const ActionDoctor = "host_prerequisites"
+const ActionQuotaReadiness = "quota_readiness"
 
 func (e *Executor) prerequisites(ctx context.Context, payload json.RawMessage) (string, error) {
 	var fields map[string]json.RawMessage
@@ -40,6 +41,7 @@ func (e *Executor) prerequisites(ctx context.Context, payload json.RawMessage) (
 	for name, args := range map[string][]string{
 		"docker": {"info", "--format", "{{.ServerVersion}}"},
 		"mysql":  {"--version"}, "mysqldump": {"--version"}, "pg_dump": {"--version"},
+		"pg_restore": {"--version"}, "psql": {"--version"},
 	} {
 		result[name] = "ok"
 		if _, err := e.host.run(ctx, "", nil, nil, name, args...); err != nil {
@@ -80,7 +82,10 @@ func (e *Executor) checkQuotaMount(ctx context.Context) string {
 	}
 	quota, ok := backend.(linuxQuota)
 	if !ok {
-		return "measurement_only"
+		if os.Getenv("HOSTKIT_ALLOW_UNQUOTAED") == "1" {
+			return "measurement_only"
+		}
+		return "hard_quota_required"
 	}
 	root, err := filepath.Abs(e.clientsRoot)
 	if err != nil || !quotaPath.MatchString(root) {

@@ -30,7 +30,7 @@ func TestPrerequisiteResults(t *testing.T) {
 	e := NewExecutor(NewRegistry(), "/srv/clients", nil)
 	e.host = fakeHost(func(_ context.Context, _ string, _ io.Reader, _ []string, bin string, args ...string) ([]byte, error) {
 		switch bin {
-		case "docker", "mysql", "mysqldump":
+		case "docker", "mysql", "mysqldump", "pg_restore", "psql":
 			return []byte("available"), nil
 		case "pg_dump":
 			return nil, commandError{bin, 127}
@@ -58,7 +58,28 @@ func TestPrerequisiteResults(t *testing.T) {
 		t.Fatal("wrong mount accepted")
 	}
 	t.Setenv("HOSTKIT_QUOTA_BACKEND", "none")
+	t.Setenv("HOSTKIT_ALLOW_UNQUOTAED", "")
+	if got := e.checkQuotaMount(t.Context()); got != "hard_quota_required" {
+		t.Fatalf("quota without override = %q", got)
+	}
+	t.Setenv("HOSTKIT_ALLOW_UNQUOTAED", "1")
 	if got := e.checkQuotaMount(t.Context()); got != "measurement_only" {
 		t.Fatalf("measurement mode: %s", got)
+	}
+}
+
+func TestQuotaReadinessRequiresServiceIdentityAndOverride(t *testing.T) {
+	e := NewExecutor(NewRegistry(), t.TempDir(), nil)
+	t.Setenv("HOSTKIT_QUOTA_BACKEND", "none")
+	t.Setenv("HOSTKIT_ALLOW_UNQUOTAED", "0")
+	if _, err := e.ExecuteContext(t.Context(), ActionQuotaReadiness, "hostkit-doctor", json.RawMessage("{}")); err == nil {
+		t.Fatal("reported ready without hard quotas")
+	}
+	t.Setenv("HOSTKIT_ALLOW_UNQUOTAED", "1")
+	if out, err := e.ExecuteContext(t.Context(), ActionQuotaReadiness, "hostkit-doctor", json.RawMessage("{}")); err != nil || out != "measurement_only" {
+		t.Fatalf("measurement-only override: %q %v", out, err)
+	}
+	if _, err := e.ExecuteContext(t.Context(), ActionQuotaReadiness, backupTestTenant, json.RawMessage("{}")); err == nil {
+		t.Fatal("tenant called a host diagnostics action")
 	}
 }

@@ -96,6 +96,11 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 				}
 				deployments := make([]siteDeployment, 0, len(sites))
 				setField("has_panel_sites", len(sites) > 0)
+				setField("runtime_services", repository.SiteServiceCount(sites))
+				setField("runtime_slots", limits.RuntimeSlots)
+				setField("total_cpu_cores", limits.TotalCPU)
+				setField("total_memory_mb", limits.TotalMemory)
+				setField("total_pids", limits.TotalPIDs)
 				for _, site := range sites {
 					if site.TenantID != tenant.ID {
 						return repository.Tenant{}, "", fmt.Errorf("site does not belong to job tenant")

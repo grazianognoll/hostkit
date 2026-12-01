@@ -152,7 +152,7 @@ func main() {
 		provider := dnsprovider.NewCloudflare(token)
 		dnsCheck = func(ctx context.Context) error { return provider.CheckAccess(ctx, zone) }
 	}
-	srv.ConfigureReadiness(func(ctx context.Context) error { return backend.CheckSchema(ctx, db, dbDriver) }, agentClient.Ping, dnsCheck, mailConfigured)
+	srv.ConfigureReadiness(func(ctx context.Context) error { return backend.CheckSchema(ctx, db, dbDriver) }, agentClient.CheckReadiness, dnsCheck, mailConfigured)
 	cooldown, err := time.ParseDuration(envOrDefault("ALERT_COOLDOWN", "1h"))
 	if err != nil || cooldown < time.Minute {
 		slog.Error("ALERT_COOLDOWN must be a duration of at least one minute")

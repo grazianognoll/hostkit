@@ -113,7 +113,8 @@ def main():
     if not re.fullmatch(r"t[0-9a-f]{16}", system_id):
         raise RuntimeError("invalid provisioned tenant system ID")
     admin.request(f"/api/admin/tenants/{tenant_id}/features", method="PATCH",
-                  body={"features": [{"feature_name": "mysql", "enabled": True}]})
+                  body={"features": [{"feature_name": "mysql", "enabled": True},
+                                     {"feature_name": "postgres", "enabled": True}]})
     client = API()
     client.csrf = client.request("/api/auth/login", method="POST",
                                  body={"username": tenant_name, "password": tenant_password})["csrf_token"]
@@ -179,6 +180,26 @@ def main():
 CREATE TABLE smoke_fixture (msg varchar(60));
 INSERT INTO smoke_fixture VALUES ('hostkit-mysql-round-trip');
 """)
+
+        def provision_postgres(name):
+            result = client.request("/api/me/databases", 202, "POST", {"name": name, "engine": "postgres"})
+            admin.poll("admin", result["job_id"])
+            db = result["database"]
+            if db["DBName"] != f"{system_id}_{name}":
+                raise RuntimeError("invalid managed PostgreSQL database name")
+            return db
+
+        def psql(db, statement):
+            return container("customer-postgres", "psql", "--no-psqlrc", "--no-password", "--quiet",
+                             "--tuples-only", "--no-align", "--set=ON_ERROR_STOP=1",
+                             "--username=hostkit_agent", f"--dbname={db['DBName']}", stdin=statement,
+                             env={"PGPASSWORD": setting("HOSTKIT_CUSTOMER_PG_PASSWORD")})
+
+        pg_source = provision_postgres("pgsource")
+        psql(pg_source, b"""
+CREATE TABLE public.smoke_fixture (msg text);
+INSERT INTO public.smoke_fixture VALUES ('hostkit-postgres-round-trip');
+""")
         backups = f"/api/admin/backups?tenant_id={tenant_id}"
         admin.poll("admin", admin.request(backups, 202, "POST", {"action": "backup"})["job_id"])
         snapshots = admin.request(backups + "&target=local")["snapshots"]
@@ -222,7 +243,30 @@ INSERT INTO smoke_fixture VALUES ('hostkit-mysql-round-trip');
         if sql(destination, reader, reader_password,
                b"SELECT msg FROM smoke_fixture;") != b"hostkit-mysql-round-trip\n":
             raise RuntimeError("restored MySQL row differs from the original")
-        print("Fresh install, MFA, plans and outbox, site provisioning, live web restore, and MySQL import passed.")
+        pg_stage = provision_postgres("pgstage")
+        pg_user = f"{system_id}_pgimport"
+        pg_password = secrets.token_hex(24)
+        psql(pg_stage, (
+            f"CREATE ROLE {pg_user} LOGIN PASSWORD '{pg_password}';"
+            f'GRANT CONNECT ON DATABASE "{pg_stage["DBName"]}" TO "{pg_user}";'
+            f'GRANT USAGE, CREATE ON SCHEMA public TO "{pg_user}";'
+        ).encode())
+        credentials = f"{credentials_dir}/postgres-{pg_stage['DBName']}.json"
+        container("agent", "install", "-m", "0600", "--", "/dev/null", credentials)
+        try:
+            container("agent", "tee", "--", credentials,
+                      stdin=json.dumps({"user": pg_user, "password": pg_password}).encode())
+            restore("postgres", pg_source["ID"], pg_source["DBName"], "import", pg_stage["ID"])
+        finally:
+            container("agent", "rm", "-f", "--", credentials)
+        if psql(pg_stage, b"SELECT msg FROM public.smoke_fixture;") != b"hostkit-postgres-round-trip\n":
+            raise RuntimeError("restored PostgreSQL row differs from the original")
+        history = admin.request(backups)["runs"]
+        for engine, live, staged in (("mysql", db, destination), ("postgres", pg_source, pg_stage)):
+            expected = {"engine": engine, "original": live["DBName"], "staging": staged["DBName"]}
+            if not any(run.get("cutover") == expected for run in history):
+                raise RuntimeError(f"{engine} staging history did not offer cutover")
+        print("Fresh install, MFA, plans and outbox, site provisioning, live web restore, and MySQL/PostgreSQL staging passed.")
     finally:
         failed = sys.exc_info()[0] is not None
         try:

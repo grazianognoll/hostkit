@@ -194,7 +194,7 @@ func (r *report) agent(client *agentclient.Client) {
 		r.item("FAIL", "agent prerequisites", "diagnostics unavailable; check agent version")
 	} else {
 		backupsEnabled := os.Getenv("HOSTKIT_BACKUPS_ENABLED") == "1"
-		for _, name := range []string{"docker", "docker_compose", "mysql", "restic", "mysqldump", "pg_dump", "backup_targets", "quota", "mysql_tls", "postgres_tls"} {
+		for _, name := range []string{"docker", "docker_compose", "mysql", "restic", "mysqldump", "pg_dump", "pg_restore", "psql", "backup_targets", "quota", "mysql_tls", "postgres_tls"} {
 			status := checks[name]
 			switch {
 			case status == "development_unverified" && os.Getenv("COOKIE_INSECURE") == "1":
@@ -205,7 +205,7 @@ func (r *report) agent(client *agentclient.Client) {
 				r.item("WARN", name, "measurement only; filesystem writes are unrestricted by HostKit")
 			case name == "backup_targets" && status == "not_configured" && !backupsEnabled:
 				r.item("WARN", name, "backups are disabled and no target is configured")
-			case (name == "restic" || name == "mysqldump" || name == "pg_dump") && !backupsEnabled:
+			case (name == "restic" || name == "mysqldump" || name == "pg_dump" || name == "pg_restore" || name == "psql") && !backupsEnabled:
 				r.item("WARN", name, "backup tool unavailable or incompatible; backups disabled")
 			default:
 				r.item("FAIL", name, "agent reports a missing or invalid prerequisite ("+status+")")

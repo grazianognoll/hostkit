@@ -24,9 +24,8 @@ export async function backupRequest(path, options = {}) {
 
 function RestoreForm({ asset, assets, mailboxes, busy, submit, cancel }) {
   const [mode, setMode] = useState("export");
-  const destinations = assets.filter((item) => item.kind === asset.kind && !item.import_blocked);
-  const defaultDestination = destinations.find((item) => item.resource_id === asset.resource_id) || destinations[0];
-  const [destination, setDestination] = useState(defaultDestination?.resource_id || 0);
+  const destinations = assets.filter((item) => item.kind === asset.kind && item.resource_id !== asset.resource_id && !item.import_blocked);
+  const [destination, setDestination] = useState(0);
   const [mailbox, setMailbox] = useState(0);
   const [confirmed, setConfirmed] = useState(false);
   const database = asset.kind === "mysql" || asset.kind === "postgres";
@@ -45,14 +44,16 @@ function RestoreForm({ asset, assets, mailboxes, busy, submit, cancel }) {
         <select className="ui-input" value={mode} onChange={(e) => { setMode(e.target.value); setConfirmed(false); }}>
           <option value="export">Export to a restored folder</option>
           {asset.kind === "web" ? <option value="replace">Replace live web files</option> :
-            <option value="import" disabled={database && !destinations.length}>Import into {database ? "a managed database" : "the mail server"}</option>}
+            <option value="import" disabled={database && !destinations.length}>Import into {database ? "a fresh staging database" : "the mail server"}</option>}
         </select>
       </label>
+      {database && !destinations.length && <p>Create an empty database in Databases to enable staging.</p>}
       {database && mode === "import" && (
         <label>Destination database
-          <select className="ui-input" value={destination} onChange={(e) => { setDestination(Number(e.target.value)); setConfirmed(false); }}>
+          <select required className="ui-input" value={destination || ""} onChange={(e) => { setDestination(Number(e.target.value)); setConfirmed(false); }}>
+            <option value="">Select a newly provisioned database</option>
             {destinations.map((item) =>
-              <option key={item.resource_id} value={item.resource_id}>{item.name}{item.resource_id === asset.resource_id ? " (original)" : ""}</option>)}
+              <option key={item.resource_id} value={item.resource_id}>{item.name}</option>)}
           </select>
         </label>
       )}
@@ -65,13 +66,30 @@ function RestoreForm({ asset, assets, mailboxes, busy, submit, cancel }) {
           </select>
         </label>
       )}
-      <p>{live ? (asset.kind === "mail" ? "Import appends messages and can create duplicates." : "This operation can overwrite live data. Pause writes to the destination first.") : "The restored data will be copied into a private folder in the tenant home."}</p>
+      <p>{live ? (asset.kind === "mail" ? "Restoring this snapshot again skips mailboxes already completed." : "Use an empty staging database. After validation, arrange a separate cutover to the restored data.") : "The restored data will be copied into a private folder in the tenant home."}</p>
       <label><input type="checkbox" required checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> I confirm this restore and its destination.</label>
       <div>
-        <button type="submit" className="ui-button" disabled={!confirmed || busy}>Queue restore</button>{" "}
+        <button type="submit" className="ui-button" disabled={!confirmed || busy || (database && mode === "import" && !destination)}>Queue restore</button>{" "}
         <button type="button" className="ui-button" onClick={cancel}>Cancel</button>
       </div>
     </form>
+  );
+}
+
+function DatabaseCutover({ plan }) {
+  return (
+    <details>
+      <summary>Plan database cutover</summary>
+      <ol>
+        <li>Validate application queries against <code>{plan.staging}</code>.</li>
+        <li>Pause writes and back up <code>{plan.original}</code> and <code>{plan.staging}</code>.</li>
+        <li>Apply the application grants and switch its connection to <code>{plan.staging}</code>.</li>
+        <li>Verify reads and writes before reopening traffic. Keep <code>{plan.original}</code> for rollback.</li>
+      </ol>
+      <p>{plan.engine === "postgres"
+        ? "To keep the original database name, ask your database administrator to exchange the names and reconcile ownership and grants before reopening traffic."
+        : "MySQL has no database rename. Ask your database administrator to review a table-level swap if the application must keep the original database name."}</p>
+    </details>
   );
 }
 
@@ -161,6 +179,8 @@ export function BackupPanel({ tenantID }) {
                 <td>{run.status}</td>
                 <td>{run.duration_seconds == null ? "—" : `${run.duration_seconds} s`}</td>
                 <td>{run.error && <p>{run.error}</p>}{run.destination && <code>{run.destination}</code>}{run.message && <p>{run.message}</p>}
+                  {run.cutover && <DatabaseCutover plan={run.cutover} />}
+                  {run.mailboxes?.map((item) => <div key={item.address}>{item.address} · {item.status}</div>)}
                   {run.targets?.map((item) => <div key={item.target}>{item.target} · {backupBytes(item.size_bytes)} · <code title={item.snapshot}>{item.snapshot.slice(0, 12)}</code></div>)}
                 </td>
               </tr>

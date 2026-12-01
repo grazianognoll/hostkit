@@ -78,7 +78,7 @@ func TestDatabaseDumpArguments(t *testing.T) {
 			if err != nil || !strings.Contains(string(data), `password="secret\"quote\nline"`) {
 				t.Fatal("defaults file did not escape password")
 			}
-		} else if !slices.Contains(args, "-Fc") || !slices.Contains(env, "PGPASSWORD=pgsecret") {
+		} else if !slices.Contains(args, "-Fc") || !slices.Contains(env, "PGPASSWORD=pgsecret") || !slices.Contains(env, "PGSERVICE") || !slices.Contains(env, "PGHOSTADDR") {
 			t.Fatal("expected binary PostgreSQL dump and environment password")
 		}
 	}
@@ -263,5 +263,30 @@ func TestBackupUsageReadsScopedRepository(t *testing.T) {
 	statsResult = `{"total_size":null}`
 	if _, err := executor.ExecuteContext(t.Context(), ActionBackupUsage, backupTestTenant, payload); err == nil {
 		t.Fatal("accepted missing usage")
+	}
+}
+
+func TestBackupImportRequiresDistinctStageAndManagedMailboxes(t *testing.T) {
+	in := backupInput{
+		UID: 20000, Snapshot: strings.Repeat("a", 64), Mode: "import",
+		Asset: backupAsset{Kind: "postgres", Name: backupTestTenant + "_live"},
+	}
+	in.Destination = in.Asset
+	if err := validateBackupRestore(backupTestTenant, in); err == nil {
+		t.Fatal("accepted an in-place database import")
+	}
+	in.Destination.Name = backupTestTenant + "_stage"
+	if err := validateBackupRestore(backupTestTenant, in); err != nil {
+		t.Fatal(err)
+	}
+	in.Asset = backupAsset{Kind: "mail", Name: "example.test", ID: 42}
+	in.Mailboxes = []string{"first", "second"}
+	in.MailboxIDs = map[string]int64{"first": 1, "second": 1}
+	if err := validateBackupRestore(backupTestTenant, in); err == nil {
+		t.Fatal("accepted duplicate mailbox identity")
+	}
+	in.MailboxIDs["second"] = 2
+	if err := validateBackupRestore(backupTestTenant, in); err != nil {
+		t.Fatal(err)
 	}
 }

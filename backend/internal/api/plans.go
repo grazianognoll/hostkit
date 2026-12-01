@@ -373,7 +373,7 @@ func (s *Server) queuePlanJobs(ctx context.Context, user repository.User, tenant
 			return nil, err
 		}
 	}
-	containersChanged := changed("max_cpu_cores", "max_memory_mb", "max_pids")
+	containersChanged := changed("max_sites", "max_cpu_cores", "max_memory_mb", "max_pids", "total_cpu_cores", "total_memory_mb", "total_pids")
 	dbChanged := changed("max_database_size_mb")
 	if tenant.Status == "suspended" && (containersChanged || dbChanged) {
 		if err := s.store.Plans().DeferUntilResume(ctx, tenant.ID); err != nil {

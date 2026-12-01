@@ -32,6 +32,9 @@ var limitDefinitions = []limitDefinition{
 	{"max_cpu_cores", 2, 1, 128},
 	{"max_memory_mb", 1024, 16, 262144},
 	{"max_pids", 256, 16, 4096},
+	{"total_cpu_cores", 8, 1, 128},
+	{"total_memory_mb", 5120, 16, 262144},
+	{"total_pids", 1280, 16, 4096},
 	{"backup_interval_days", 1, 1, 30},
 	{"backup_start_minute_utc", 120, 0, 1439},
 	{"backup_window_minutes", 180, 1, 1440},
@@ -150,7 +153,7 @@ func readPlan(scanner interface{ Scan(...any) error }, overrides bool) (TenantPl
 				effective = v
 			}
 		}
-		if d.name == "max_cpu_cores" || d.name == "max_memory_mb" || d.name == "max_pids" || d.name == "max_disk_mb" || d.name == "max_database_size_mb" {
+		if strings.HasPrefix(d.name, "total_") || d.name == "max_cpu_cores" || d.name == "max_memory_mb" || d.name == "max_pids" || d.name == "max_disk_mb" || d.name == "max_database_size_mb" {
 			effective = max(d.min, min(effective, d.max))
 		} else {
 			// Keep legacy negative count limits as a disabled allocation and bound

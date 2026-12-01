@@ -3,11 +3,11 @@
 ## Implemented
 
 - [x] Session auth, Argon2id, admin MFA, tenant identity and HMAC-signed agent actions.
-- [x] Tenant provisioning and suspension, SFTP policy, site runtimes and routing, disk and container limits.
+- [x] Tenant provisioning and suspension, SFTP policy, site runtimes and routing, disk quotas and per-tenant aggregate container limits.
 - [x] Managed MySQL and PostgreSQL, quota enforcement, and opt-in remote MySQL.
 - [x] Mailcow and Docker Mailserver lifecycle, managed aliases and manual or Cloudflare DNS.
 - [x] Control-plane follow-ups for tenant webhooks, credential revocation, impersonation, MFA rate limits, DNS ownership expiry and Mailcow deletion.
-- [x] Tenant restic backup, asset-level restore, history and retention.
+- [x] Tenant restic backup, asset-level restore, history and retention, database staging and resumable mailbox import.
 - [x] Leased jobs, audit, tenant drift, Prometheus metrics, readiness and alerts.
 - [x] Plans, tenant overrides, usage summaries and signed billing webhook outbox.
 - [x] Admin plans, tenant details, billing usage and delivery retry.

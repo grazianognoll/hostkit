@@ -140,14 +140,20 @@ func TestResourceJobsResolvePlanAndSitesFromStorage(t *testing.T) {
 					Runtime string
 					Domains []string
 				} `json:"sites"`
-				UID    int64   `json:"unix_uid"`
-				CPU    float64 `json:"cpu_cores"`
-				Memory int     `json:"memory_mb"`
-				PIDs   int     `json:"pids_limit"`
+				UID          int64   `json:"unix_uid"`
+				CPU          float64 `json:"cpu_cores"`
+				Memory       int     `json:"memory_mb"`
+				PIDs         int     `json:"pids_limit"`
+				TotalCPU     int     `json:"total_cpu_cores"`
+				TotalMemory  int     `json:"total_memory_mb"`
+				TotalPIDs    int     `json:"total_pids"`
+				Slots        int     `json:"runtime_slots"`
+				ServiceCount int     `json:"runtime_services"`
 			}
 			if err := json.Unmarshal(request.Payload, &input); err != nil ||
 				len(input.Sites) != 1 || input.Sites[0].ID != owned.ID || input.Sites[0].Runtime != "static" || len(input.Sites[0].Domains) != 1 || input.Sites[0].Domains[0] != "verified.example" || input.UID != tenant.UnixUID ||
-				input.CPU != 2 || input.Memory != 64 || input.PIDs != 256 {
+				input.CPU != 2 || input.Memory != 64 || input.PIDs != 256 ||
+				input.TotalCPU != 8 || input.TotalMemory != 5120 || input.TotalPIDs != 1280 || input.Slots != 20 || input.ServiceCount != 1 {
 				t.Errorf("input escaped authoritative resource scope: %+v %v", input, err)
 			}
 		}
@@ -156,7 +162,7 @@ func TestResourceJobsResolvePlanAndSitesFromStorage(t *testing.T) {
 	defer agent.Close()
 	worker := jobs.NewWorker(store, agentclient.New(agent.URL, "token"), slog.Default(), nil)
 	for action, input := range map[string]map[string]any{
-		"set_container_limits":   {"sITEs": []map[string]any{{"id": foreign.ID, "domains": []string{"foreign.example"}}}, "unix_uid": 77, "cpu_cores": 400, "memory_mb": 999, "pidſ_limit": 1},
+		"set_container_limits":   {"sITEs": []map[string]any{{"id": foreign.ID, "domains": []string{"foreign.example"}}}, "unix_uid": 77, "cpu_cores": 400, "memory_mb": 999, "pidſ_limit": 1, "TOTAL_CPU_CORES": 128, "total_memory_mb": 262144, "total_pidſ": 4096, "runtime_slotſ": 500, "runtime_serviceſ": 0},
 		"collect_resource_usage": {"disk_limit_mb": 5},
 	} {
 		raw, _ := json.Marshal(input)
