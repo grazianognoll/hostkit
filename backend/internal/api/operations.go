@@ -35,20 +35,22 @@ type operationSnapshot struct {
 }
 
 type operationsMonitor struct {
-	repo          repository.OperationsRepository
-	notifier      *alerting.Notifier
-	registry      *prometheus.Registry
-	requests      *prometheus.CounterVec
-	latency       *prometheus.HistogramVec
-	desc          map[string]*prometheus.Desc
-	core, tenants atomic.Pointer[operationSnapshot]
+	repo                  repository.OperationsRepository
+	notifier              *alerting.Notifier
+	registry              *prometheus.Registry
+	requests              *prometheus.CounterVec
+	stripeWebhookFailures *prometheus.CounterVec
+	latency               *prometheus.HistogramVec
+	desc                  map[string]*prometheus.Desc
+	core, tenants         atomic.Pointer[operationSnapshot]
 }
 
 func (s *Server) ConfigureOperations(repo repository.OperationsRepository, notifier *alerting.Notifier) {
 	m := &operationsMonitor{
 		repo: repo, notifier: notifier, registry: prometheus.NewRegistry(), desc: make(map[string]*prometheus.Desc),
-		requests: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hostkit_http_requests_total", Help: "HTTP responses by route pattern and status code."}, []string{"route", "code"}),
-		latency:  prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "hostkit_http_request_duration_seconds", Help: "HTTP request duration by route pattern."}, []string{"route"}),
+		requests:              prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hostkit_http_requests_total", Help: "HTTP responses by route pattern and status code."}, []string{"route", "code"}),
+		stripeWebhookFailures: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hostkit_stripe_webhook_failures_total", Help: "Stripe webhook requests that failed verification or processing."}, []string{"stage"}),
+		latency:               prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "hostkit_http_request_duration_seconds", Help: "HTTP request duration by route pattern."}, []string{"route"}),
 	}
 	m.addMetric("job_queue_depth", "Current queued, running and dead jobs.", "state", "action")
 	m.addMetric("job_oldest_queued_seconds", "Age of the oldest queued job.")
@@ -69,7 +71,7 @@ func (s *Server) ConfigureOperations(repo repository.OperationsRepository, notif
 	m.addMetric("cert_probe_success", "Whether the last HTTPS certificate probe could read a matching leaf.", "domain_id")
 	m.addMetric("tenants_over_quota", "Number of tenants observed over a quota by resource kind.", "kind")
 	m.addMetric("operations_snapshot_timestamp_seconds", "Last successful collection time by probe group.", "group")
-	m.registry.MustRegister(m, m.requests, m.latency, prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
+	m.registry.MustRegister(m, m.requests, m.latency, m.stripeWebhookFailures, prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
 	s.operations = m
 }
 

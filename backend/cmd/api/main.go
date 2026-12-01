@@ -90,7 +90,30 @@ func main() {
 		slog.Error("HOSTKIT_DOMAIN_PROOF_GRACE must be a duration of at least one second")
 		os.Exit(1)
 	}
+	var stripeBilling *billing.Stripe
+	switch envOrDefault("BILLING_PROVIDER", "none") {
+	case "none":
+	case "stripe":
+		stripeGrace, err := time.ParseDuration(envOrDefault("STRIPE_GRACE_PERIOD", "168h"))
+		if err != nil || stripeGrace < time.Second {
+			slog.Error("STRIPE_GRACE_PERIOD must be a duration of at least one second")
+			os.Exit(1)
+		}
+		stripeBilling, err = billing.NewStripe(billing.StripeConfig{
+			SecretKey: os.Getenv("STRIPE_SECRET_KEY"), WebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET"),
+			PublishableKey: os.Getenv("STRIPE_PUBLISHABLE_KEY"), SuccessURL: os.Getenv("STRIPE_SUCCESS_URL"),
+			CancelURL: os.Getenv("STRIPE_CANCEL_URL"), Grace: stripeGrace,
+		})
+		if err != nil {
+			slog.Error("Stripe billing configuration failed", "error", err)
+			os.Exit(1)
+		}
+	default:
+		slog.Error("BILLING_PROVIDER must be none or stripe")
+		os.Exit(1)
+	}
 	srv := api.NewServer(store, api.Config{
+		Stripe:                 stripeBilling,
 		JobSecrets:             secrets,
 		TrustedProxyCIDRs:      os.Getenv("TRUSTED_PROXY_CIDRS"),
 		BackupsEnabled:         backupsEnabled,
@@ -158,6 +181,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go srv.RunBillingUsage(ctx)
+	go srv.RunStripeBilling(ctx)
 	if billingWebhook != nil {
 		go billing.Run(ctx, store.Billing(), billingWebhook.SendJSON)
 	}

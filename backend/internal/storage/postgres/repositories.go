@@ -36,7 +36,7 @@ func (r *userRepo) ByUsername(ctx context.Context, username string) (repository.
 	return scanUser(row)
 }
 func (r *userRepo) ListByTenantID(ctx context.Context, tenantID int64) ([]repository.User, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id,tenant_id,role,username,password_hash,status,created_at,updated_at FROM users WHERE tenant_id=$1 ORDER BY id`, tenantID)
+	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,tenant_id,role,username,password_hash,status,created_at,updated_at FROM users WHERE tenant_id=$1 ORDER BY id`, tenantID)
 	if err != nil {
 		return nil, err
 	}

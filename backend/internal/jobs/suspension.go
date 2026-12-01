@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
@@ -20,13 +21,12 @@ type serviceDomain struct {
 	Mailboxes []serviceMailbox `json:"mailboxes"`
 }
 
-func (w *Worker) suspensionInput(ctx context.Context, tenant repository.Tenant, jobID int64, input json.RawMessage) (json.RawMessage, string, error) {
-	var req struct {
-		Status string `json:"status"`
-	}
-	if err := json.Unmarshal(input, &req); err != nil {
-		return nil, "", err
-	}
+type suspensionRequest struct {
+	Status string `json:"status"`
+	Reason string `json:"reason"`
+}
+
+func (w *Worker) suspensionInput(ctx context.Context, tenant repository.Tenant, jobID int64, req suspensionRequest) (json.RawMessage, string, error) {
 	switch req.Status {
 	case "active", "provisioning", "suspended":
 	default:
@@ -66,4 +66,37 @@ func (w *Worker) suspensionInput(ctx context.Context, tenant repository.Tenant, 
 		"job_id": jobID, "suspended": req.Status == "suspended", "domains": inventory,
 	})
 	return raw, req.Status, err
+}
+
+func (w *Worker) confirmBillingSuspension(ctx context.Context, tenant repository.Tenant, job repository.Job, status string, billing bool) error {
+	store := w.store.Billing()
+	state, err := store.StripeState(ctx, tenant.ID)
+	if err != nil {
+		return err
+	}
+	if !billing && !state.BillingSuspended(tenant) {
+		return nil
+	}
+	state.SuspensionJob = 0
+	if status == "suspended" {
+		state.SuspensionJob = job.ID
+	}
+	if err := store.SaveStripeState(ctx, state); err != nil {
+		return err
+	}
+	if !billing {
+		return nil
+	}
+	const event = "billing.service.confirmed"
+	data, err := json.Marshal(map[string]any{"job_id": job.ID, "status": status, "reason": "billing"})
+	if err != nil {
+		return err
+	}
+	now := time.Now().Unix()
+	if _, err := w.store.AuditLogs().Create(ctx, repository.AuditLog{
+		TenantID: &tenant.ID, ActorRole: "worker", ActorID: job.ActorID, Action: event, Target: fmt.Sprintf("job:%d", job.ID), Result: "success", Metadata: string(data),
+	}); err != nil {
+		return err
+	}
+	return store.Enqueue(ctx, repository.BillingEvent{ID: fmt.Sprintf("%s:%d", event, job.ID), Type: event, TenantID: tenant.ID, OccurredAt: now, Data: data})
 }

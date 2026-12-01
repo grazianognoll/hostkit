@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/emanuele/hostkit/backend/internal/billing"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
@@ -55,7 +56,7 @@ func (s *Server) handlePlans(w http.ResponseWriter, r *http.Request) {
 				if _, err = plans.ByID(ctx, id); err != nil {
 					return err
 				}
-				return mailRequestError{http.StatusConflict, "default or assigned plans cannot be deleted"}
+				return mailRequestError{http.StatusConflict, "default, assigned, or Stripe-linked plans cannot be deleted"}
 			}
 			return err
 		})
@@ -69,13 +70,14 @@ func (s *Server) handlePlans(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Name       string                    `json:"name"`
-		Slug       string                    `json:"slug"`
-		Active     *bool                     `json:"active"`
-		PriceCents int64                     `json:"price_cents"`
-		Currency   string                    `json:"currency"`
-		Interval   string                    `json:"interval"`
-		Limits     repository.LimitOverrides `json:"limits"`
+		StripePriceID *string                   `json:"stripe_price_id"`
+		Name          string                    `json:"name"`
+		Slug          string                    `json:"slug"`
+		Active        *bool                     `json:"active"`
+		PriceCents    int64                     `json:"price_cents"`
+		Currency      string                    `json:"currency"`
+		Interval      string                    `json:"interval"`
+		Limits        repository.LimitOverrides `json:"limits"`
 	}
 	if err := decodeJSON(r, s.cfg.MaxBodyBytes, &input); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid plan body"})
@@ -95,6 +97,10 @@ func (s *Server) handlePlans(w http.ResponseWriter, r *http.Request) {
 		!planCurrency.MatchString(input.Currency) || input.PriceCents < 0 || (input.Interval != "monthly" && input.Interval != "yearly" && input.Interval != "none") ||
 		(id == 1 && (input.Slug != "default" || !*input.Active)) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid plan metadata"})
+		return
+	}
+	if input.StripePriceID != nil && *input.StripePriceID != "" && (!stripePriceID.MatchString(*input.StripePriceID) || billing.RecurringInterval(input.Interval) == "") {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid Stripe price ID or interval"})
 		return
 	}
 	if err := repository.ValidateOverrides(input.Limits); err != nil {
@@ -119,41 +125,51 @@ func (s *Server) handlePlans(w http.ResponseWriter, r *http.Request) {
 			if item.ID != id && item.Slug == plan.Slug {
 				return mailRequestError{http.StatusConflict, "plan slug already exists"}
 			}
+			if item.ID == id {
+				plan.StripePriceID = item.StripePriceID
+				if item.StripePriceID != "" && ((input.StripePriceID != nil && *input.StripePriceID != item.StripePriceID) ||
+					item.PriceCents != plan.PriceCents || item.Currency != plan.Currency || item.Interval != plan.Interval) {
+					return mailRequestError{http.StatusConflict, "create a new plan to change a linked Stripe price"}
+				}
+			}
+		}
+		linkingPrice := plan.StripePriceID == "" && input.StripePriceID != nil && *input.StripePriceID != ""
+		if linkingPrice {
+			plan.StripePriceID = *input.StripePriceID
+			if s.cfg.Stripe == nil {
+				return mailRequestError{http.StatusServiceUnavailable, "enable Stripe billing to link a price"}
+			}
+			if _, err := plans.ByStripePrice(ctx, plan.StripePriceID); err == nil {
+				return mailRequestError{http.StatusConflict, "Stripe price already belongs to a plan"}
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err := s.cfg.Stripe.ValidatePrice(ctx, plan); err != nil {
+				if errors.Is(err, billing.ErrPriceMismatch) {
+					return mailRequestError{http.StatusBadRequest, "Stripe price does not match plan metadata"}
+				}
+				return err
+			}
+		}
+		for _, item := range catalog {
 			if item.ID == id && reflect.DeepEqual(item, plan) {
 				return nil
 			}
 		}
 		if id == 0 {
 			plan, err = plans.Save(ctx, plan)
-			return err
-		}
-		tenants, err := plans.TenantIDs(ctx, id)
-		if err != nil {
-			return err
-		}
-		// Lock affected tenants before making the catalog change visible to quota checks.
-		before := make(map[int64]repository.TenantPlan, len(tenants))
-		for _, tenantID := range tenants {
-			if err := s.store.WithDatabaseTransaction(ctx, tenantID, func(ctx context.Context) error {
-				item, err := plans.ForTenant(ctx, tenantID)
-				before[tenantID] = item
-				return err
-			}); err != nil {
-				return err
+			if err == nil && linkingPrice {
+				err = s.auditPlanPrice(ctx, &user, plan)
 			}
-		}
-		plan, err = plans.Save(ctx, plan)
-		if err != nil {
 			return err
 		}
-		for _, tenantID := range tenants {
-			if err := s.publishPlanChange(ctx, user, tenantID, before[tenantID]); err != nil {
-				return err
-			}
+		plan, err = s.savePlanAndPublish(ctx, user, plan)
+		if err == nil && linkingPrice {
+			err = s.auditPlanPrice(ctx, &user, plan)
 		}
-		return nil
+		return err
 	})
-	if writePlanError(w, err) {
+	if writeStripeError(w, err) {
 		return
 	}
 	status := http.StatusOK
@@ -161,6 +177,36 @@ func (s *Server) handlePlans(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusCreated
 	}
 	writeJSON(w, status, plan)
+}
+
+// The caller holds the catalog transaction. Lock affected tenants before the
+// catalog change becomes visible to their quota checks.
+func (s *Server) savePlanAndPublish(ctx context.Context, user repository.User, plan repository.Plan) (repository.Plan, error) {
+	plans := s.store.Plans()
+	tenants, err := plans.TenantIDs(ctx, plan.ID)
+	if err != nil {
+		return plan, err
+	}
+	before := make(map[int64]repository.TenantPlan, len(tenants))
+	for _, id := range tenants {
+		if err := s.store.WithDatabaseTransaction(ctx, id, func(ctx context.Context) error {
+			item, err := plans.ForTenant(ctx, id)
+			before[id] = item
+			return err
+		}); err != nil {
+			return plan, err
+		}
+	}
+	plan, err = plans.Save(ctx, plan)
+	if err != nil {
+		return plan, err
+	}
+	for _, id := range tenants {
+		if err := s.publishPlanChange(ctx, user, id, before[id]); err != nil {
+			return plan, err
+		}
+	}
+	return plan, nil
 }
 
 func writePlanError(w http.ResponseWriter, err error) bool {
@@ -204,14 +250,19 @@ func (s *Server) handleTenantPlan(w http.ResponseWriter, r *http.Request) {
 		if writeQuotaError(w, err, "load database user count failed") {
 			return
 		}
+		billingState, err := s.store.Billing().StripeState(ctx, id)
+		if writePlanError(w, err) {
+			return
+		}
 		type detailUsage struct {
 			repository.UsageRecord
 			DatabaseUsers int `json:"database_users"`
 		}
 		writeJSON(w, http.StatusOK, struct {
 			repository.TenantPlan
-			Usage detailUsage `json:"usage"`
-		}{plan, detailUsage{usage, len(databaseUsers)}})
+			Usage   detailUsage            `json:"usage"`
+			Billing repository.StripeState `json:"billing"`
+		}{plan, detailUsage{usage, len(databaseUsers)}, billingState})
 		return
 	}
 	if r.Method != http.MethodPatch {
@@ -249,6 +300,9 @@ func (s *Server) handleTenantPlan(w http.ResponseWriter, r *http.Request) {
 				}
 				if !plan.Active && plan.ID != before.Plan.ID {
 					return mailRequestError{http.StatusConflict, "plan is inactive"}
+				}
+				if err := s.makeBillingManual(ctx, id, user); err != nil {
+					return err
 				}
 				if plan.ID != before.Plan.ID {
 					if err := plans.Assign(ctx, id, plan.ID); err != nil {
@@ -426,4 +480,8 @@ func summarizeUsage(records []repository.UsageRecord) map[string]usageMetric {
 		}
 	}
 	return summary
+}
+
+func (s *Server) auditPlanPrice(ctx context.Context, user *repository.User, plan repository.Plan) error {
+	return s.audit(ctx, user, "billing.plan.price_linked", "plan:"+strconv.FormatInt(plan.ID, 10), "success", "{}")
 }

@@ -34,6 +34,11 @@ type BillingEvent struct {
 }
 
 type BillingRepository interface {
+	StripeState(context.Context, int64) (StripeState, error)
+	ByStripeCustomer(context.Context, string) (int64, error)
+	SaveStripeState(context.Context, StripeState) error
+	ClaimStripeEvent(context.Context, string, int64) (bool, error)
+	StripeReconcileIDs(context.Context, int64) ([]int64, error)
 	Deliveries(context.Context, int64, int) ([]BillingDelivery, error)
 	RetryDelivery(context.Context, int64, string, time.Time) (bool, error)
 	Counts(context.Context, int64) (UsageRecord, error)
