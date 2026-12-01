@@ -1,12 +1,14 @@
 package jobs
 
 import (
+	"database/sql"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
 	"github.com/emanuele/hostkit/backend/internal/agenttest"
@@ -136,9 +138,21 @@ func TestPostgresQuotaReconciliation(t *testing.T) {
 		t.Fatalf("failed block did not preserve intent: %+v", db)
 	}
 	second := addGrant("second", "active")
+	now := time.Now().UTC()
+	if err := store.PostgresCleanup().OpenWindow(ctx, repository.CleanupWindow{
+		DatabaseID: db.ID, TenantID: tenant.ID, OpenedBy: 1, OpenedAt: now, ExpiresAt: now.Add(time.Minute),
+	}, true); err != nil {
+		t.Fatal(err)
+	}
 	step(95, 100, false, "over_quota", false)
 	step(90, 100, false, "over_quota", false)
+	if _, err := store.PostgresCleanup().ActiveWindow(ctx, tenant.ID, db.ID); err != nil {
+		t.Fatalf("still over-quota window closed: %v", err)
+	}
 	step(89, 100, true, "over_quota", true, first, second)
+	if _, err := store.PostgresCleanup().ActiveWindow(ctx, tenant.ID, db.ID); err != sql.ErrNoRows {
+		t.Fatalf("recovered window remained open after unsuccessful ACL restore: %v", err)
+	}
 	step(89, 100, false, "active", true, first, second)
 	step(105, 100, false, "over_quota", false)
 	step(105, 102, false, "over_quota", false)

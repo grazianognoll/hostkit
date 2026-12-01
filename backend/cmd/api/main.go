@@ -90,19 +90,31 @@ func main() {
 		slog.Error("HOSTKIT_DOMAIN_PROOF_GRACE must be a duration of at least one second")
 		os.Exit(1)
 	}
+	cleanupMaxOpens, err := strconv.Atoi(envOrDefault("HOSTKIT_PG_CLEANUP_MAX_OPENS", "3"))
+	if err != nil || cleanupMaxOpens < 1 {
+		slog.Error("HOSTKIT_PG_CLEANUP_MAX_OPENS must be a positive integer")
+		os.Exit(1)
+	}
+	cleanupPeriod, err := time.ParseDuration(envOrDefault("HOSTKIT_PG_CLEANUP_PERIOD", "24h"))
+	if err != nil || cleanupPeriod < time.Second {
+		slog.Error("HOSTKIT_PG_CLEANUP_PERIOD must be at least one second")
+		os.Exit(1)
+	}
 	srv := api.NewServer(store, api.Config{
-		JobSecrets:             secrets,
-		TrustedProxyCIDRs:      os.Getenv("TRUSTED_PROXY_CIDRS"),
-		BackupsEnabled:         backupsEnabled,
-		BillingDeliveryEnabled: os.Getenv("BILLING_WEBHOOK_URL") != "",
-		AgentClient:            agentClient,
-		SessionTTL:             24 * time.Hour,
-		DomainProofGrace:       grace,
-		CookieSecure:           os.Getenv("COOKIE_INSECURE") == "",
-		TOTPIssuer:             envOrDefault("TOTP_ISSUER", "HostKit"),
-		WebAuthnRPID:           rpID,
-		WebAuthnOrigin:         envOrDefault("WEBAUTHN_ORIGIN", "http://localhost:3000"),
-		WebAuthnDisplayName:    envOrDefault("WEBAUTHN_DISPLAY_NAME", "HostKit"),
+		PostgresCleanupMaxOpens: cleanupMaxOpens,
+		PostgresCleanupPeriod:   cleanupPeriod,
+		JobSecrets:              secrets,
+		TrustedProxyCIDRs:       os.Getenv("TRUSTED_PROXY_CIDRS"),
+		BackupsEnabled:          backupsEnabled,
+		BillingDeliveryEnabled:  os.Getenv("BILLING_WEBHOOK_URL") != "",
+		AgentClient:             agentClient,
+		SessionTTL:              24 * time.Hour,
+		DomainProofGrace:        grace,
+		CookieSecure:            os.Getenv("COOKIE_INSECURE") == "",
+		TOTPIssuer:              envOrDefault("TOTP_ISSUER", "HostKit"),
+		WebAuthnRPID:            rpID,
+		WebAuthnOrigin:          envOrDefault("WEBAUTHN_ORIGIN", "http://localhost:3000"),
+		WebAuthnDisplayName:     envOrDefault("WEBAUTHN_DISPLAY_NAME", "HostKit"),
 	})
 	srv.SetDBPinger(db)
 	if err := srv.ConfigureDomainDNS(envOrDefault("HOSTKIT_DNS_RESOLVERS", "1.1.1.1,8.8.8.8"), os.Getenv("HOSTKIT_PUBLIC_IPS")); err != nil {
@@ -177,6 +189,8 @@ func main() {
 		os.Exit(1)
 	}
 	worker.ConfigureQuotaResume(resumePercent)
+	srv.ConfigurePostgresCleanup(worker)
+	go worker.RunPostgresCleanupExpiry(ctx)
 	if reconcileInterval > 0 {
 		go worker.RunReconciler(ctx, reconcileInterval)
 	}

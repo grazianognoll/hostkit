@@ -152,6 +152,9 @@ func postgresVerifier(password string) (string, error) {
 }
 
 func (e *Executor) postgresAction(ctx context.Context, action, tenant string, payload json.RawMessage) (string, error) {
+	if action == ActionPostgresCleanup {
+		return e.postgresCleanup(ctx, tenant, payload)
+	}
 	if action == "postgres_apply_quota" {
 		return e.postgresQuota(ctx, tenant, payload)
 	}

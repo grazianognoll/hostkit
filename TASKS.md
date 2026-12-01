@@ -27,7 +27,8 @@
 
 ## Open engineering work
 
-- [ ] Temporary PostgreSQL cleanup access, general database credential rotation and table-level PostgreSQL ACL drift.
+- [x] Agent-mediated PostgreSQL cleanup windows for hard-blocked databases.
+- [ ] General database credential rotation and table-level PostgreSQL ACL drift.
 - [ ] Certificate status and automated SMTP delivery probes.
 - [ ] Payment processing, invoicing and subscription lifecycle.
 - [ ] Tenant automation credentials, team roles and richer client self-service. [Feature roadmap](ROADMAP_FEATURES.md)
