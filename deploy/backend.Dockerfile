@@ -14,5 +14,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 WORKDIR /srv/hostkit
 COPY --from=build /bin/hostkit-* /usr/local/bin/
 COPY --from=build /src/backend/migrations-pg ./migrations-pg
+COPY deploy/compose-backend.sh /usr/local/bin/hostkit-compose-backend
 USER 65532:65532
 CMD ["hostkit-api"]

@@ -27,8 +27,15 @@ func main() {
 
 	registry := actions.NewRegistry()
 	srv := server.New(registry, sharedToken)
+	prepare, stop := context.WithTimeout(context.Background(), 2*time.Minute)
+	err := srv.PrepareHost(prepare)
+	stop()
+	if err != nil {
+		slog.Error("host preparation failed", "host_mode", actions.HostMode(), "error", err)
+		os.Exit(1)
+	}
 	preflight, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	err := srv.CheckBackupTools(preflight)
+	err = srv.CheckBackupTools(preflight)
 	cancel()
 	if err != nil {
 		slog.Error("backup tools unavailable", "error", err)
@@ -47,7 +54,7 @@ func main() {
 		}
 	}()
 
-	slog.Info("hostkit-agent listening", "addr", addr)
+	slog.Info("hostkit-agent listening", "addr", addr, "host_mode", actions.HostMode())
 	if err := serveAgent(newActionServer(addr, srv.Handler())); err != nil {
 		slog.Error("server stopped", "error", err)
 		os.Exit(1)

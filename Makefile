@@ -54,4 +54,12 @@ frontend-test-integration:
 
 .PHONY: doctor
 doctor:
-	@go run ./backend/cmd/doctor
+	@if [ "$${HOSTKIT_HOST_MODE:-$$(sed -n 's/^HOSTKIT_HOST_MODE=//p' .env 2>/dev/null)}" = container ]; then \
+		docker compose -f docker-compose.yml -f docker-compose.standalone.yml exec -T backend hostkit-doctor; \
+	else \
+		go run ./backend/cmd/doctor; \
+	fi
+
+.PHONY: compose-standalone
+compose-standalone:
+	@scripts/compose-standalone.sh

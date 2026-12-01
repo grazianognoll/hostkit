@@ -1,0 +1,21 @@
+Port 22
+HostKey /var/lib/hostkit-sftp/ssh_host_ed25519_key
+PidFile /run/sshd.pid
+UsePAM no
+PermitRootLogin no
+AllowUsers t????????????????
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+AuthorizedKeysFile /etc/hostkit-sftp/current/keys/%u
+ChrootDirectory %h
+ForceCommand internal-sftp -d /web
+Subsystem sftp internal-sftp
+DisableForwarding yes
+AllowTcpForwarding no
+X11Forwarding no
+PermitTunnel no
+PermitTTY no
+PermitUserRC no
+PermitUserEnvironment no
+Include /etc/hostkit-sftp/current/sshd/*.conf

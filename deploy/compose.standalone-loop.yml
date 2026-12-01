@@ -1,0 +1,26 @@
+# Use only after the host clients directory has shared propagation.
+services:
+  agent:
+    cap_add: [SYS_ADMIN]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:unconfined
+      - apparmor:unconfined
+    devices:
+      - /dev/loop-control
+    # Ubuntu device nodes are exposed by the helper as a bounded set of mappings.
+    environment:
+      HOSTKIT_LOOP_ENABLED: "1"
+    volumes:
+      - type: bind
+        source: "${HOSTKIT_CLIENTS_ROOT:-/srv/clients}"
+        target: "${HOSTKIT_CLIENTS_ROOT:-/srv/clients}"
+        bind:
+          propagation: rshared
+  sftp:
+    volumes:
+      - type: bind
+        source: "${HOSTKIT_CLIENTS_ROOT:-/srv/clients}"
+        target: "${HOSTKIT_CLIENTS_ROOT:-/srv/clients}"
+        bind:
+          propagation: rslave

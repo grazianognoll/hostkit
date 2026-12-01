@@ -286,6 +286,21 @@ func TestAdminJobsCreateAndList(t *testing.T) {
 	}
 }
 
+func TestStandaloneRejectsOversizedSFTPPasswordBeforeUpdatingSettings(t *testing.T) {
+	t.Setenv("HOSTKIT_HOST_MODE", "container")
+	tenantID := int64(1)
+	ctx := context.WithValue(t.Context(), principalContextKey{}, Principal{User: repository.User{TenantID: &tenantID}})
+	// U+00E9 is two bytes. OpenSSH applies a byte limit.
+	body := `{"new_password":"` + strings.Repeat("é", 513) + `"}`
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/me/sftp/password", strings.NewReader(body))
+	out := httptest.NewRecorder()
+	server := Server{cfg: Config{MaxBodyBytes: 4096}}
+	server.handleMeSFTPPassword(out, req)
+	if out.Code != http.StatusBadRequest || !strings.Contains(out.Body.String(), "at most 1024 bytes") {
+		t.Fatalf("oversized password response: %d %s", out.Code, out.Body.String())
+	}
+}
+
 func TestSFTPPasswordAuthToggleRequiresSSHKeyForKeyOnly(t *testing.T) {
 	t.Parallel()
 

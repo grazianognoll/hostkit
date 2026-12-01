@@ -7,15 +7,22 @@ import (
 	"time"
 
 	"golang.org/x/sync/singleflight"
+
+	"github.com/emanuele/hostkit/backend/internal/agentclient"
 )
 
 type readinessConfig struct {
 	schema, agent, dns func(context.Context) error
 	mail               bool
+	host               func() map[string]string
 }
 
 func (s *Server) ConfigureReadiness(schema, agent, dns func(context.Context) error, mail bool) {
 	s.readiness = readinessConfig{schema: schema, agent: cachedReadinessProbe(agent), dns: cachedReadinessProbe(dns), mail: mail}
+}
+
+func (s *Server) ConfigureHostReadiness(host func() map[string]string) {
+	s.readiness.host = host
 }
 
 // Coalesce requests so public readiness polling cannot drive an external probe
@@ -55,6 +62,7 @@ func cachedReadinessProbe(check func(context.Context) error) func(context.Contex
 }
 
 type readinessReport struct {
+	HostMode    string            `json:"host_mode"`
 	Status      string            `json:"status"`
 	MailBackend string            `json:"mail_backend"`
 	Checks      map[string]string `json:"checks"`
@@ -63,7 +71,7 @@ type readinessReport struct {
 func (s *Server) checkReadiness(ctx context.Context) readinessReport {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	report := readinessReport{Status: "ok", Checks: map[string]string{"database": "unavailable", "migrations": "unavailable", "agent": "unavailable", "mail": "disabled", "dns": "disabled"}}
+	report := readinessReport{HostMode: agentclient.HostMode(), Status: "ok", Checks: map[string]string{"database": "unavailable", "migrations": "unavailable", "agent": "unavailable", "mail": "disabled", "dns": "disabled"}}
 	type result struct{ name, status string }
 	results := make(chan result, 4)
 	tests := map[string]func(context.Context) error{"migrations": s.readiness.schema, "agent": s.readiness.agent, "dns": s.readiness.dns}
@@ -92,6 +100,17 @@ func (s *Server) checkReadiness(ctx context.Context) readinessReport {
 		case item := <-results:
 			report.Checks[item.name] = item.status
 		case <-ctx.Done():
+		}
+	}
+	if report.HostMode == "container" {
+		report.Checks["sftp"] = "unavailable"
+		if s.readiness.host != nil {
+			host := s.readiness.host()
+			for _, name := range []string{"sftp", "quota_backend", "mount_propagation", "quota", "quota_detail", "volumes_unavailable_at_startup"} {
+				if value := host[name]; value != "" {
+					report.Checks[name] = value
+				}
+			}
 		}
 	}
 	report.MailBackend = s.currentMailHealth().Backend

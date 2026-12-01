@@ -1,0 +1,34 @@
+# Apply after docker-compose.standalone.yml on an 8 GB Raspberry Pi.
+services:
+  postgres:
+    mem_limit: 512m
+    shm_size: 128m
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "work_mem=2MB", "-c", "max_connections=40"]
+
+  customer-postgres:
+    mem_limit: 1024m
+    shm_size: 128m
+    command:
+      - postgres
+      - -c
+      - hba_file=/etc/hostkit/pg_hba.conf
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - work_mem=2MB
+      - -c
+      - max_connections=60
+
+  mysql:
+    mem_limit: 1536m
+    command:
+      - --skip-name-resolve
+      - --partial-revokes=OFF
+      - --innodb-buffer-pool-size=384M
+      - --innodb-log-buffer-size=16M
+      - --max-connections=60
+      - --tmp-table-size=16M
+      - --temptable-max-ram=64M
+      - --performance-schema=OFF

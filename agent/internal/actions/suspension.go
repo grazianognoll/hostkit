@@ -146,7 +146,7 @@ func (e *Executor) setSuspension(payload json.RawMessage) (output string, result
 		state.Complete = true
 		return "tenant services already active", e.writeSuspension(state)
 	}
-	if *req.Suspended && !state.Blocked {
+	if *req.Suspended && !state.Blocked && !containerMode() {
 		raw, err := e.host.run(ctx, "", nil, nil, "getent", "--", "shadow", req.Tenant)
 		if err != nil {
 			return "", err
@@ -164,6 +164,8 @@ func (e *Executor) setSuspension(payload json.RawMessage) (output string, result
 			}
 			state.UnixExpiry = time.Unix(days*86400, 0).UTC().Format(time.DateOnly)
 		}
+	}
+	if *req.Suspended {
 		state.Blocked = true
 	}
 	if err := e.writeSuspension(state); err != nil {
@@ -207,12 +209,18 @@ func (e *Executor) setSuspension(payload json.RawMessage) (output string, result
 	if err := e.applyMailSuspension(ctx, req, false); err != nil {
 		return "", err
 	}
-	args := []string{"--expiredate", state.UnixExpiry}
-	if state.UnlockUnix {
-		args = append(args, "--unlock")
-	}
-	if _, err := e.host.run(ctx, "", nil, nil, "usermod", append(args, "--", req.Tenant)...); err != nil {
-		return "", err
+	if containerMode() {
+		if err := e.setContainerAccountSuspension(ctx, req.AccountInput, false); err != nil {
+			return "", err
+		}
+	} else {
+		args := []string{"--expiredate", state.UnixExpiry}
+		if state.UnlockUnix {
+			args = append(args, "--unlock")
+		}
+		if _, err := e.host.run(ctx, "", nil, nil, "usermod", append(args, "--", req.Tenant)...); err != nil {
+			return "", err
+		}
 	}
 	if err := e.applyContainerSuspension(ctx, ids, false, &state); err != nil {
 		return "", err
@@ -234,7 +242,20 @@ func (e *Executor) tenantContainers(ctx context.Context, tenant string) ([]strin
 	return strings.Fields(string(ids)), err
 }
 
+func (e *Executor) setContainerAccountSuspension(ctx context.Context, a AccountInput, suspended bool) error {
+	return e.updateContainerAccount(ctx, a, false, false, func(account *sftpAccount) {
+		account.Suspended = suspended
+	})
+}
+
 func (e *Executor) lockTenantUnix(ctx context.Context, tenant, uid string) error {
+	if containerMode() {
+		id, err := strconv.ParseInt(uid, 10, 32)
+		if err != nil {
+			return err
+		}
+		return e.setContainerAccountSuspension(ctx, AccountInput{Tenant: tenant, UID: id}, true)
+	}
 	if _, err := e.host.run(ctx, "", nil, nil, "usermod", "--lock", "--expiredate", "1970-01-02", "--", tenant); err != nil {
 		return err
 	}

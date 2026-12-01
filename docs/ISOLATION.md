@@ -21,7 +21,7 @@ New IDs use random bytes and a unique database index. Unix UID and GID are the s
 
 The account has the `/usr/sbin/nologin` shell and uses OpenSSH internal SFTP in a chroot. Its home is root-owned mode `0755`. The tenant owns `web`, `logs` and `tmp`, each mode `0750`. OpenSSH reads `.ssh/authorized_keys` in that home. The agent controls the directory and atomically replaces its public-key file. Password authentication starts disabled. Rotation submits the password to `chpasswd` over stdin and enables password authentication. The password toggle can then disable it while keeping key access. The job worker encrypts pending password values and redacts terminal job records.
 
-The development Compose stack remains available for panel development. Host account and SSH operations need the Linux host service described above. The development agent container does not manage the host's account database or systemd.
+The systemd configuration above applies to host-managed accounts. In Compose-only mode the agent publishes a root-controlled account journal, NSS tables, public keys and sshd drop-ins to a private shared volume. The SFTP watcher validates and reloads those settings, and revokes active sessions for locked or removed tenants. Tenant homes retain the same ownership layout. The Docker-only setup and its loop-backed quotas are described in the [Compose-only install](INSTALL.md#compose-only-install). The source-mounted development Compose stack still uses simulated host accounts.
 
 ## Upgrading existing tenants
 

@@ -60,6 +60,12 @@ func main() {
 }
 
 func (r *report) run() {
+	mode := agentclient.HostMode()
+	if mode == "systemd" || mode == "container" {
+		r.item("PASS", "HOSTKIT_HOST_MODE", mode)
+	} else {
+		r.item("FAIL", "HOSTKIT_HOST_MODE", "set systemd or container")
+	}
 	shared, key, encryption := os.Getenv("AGENT_SHARED_TOKEN"), os.Getenv("AGENT_SIGNING_KEY"), os.Getenv("HOSTKIT_SECRET_KEY")
 	r.check("AGENT_SHARED_TOKEN", strongSecret(shared), "set an independent random secret of at least 32 characters")
 	r.check("AGENT_SIGNING_KEY", strongSecret(key) && key != shared, "set a separate random signing key of at least 32 characters")
@@ -69,8 +75,8 @@ func (r *report) run() {
 	agentEndpoint, agentOK := endpoint(agentURL, false)
 	r.check("AGENT_URL", agentOK, "set a valid HTTPS agent URL without credentials")
 	if agentOK && agentEndpoint.Scheme == "http" {
-		if os.Getenv("AGENT_ALLOW_INSECURE_HTTP") == "1" && os.Getenv("COOKIE_INSECURE") == "1" {
-			r.item("WARN", "agent mTLS", "cleartext development transport is enabled")
+		if os.Getenv("AGENT_ALLOW_INSECURE_HTTP") == "1" && (os.Getenv("COOKIE_INSECURE") == "1" || mode == "container") {
+			r.item("WARN", "agent mTLS", "signed agent requests are transported over HTTP")
 		} else {
 			r.item("FAIL", "agent mTLS", "production requires verified mutual TLS")
 		}
@@ -193,16 +199,35 @@ func (r *report) agent(client *agentclient.Client) {
 	if err != nil || json.Unmarshal([]byte(result.Output), &checks) != nil {
 		r.item("FAIL", "agent prerequisites", "diagnostics unavailable; check agent version")
 	} else {
+		if agentclient.HostMode() == "container" {
+			r.check("agent host mode", checks["host_mode"] == "container", "backend and agent must both use container host mode")
+			r.check("SFTP sshd", checks["sftp"] == "ok", "sshd is stopped or has not accepted the current configuration")
+			r.item("PASS", "quota backend", checks["quota_backend"])
+			if count := checks["volumes_unavailable_at_startup"]; count != "" {
+				r.item("WARN", "tenant loop volumes", count+" volumes unavailable at agent startup. See agent logs")
+			}
+			if checks["mount_propagation"] == "true" {
+				r.item("PASS", "shared mount propagation", "available")
+			} else {
+				r.item("WARN", "shared mount propagation", "unavailable")
+			}
+		} else if checks["host_mode"] == "container" {
+			r.item("FAIL", "agent host mode", "backend and agent host modes differ")
+		}
 		backupsEnabled := os.Getenv("HOSTKIT_BACKUPS_ENABLED") == "1"
 		for _, name := range []string{"docker", "docker_compose", "mysql", "restic", "mysqldump", "pg_dump", "pg_restore", "psql", "backup_targets", "quota", "mysql_tls", "postgres_tls"} {
 			status := checks[name]
 			switch {
-			case status == "development_unverified" && os.Getenv("COOKIE_INSECURE") == "1":
-				r.item("WARN", name, "database server identity is unverified in development")
+			case status == "development_unverified" && (os.Getenv("COOKIE_INSECURE") == "1" || agentclient.HostMode() == "container"):
+				r.item("WARN", name, "database server identity is unverified")
 			case status == "ok":
 				r.item("PASS", name, status)
 			case name == "quota" && status == "measurement_only":
-				r.item("WARN", name, "measurement only; filesystem writes are unrestricted by HostKit")
+				detail := "measurement only. Panel limits apply, but SFTP and filesystem writes have no hard ceiling"
+				if checks["quota_detail"] != "" {
+					detail += ". " + checks["quota_detail"]
+				}
+				r.item("WARN", name, detail)
 			case name == "backup_targets" && status == "not_configured" && !backupsEnabled:
 				r.item("WARN", name, "backups are disabled and no target is configured")
 			case (name == "restic" || name == "mysqldump" || name == "pg_dump" || name == "pg_restore" || name == "psql") && !backupsEnabled:

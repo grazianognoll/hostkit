@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+status=/run/hostkit-sftp/loaded
+test -f "$status"
+test "$(($(date +%s) - $(stat -c %Y "$status")))" -le 10
+kill -0 "$(cat /run/sshd.pid)"

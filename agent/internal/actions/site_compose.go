@@ -58,7 +58,8 @@ type siteBind struct {
 	Target   string `yaml:"target"`
 	ReadOnly bool   `yaml:"read_only"`
 	Bind     struct {
-		CreateHostPath bool `yaml:"create_host_path"`
+		CreateHostPath bool   `yaml:"create_host_path"`
+		Propagation    string `yaml:"propagation,omitempty"`
 	} `yaml:"bind"`
 }
 
@@ -287,6 +288,7 @@ func (e *Executor) siteComposeFiles(policy []byte, req containerInput) ([]string
 		config   map[string]string
 	}
 	rendered := make([]renderedSite, 0, len(sites))
+	useSharedMount := e.tenantHasLoopImage(req.Tenant)
 	for i, site := range sites {
 		if i > 0 && sites[i-1].ID == site.ID {
 			return nil, fmt.Errorf("duplicate tenant site ID")
@@ -294,6 +296,14 @@ func (e *Executor) siteComposeFiles(policy []byte, req containerInput) ([]string
 		manifest, config, err := renderSite(req.Tenant, site, uid, cpu, memory, pids)
 		if err != nil {
 			return nil, err
+		}
+		if useSharedMount {
+			for name, service := range manifest.Services {
+				for i := range service.Volumes {
+					service.Volumes[i].Bind.Propagation = "rslave"
+				}
+				manifest.Services[name] = service
+			}
 		}
 		content, err := yaml.Marshal(manifest)
 		if err != nil {

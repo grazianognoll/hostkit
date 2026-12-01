@@ -20,6 +20,7 @@ func main() {
 	username := flag.String("username", "admin", "admin username")
 	passwordHash := flag.String("password-hash", "", "precomputed password hash")
 	passwordEnv := flag.String("password-env", "", "name of environment variable containing the admin password")
+	ifMissing := flag.Bool("if-missing", false, "leave an existing administrator unchanged")
 	flag.Parse()
 
 	hash, err := resolvePasswordHash(*passwordHash, *passwordEnv)
@@ -37,7 +38,7 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	if err := seedAdmin(ctx, db, driver, *username, hash); err != nil {
+	if err := seedAdminWithOptions(ctx, db, driver, *username, hash, *ifMissing); err != nil {
 		log.Fatalf("seed admin: %v", err)
 	}
 	log.Printf("seeded admin user %q", *username)
@@ -58,23 +59,43 @@ func resolvePasswordHash(hash, envName string) (string, error) {
 }
 
 func seedAdmin(ctx context.Context, db *sql.DB, driver, username, hash string) error {
+	return seedAdminWithOptions(ctx, db, driver, username, hash, false)
+}
+
+func seedAdminWithOptions(ctx context.Context, db *sql.DB, driver, username, hash string, ifMissing bool) error {
 	values := "?, ?"
 	if driver == "postgres" {
 		values = "$1, $2"
 	}
-	result, err := db.ExecContext(ctx, `
- INSERT INTO users (tenant_id, role, username, password_hash, status, created_at, updated_at)
- VALUES (NULL, 'admin', `+values+`, 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
- ON CONFLICT(username) DO UPDATE SET
+	conflict := `DO UPDATE SET
   password_hash = excluded.password_hash,
   status = excluded.status,
   updated_at = CURRENT_TIMESTAMP
- WHERE users.role = 'admin' AND users.tenant_id IS NULL;
- `, username, hash)
+ WHERE users.role = 'admin' AND users.tenant_id IS NULL`
+	if ifMissing {
+		conflict = "DO NOTHING"
+	}
+	result, err := db.ExecContext(ctx, `
+ INSERT INTO users (tenant_id, role, username, password_hash, status, created_at, updated_at)
+ VALUES (NULL, 'admin', `+values+`, 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+ ON CONFLICT(username) `+conflict+`;`, username, hash)
 	if err != nil {
 		return err
 	}
 	updated, err := result.RowsAffected()
+	if err == nil && updated == 0 && ifMissing {
+		query := "SELECT role = 'admin' AND tenant_id IS NULL FROM users WHERE username = ?"
+		if driver == "postgres" {
+			query = "SELECT role = 'admin' AND tenant_id IS NULL FROM users WHERE username = $1"
+		}
+		var admin bool
+		if err := db.QueryRowContext(ctx, query, username).Scan(&admin); err != nil {
+			return err
+		}
+		if admin {
+			return nil
+		}
+	}
 	if err == nil && updated != 1 {
 		return fmt.Errorf("username belongs to a non-admin account")
 	}

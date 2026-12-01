@@ -32,6 +32,12 @@ import (
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 
+	mode := agentclient.HostMode()
+	if mode != "systemd" && mode != "container" {
+		slog.Error("HOSTKIT_HOST_MODE must be systemd or container")
+		os.Exit(1)
+	}
+	slog.Info("configured host mode", "host_mode", mode)
 	secrets, err := secretbox.FromEnv(slog.Default())
 	if err != nil {
 		slog.Error("job encryption setup failed", "error", err)
@@ -153,6 +159,7 @@ func main() {
 		dnsCheck = func(ctx context.Context) error { return provider.CheckAccess(ctx, zone) }
 	}
 	srv.ConfigureReadiness(func(ctx context.Context) error { return backend.CheckSchema(ctx, db, dbDriver) }, agentClient.CheckReadiness, dnsCheck, mailConfigured)
+	srv.ConfigureHostReadiness(agentClient.HostReadiness)
 	cooldown, err := time.ParseDuration(envOrDefault("ALERT_COOLDOWN", "1h"))
 	if err != nil || cooldown < time.Minute {
 		slog.Error("ALERT_COOLDOWN must be a duration of at least one minute")

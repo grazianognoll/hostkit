@@ -159,3 +159,34 @@ func TestExecuteRejectsForgedResponses(t *testing.T) {
 		})
 	}
 }
+
+func TestStandaloneReadinessRequiresHealthySFTPAndMatchingMode(t *testing.T) {
+	t.Setenv("HOSTKIT_HOST_MODE", "container")
+	t.Setenv("AGENT_SIGNING_KEY", "")
+	for _, tc := range []struct {
+		name, output string
+		healthy      bool
+	}{
+		{"loop", `{"host_mode":"container","sftp":"ok","quota":"ok","quota_backend":"loop"}`, true},
+		{"measure", `{"host_mode":"container","sftp":"ok","quota":"measurement_only","quota_backend":"measure"}`, true},
+		{"unavailable_sftp", `{"host_mode":"container","sftp":"unavailable","quota":"ok"}`, false},
+		{"systemd", "ok", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req ExecuteRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Tenant != "hostkit-doctor" || req.Action != "quota_readiness" {
+					t.Errorf("unexpected readiness request: %+v %v", req, err)
+				}
+				_ = json.NewEncoder(w).Encode(ExecuteResponse{Status: "ok", Output: tc.output})
+			}))
+			client := New(server.URL, "agent-token")
+			if err := client.CheckReadiness(t.Context()); (err == nil) != tc.healthy {
+				t.Fatalf("unexpected readiness: %v", err)
+			}
+			if tc.healthy && client.HostReadiness()["quota_backend"] != tc.name {
+				t.Fatalf("diagnostics missing: %v", client.HostReadiness())
+			}
+		})
+	}
+}

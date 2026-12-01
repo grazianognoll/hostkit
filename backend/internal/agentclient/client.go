@@ -10,19 +10,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 type Client struct {
-	baseURL     string
-	sharedToken string
-	signingKey  []byte
-	httpClient  *http.Client
-	configErr   error
+	baseURL       string
+	sharedToken   string
+	signingKey    []byte
+	httpClient    *http.Client
+	configErr     error
+	hostReadiness atomic.Pointer[map[string]string]
 }
 
 type ExecuteRequest struct {
@@ -180,15 +183,41 @@ func responseMAC(key []byte, req *http.Request, status int, raw []byte) []byte {
 
 func (c *Client) ConfigError() error { return c.configErr }
 
+func HostMode() string {
+	if mode := os.Getenv("HOSTKIT_HOST_MODE"); mode != "" {
+		return mode
+	}
+	return "systemd"
+}
+
+func (c *Client) HostReadiness() map[string]string {
+	if report := c.hostReadiness.Load(); report != nil {
+		return maps.Clone(*report)
+	}
+	return nil
+}
+
 func (c *Client) CheckReadiness(ctx context.Context) error {
 	result, err := c.Execute(ctx, ExecuteRequest{
 		Action: "quota_readiness", Tenant: "hostkit-doctor", Payload: json.RawMessage("{}"),
 	})
 	if err != nil {
+		c.hostReadiness.Store(nil)
 		return err
 	}
-	if result.Status != "ok" || (result.Output != "ok" && result.Output != "measurement_only") {
-		return fmt.Errorf("agent filesystem quota prerequisite failed")
+	if result.Status == "ok" && HostMode() == "container" {
+		var report map[string]string
+		if json.Unmarshal([]byte(result.Output), &report) == nil && report["host_mode"] == "container" {
+			c.hostReadiness.Store(&report)
+			if report["sftp"] == "ok" && (report["quota"] == "ok" || report["quota"] == "measurement_only") {
+				return nil
+			}
+		} else {
+			c.hostReadiness.Store(nil)
+		}
 	}
-	return nil
+	if result.Status == "ok" && HostMode() == "systemd" && (result.Output == "ok" || result.Output == "measurement_only") {
+		return nil
+	}
+	return fmt.Errorf("agent host mode, SFTP, or filesystem quota prerequisite failed")
 }

@@ -1,0 +1,17 @@
+# Optional Docker Mailserver bindings, shared with deploy/docker-mailserver/compose.yml.
+services:
+  agent:
+    environment:
+      HOSTKIT_MAIL_BACKEND: docker-mailserver
+      HOSTKIT_DMS_CONTAINER: "${HOSTKIT_DMS_CONTAINER:-hostkit-dms}"
+      HOSTKIT_DMS_CONFIG: "${HOSTKIT_DMS_CONFIG:-/srv/hostkit-dms/config}"
+      HOSTKIT_DMS_DATA: "${HOSTKIT_DMS_DATA:-/srv/hostkit-dms/mail}"
+      BACKUP_MAIL_ROOT: "${HOSTKIT_DMS_DATA:-/srv/hostkit-dms/mail}"
+      BACKUP_MAIL_IMPORT_ROOT: "${BACKUP_MAIL_IMPORT_ROOT:-/srv/hostkit-mail-import}"
+    volumes:
+      - "${HOSTKIT_DMS_CONFIG:-/srv/hostkit-dms/config}:${HOSTKIT_DMS_CONFIG:-/srv/hostkit-dms/config}"
+      - "${HOSTKIT_DMS_DATA:-/srv/hostkit-dms/mail}:${HOSTKIT_DMS_DATA:-/srv/hostkit-dms/mail}:ro"
+      - "${BACKUP_MAIL_IMPORT_ROOT:-/srv/hostkit-mail-import}:${BACKUP_MAIL_IMPORT_ROOT:-/srv/hostkit-mail-import}"
+  backend:
+    environment:
+      HOSTKIT_MAIL_BACKEND: docker-mailserver

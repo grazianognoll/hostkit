@@ -561,6 +561,11 @@ func (s *Server) handleMeSFTPPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if agentclient.HostMode() == "container" && len(req.NewPassword) > 1024 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "SFTP password must be at most 1024 bytes"})
+		return
+	}
+
 	tenant, err := s.store.Tenants().ByID(r.Context(), *p.User.TenantID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load tenant failed"})
