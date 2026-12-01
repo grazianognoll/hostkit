@@ -14,8 +14,10 @@ export function TenantPlan({ tenant, data, catalog, onSaved }) {
     operation.run(async () => {
       const overrides = changedOverrides(data.effective_limits, data.overrides, form);
       const planID = Number(form.get("plan_id"));
-      if (planID === data.plan.id && !Object.keys(overrides).length) return "No changes to save";
-      await adminRequest(`/tenants/${tenant}/plan`, { method: "PATCH", csrf, body: { plan_id: planID, overrides } });
+      const assignPlan = planID !== data.plan.id || form.has("manual_billing");
+      if (!assignPlan && !Object.keys(overrides).length) return "No changes to save";
+      const body = assignPlan ? { plan_id: planID, overrides } : { overrides };
+      await adminRequest(`/tenants/${tenant}/plan`, { method: "PATCH", csrf, body });
       await onSaved();
       return "Tenant plan saved";
     });
@@ -23,10 +25,14 @@ export function TenantPlan({ tenant, data, catalog, onSaved }) {
 
   return <section className="ui-card">
     <h2>Plan and effective limits</h2>
-    <form key={JSON.stringify([tenant, data.plan.id, data.overrides])} onSubmit={save}>
+    <form key={JSON.stringify([tenant, data.plan.id, data.overrides, data.billing?.provider])} onSubmit={save}>
       <label>Plan <select className="ui-input" name="plan_id" defaultValue={data.plan.id}>
         {catalog.filter((p) => p.active || p.id === data.plan.id).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select></label>
+      {data.billing?.provider === "stripe" && <>
+        <label><input type="checkbox" name="manual_billing" /> Switch this tenant to manual billing</label>
+        <p>Assigning a plan switches the tenant to manual billing. Manage any existing charges or subscriptions in Stripe.</p>
+      </>}
       <p>Clear an override to inherit the plan value. A dash indicates an unavailable or inapplicable measurement.</p>
       <Table columns={["Limit", "Effective", "Usage", "Override"]} rows={Object.entries(data.effective_limits).map(([key, value]) => [
         key, limitLabel(key), value, usageForLimit(key, data.usage)?.toLocaleString(undefined, { maximumFractionDigits: 2 }) ?? "—",

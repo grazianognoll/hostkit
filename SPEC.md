@@ -18,13 +18,14 @@ The panel provides self-service tools for clients and management/provisioning to
 - Client self-service for SFTP password/auth mode, SSH keys, domains, email forwarding
 - Admin provisioning of new client accounts and feature toggles
 - Admin-managed plans and tenant overrides, daily usage snapshots and signed billing events
+- Optional Stripe Checkout and Customer Portal with subscription plan assignment and billing-specific suspension
 - Self-hosted email forwarding management
 - Audit logs with 30-day retention
 - Job-based execution for infrastructure mutations
 
 ### Out of Scope (v1)
 
-- Payments, invoice generation, and subscription enforcement
+- HostKit-generated invoices and metered payments
 - Domain ownership blocking, approval and periodic DNS revalidation
 - Multi-user client accounts (exactly one panel user per client in v1)
 

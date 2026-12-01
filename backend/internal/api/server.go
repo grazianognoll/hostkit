@@ -27,6 +27,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
 	"github.com/emanuele/hostkit/backend/internal/alerting"
 	"github.com/emanuele/hostkit/backend/internal/auth"
+	"github.com/emanuele/hostkit/backend/internal/billing"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
@@ -43,6 +44,7 @@ const (
 )
 
 type Config struct {
+	Stripe                 *billing.Stripe
 	TrustedProxyCIDRs      string
 	BackupsEnabled         bool
 	BillingDeliveryEnabled bool
@@ -221,6 +223,13 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux.Handle("/api/admin/plans", admin(s.handlePlans))
 	mux.Handle("/api/admin/plans/{plan}", admin(s.handlePlans))
+	mux.Handle("/api/admin/plans/{plan}/stripe-sync", s.withBrowserOrigin(admin(s.handleStripePlanSync), http.MethodPost))
+	mux.Handle("GET /api/admin/billing/subscriptions", s.withBrowserOrigin(admin(s.handleAdminStripeBilling), http.MethodGet))
+	clientBilling := s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleClientBilling), repository.RoleClient))), http.MethodGet, http.MethodPost)
+	mux.Handle("/api/me/billing", clientBilling)
+	mux.Handle("/api/me/billing/checkout", clientBilling)
+	mux.Handle("/api/me/billing/portal", clientBilling)
+	mux.HandleFunc("POST /api/billing/stripe/webhook", s.handleStripeWebhook)
 	mux.Handle("/api/admin/tenants/{tenant}", s.withBrowserOrigin(admin(s.handleTenantDetail), http.MethodGet))
 	mux.Handle("/api/admin/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet))
 	mux.Handle("/api/admin/tenants/{tenant}/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet, http.MethodPost))
@@ -2930,7 +2939,7 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 		// Block suspended tenants
 		if user.TenantID != nil && user.Role == repository.RoleClient {
 			tenant, tErr := s.store.Tenants().ByID(r.Context(), *user.TenantID)
-			if tErr == nil && tenant.Status == "suspended" {
+			if tErr == nil && tenant.Status == "suspended" && !s.allowSuspendedBilling(r, tenant) {
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "account suspended"})
 				return
 			}
