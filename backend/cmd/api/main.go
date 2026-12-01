@@ -19,6 +19,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/billing"
 	"github.com/emanuele/hostkit/backend/internal/dnsprovider"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
+	"github.com/emanuele/hostkit/backend/internal/mailconfig"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage"
 	"github.com/emanuele/hostkit/backend/internal/storage/postgres"
@@ -132,7 +133,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	mailConfigured := os.Getenv("HOSTKIT_MAIL_HOST") != "" || os.Getenv("MAILCOW_URL") != "" || os.Getenv("MAILCOW_API_URL") != ""
+	mailConfigured := mailconfig.Configured()
 	var dnsCheck func(context.Context) error
 	zone, token := os.Getenv("HOSTKIT_DNS_HEALTH_ZONE"), os.Getenv("HOSTKIT_CLOUDFLARE_TOKEN")
 	if zone != "" || token != "" {

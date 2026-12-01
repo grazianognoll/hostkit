@@ -228,16 +228,16 @@ End impersonation session. Clears cookie. Creates audit marker.
 Get audit entries newest first. Filters are `tenant_id`, `actor_id`, exact `action`, RFC 3339 `since` and `until`, and exclusive `before_id`. `limit` defaults to 100 and allows up to 500. Mutating API responses include an `X-Request-ID` header for correlation with audit entries.
 
 ### GET /api/admin/mailcow/status
-Return the last Mailcow API, version, container and TCP checks from the default agent.
+Return the selected backend name, version and last mail checks from the default agent. The route name is shared by Mailcow and Docker Mailserver.
 
 `GET /healthz/mail` returns only readiness and check time.
 
 ---
 
-## Mailcow (requires `mailcow` feature toggle)
+## Mail hosting (requires the `mailcow` feature toggle)
 
 ### GET /api/me/mailcow/domains
-List mailcow domains for current tenant.
+List mail domains for the current tenant.
 
 ### POST /api/me/mailcow/domains
 Queue a mail domain after the tenant verifies its hostname in Sites & Domains. The domain becomes active after confirmation. Accepts `dns_provider` (`manual` or `cloudflare`) and optional `dns_token`.
@@ -247,7 +247,7 @@ Queue a mail domain after the tenant verifies its hostname in Sites & Domains. T
 Returns 202 with domain and job_id. Enqueues `mailcow_add_domain` agent action.
 
 ### DELETE /api/me/mailcow/domains?domain_id={id}
-Queue domain removal. The reservation stays in place until Mailcow confirms removal. Returns 202 and a job ID.
+Queue domain removal. The reservation stays in place until the selected backend confirms removal. Returns 202 and a job ID.
 
 ### PATCH /api/me/mailcow/domains?domain_id={id}
 Set `dns_provider` and optional `dns_token` for a tenant domain. An empty Cloudflare token selects the operator token.
@@ -260,10 +260,10 @@ Queue domain provisioning on behalf of the specified tenant. Uses the same body 
 
 ### DELETE /api/admin/mailcow/domains?domain_id={id}&force=true
 
-Queue an audited forced deletion of an active Mailcow reservation. Requires an administrator session and its CSRF token. The agent requires the tenant and domain marker even when force is enabled. Returns 202 with the domain and job IDs.
+Queue an audited forced deletion of an active mail reservation. Requires an administrator session and its CSRF token. The agent requires the tenant and domain marker even when force is enabled. Returns 202 with the domain and job IDs.
 
 ### GET /api/me/mailcow/usage?mailbox_id={id}
-Return the current number of bytes Mailcow reports for the tenant's mailbox.
+Return the current number of bytes the mail server reports for the tenant's mailbox.
 
 ### GET /api/me/mailcow/mailboxes
 List mailboxes for current tenant.

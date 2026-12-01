@@ -1,0 +1,38 @@
+services:
+  mailserver:
+    image: hostkit/docker-mailserver:17.0.0
+    build: .
+    pull_policy: build
+    container_name: "${HOSTKIT_DMS_CONTAINER:-hostkit-dms}"
+    hostname: "${HOSTKIT_MAIL_HOST:?Set HOSTKIT_MAIL_HOST}"
+    restart: unless-stopped
+    environment:
+      ACCOUNT_PROVISIONER: FILE
+      ENABLE_QUOTAS: "1"
+      SPOOF_PROTECTION: "1"
+      ENABLE_RSPAMD: "1"
+      ENABLE_AMAVIS: "0"
+      ENABLE_OPENDKIM: "0"
+      ENABLE_OPENDMARC: "0"
+      ENABLE_POLICYD_SPF: "0"
+      ENABLE_MANAGESIEVE: "${HOSTKIT_DMS_ENABLE_MANAGESIEVE:-0}"
+      SSL_TYPE: "${HOSTKIT_DMS_SSL_TYPE:-manual}"
+      SSL_CERT_PATH: /etc/dms-tls/fullchain.pem
+      SSL_KEY_PATH: /etc/dms-tls/privkey.pem
+      POSTMASTER_ADDRESS: "${HOSTKIT_DMS_POSTMASTER:?Set HOSTKIT_DMS_POSTMASTER}"
+    ports:
+      - "${HOSTKIT_DMS_BIND:-0.0.0.0}:${HOSTKIT_DMS_SMTP_PORT:-25}:25"
+      - "${HOSTKIT_DMS_BIND:-0.0.0.0}:${HOSTKIT_DMS_SUBMISSION_PORT:-587}:587"
+      - "${HOSTKIT_DMS_BIND:-0.0.0.0}:${HOSTKIT_DMS_IMAPS_PORT:-993}:993"
+    volumes:
+      - "${HOSTKIT_DMS_DATA:-/srv/hostkit-dms/mail}:/var/mail"
+      - mail-state:/var/mail-state
+      - "${HOSTKIT_DMS_LOGS:-/srv/hostkit-dms/logs}:/var/log/mail"
+      - "${HOSTKIT_DMS_CONFIG:-/srv/hostkit-dms/config}:/tmp/docker-mailserver"
+      - "${HOSTKIT_DMS_TLS:-/srv/hostkit-dms/tls}:/etc/dms-tls:ro"
+      - "${HOSTKIT_DMS_LETSENCRYPT:-/srv/hostkit-dms/letsencrypt}:/etc/letsencrypt"
+      - "${BACKUP_MAIL_IMPORT_ROOT:-/srv/hostkit-mail-import}:/run/hostkit-mail-import"
+    stop_grace_period: 1m
+
+volumes:
+  mail-state:

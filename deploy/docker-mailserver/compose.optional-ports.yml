@@ -1,0 +1,7 @@
+services:
+  mailserver:
+    environment:
+      ENABLE_MANAGESIEVE: "1"
+    ports:
+      - "${HOSTKIT_DMS_BIND:-0.0.0.0}:465:465"
+      - "${HOSTKIT_DMS_BIND:-0.0.0.0}:4190:4190"

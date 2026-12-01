@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/mailconfig"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
 
 type mailHealth struct {
+	Backend   string            `json:"backend"`
 	Status    string            `json:"status"`
 	Version   string            `json:"version,omitempty"`
 	CheckedAt time.Time         `json:"checked_at"`
@@ -36,26 +38,29 @@ func (s *Server) RunMailChecks(ctx context.Context) {
 func (s *Server) checkMailHealth(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	report := mailHealth{Status: "unhealthy", CheckedAt: time.Now().UTC()}
+	report := mailHealth{Backend: mailconfig.Backend(), Status: "unhealthy", CheckedAt: time.Now().UTC()}
 	var err error
 	if s.cfg.AgentClient == nil {
 		err = errors.New("default agent is not configured")
 	} else {
+		report.Backend = ""
 		err = callMailAgent(ctx, s.cfg.AgentClient, "hostkit-mail-health", "mailcow_health", nil, &report)
 	}
 	if err != nil {
+		report.Backend = mailconfig.Backend()
 		report.Checks = map[string]string{"agent": err.Error()}
-	} else if len(report.Checks) > 0 {
-		report.Status = "ok"
-		for _, key := range []string{"containers", "version", "tcp:25", "tcp:587", "tcp:993"} {
-			if report.Checks[key] != "ok" {
-				report.Status = "unhealthy"
-			}
+	} else {
+		if report.Backend == "" {
+			report.Backend = "mailcow"
 		}
-		for _, status := range report.Checks {
-			if status != "ok" {
-				report.Status = "unhealthy"
+		if report.Backend != mailconfig.Backend() {
+			if report.Checks == nil {
+				report.Checks = make(map[string]string)
 			}
+			report.Checks["backend"] = "agent backend differs from HOSTKIT_MAIL_BACKEND"
+		}
+		if mailconfig.Healthy(report.Backend, report.Checks) {
+			report.Status = "ok"
 		}
 	}
 	s.mailHealth.Store(&report)
@@ -66,9 +71,9 @@ func (s *Server) currentMailHealth() mailHealth {
 		if time.Since(report.CheckedAt) < 2*time.Minute {
 			return *report
 		}
-		return mailHealth{Status: "stale", CheckedAt: report.CheckedAt}
+		return mailHealth{Backend: report.Backend, Status: "stale", CheckedAt: report.CheckedAt}
 	}
-	return mailHealth{Status: "pending"}
+	return mailHealth{Backend: mailconfig.Backend(), Status: "pending"}
 }
 
 func (s *Server) handleMailHealth(w http.ResponseWriter, r *http.Request) {
@@ -81,7 +86,7 @@ func (s *Server) handleMailHealth(w http.ResponseWriter, r *http.Request) {
 	if report.Status != "ok" {
 		status = http.StatusServiceUnavailable
 	}
-	writeJSON(w, status, map[string]any{"status": report.Status, "checked_at": report.CheckedAt})
+	writeJSON(w, status, map[string]any{"status": report.Status, "checked_at": report.CheckedAt, "backend": report.Backend})
 }
 
 func mailQueryID(r *http.Request, key string) (int64, error) {
@@ -151,7 +156,7 @@ func (s *Server) handleMailUsage(w http.ResponseWriter, r *http.Request) {
 		bytes, err = readMailboxUsage(ctx, client, tenant, domain, box)
 	}
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Mailcow usage unavailable: " + err.Error()})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Mail server usage unavailable: " + err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int64{"bytes": bytes})

@@ -17,6 +17,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/alerting"
 	"github.com/emanuele/hostkit/backend/internal/api"
 	"github.com/emanuele/hostkit/backend/internal/dnsprovider"
+	"github.com/emanuele/hostkit/backend/internal/mailconfig"
 	"github.com/emanuele/hostkit/backend/internal/storage"
 	_ "github.com/lib/pq"
 	_ "modernc.org/sqlite"
@@ -211,20 +212,16 @@ func (r *report) agent(client *agentclient.Client) {
 			}
 		}
 	}
-	if os.Getenv("HOSTKIT_MAIL_HOST") == "" && os.Getenv("MAILCOW_URL") == "" && os.Getenv("MAILCOW_API_URL") == "" {
-		r.item("WARN", "Mailcow", "not configured")
+	if !mailconfig.Configured() {
+		r.item("WARN", "Mail server", "not configured")
 		return
 	}
 	result, err = client.Execute(ctx, agentclient.ExecuteRequest{Action: "mailcow_health", Tenant: "hostkit-mail-health", Payload: json.RawMessage("{}")})
 	var mail struct {
-		Checks map[string]string `json:"checks"`
+		Backend string            `json:"backend"`
+		Checks  map[string]string `json:"checks"`
 	}
-	healthy := err == nil && json.Unmarshal([]byte(result.Output), &mail) == nil
-	for _, service := range []string{"containers", "version", "tcp:25", "tcp:587", "tcp:993"} {
-		healthy = healthy && mail.Checks[service] == "ok"
-	}
-	for _, status := range mail.Checks {
-		healthy = healthy && status == "ok"
-	}
-	r.check("Mailcow", healthy, "check agent Mailcow credentials, API health, and mail ports")
+	healthy := err == nil && result.Status == "ok" && json.Unmarshal([]byte(result.Output), &mail) == nil &&
+		mailconfig.Healthy(mail.Backend, mail.Checks)
+	r.check("Mail server ("+mailconfig.Backend()+")", healthy, "check backend selection, agent configuration, service health and mail ports")
 }

@@ -83,11 +83,18 @@ const mailImportMount = "/run/hostkit-mail-import"
 func (e *Executor) importBackupMail(ctx context.Context, stage string, root *os.Root, in backupInput) (string, error) {
 	container := os.Getenv("BACKUP_MAIL_DOVECOT_CONTAINER")
 	subdir := os.Getenv("BACKUP_MAILDIR_SUB")
+	dms, isDMS := e.mailcow.(*dmsBackend)
+	if isDMS {
+		container, subdir = dms.container, ""
+		if err := dms.verifyImport(ctx, in.Asset, in.Mailboxes); err != nil {
+			return "", err
+		}
+	}
 	if !backupSegment.MatchString(container) || (subdir != "" && !backupSegment.MatchString(subdir)) {
-		return "", fmt.Errorf("invalid Mailcow import configuration")
+		return "", fmt.Errorf("invalid mail import configuration")
 	}
 	// The staging root is mounted inside Dovecot. Keep the stage inaccessible
-	// to host tenants while permitting the configured Mailcow vmail GID.
+	// to host tenants while permitting the configured vmail GID.
 	if err := e.host.chown(root, ".", 0, 5000); err != nil {
 		return "", err
 	}
@@ -107,8 +114,14 @@ func (e *Executor) importBackupMail(ctx context.Context, stage string, root *os.
 		imports = append(imports, mailbox{local + "@" + in.Asset.Name, filepath.ToSlash(filepath.Join(mailImportMount, filepath.Base(stage), path))})
 	}
 	for _, item := range imports {
-		if _, err := e.host.run(ctx, "", nil, nil, "docker", "exec", "--", container, "doveadm", "import", "-u", item.address,
-			"maildir:"+item.source, "", "ALL"); err != nil {
+		args := []string{"doveadm", "import", "-u", item.address, "maildir:" + item.source, "", "ALL"}
+		var err error
+		if isDMS {
+			_, err = dms.exec(ctx, args...)
+		} else {
+			_, err = e.host.run(ctx, "", nil, nil, "docker", append([]string{"exec", "--", container}, args...)...)
+		}
+		if err != nil {
 			return "", fmt.Errorf("Maildir import stopped at %s: %w", item.address, err)
 		}
 	}

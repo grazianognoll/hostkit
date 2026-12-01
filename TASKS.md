@@ -5,7 +5,7 @@
 - [x] Session auth, Argon2id, admin MFA, tenant identity and HMAC-signed agent actions.
 - [x] Tenant provisioning and suspension, SFTP policy, site runtimes and routing, disk and container limits.
 - [x] Managed MySQL and PostgreSQL, quota enforcement, and opt-in remote MySQL.
-- [x] Mailcow API lifecycle, managed aliases and manual or Cloudflare DNS.
+- [x] Mailcow and Docker Mailserver lifecycle, managed aliases and manual or Cloudflare DNS.
 - [x] Control-plane follow-ups for tenant webhooks, credential revocation, impersonation, MFA rate limits, DNS ownership expiry and Mailcow deletion.
 - [x] Tenant restic backup, asset-level restore, history and retention.
 - [x] Leased jobs, audit, tenant drift, Prometheus metrics, readiness and alerts.
@@ -17,7 +17,7 @@
 ## Operator acceptance
 
 - [ ] Run the production guide with the systemd agent on Debian or Ubuntu and validate host firewall, SFTP, quotas and public HTTPS.
-- [ ] Validate monitoring, real Mailcow delivery, DNS changes, backup escrow and off-host restore.
+- [ ] Validate monitoring, real mail delivery, DNS changes, backup escrow and off-host restore.
 - [ ] Validate panel disaster recovery, customer PostgreSQL import and remote MySQL policy.
 - [ ] Complete acceptance and tag a release.
 
@@ -30,5 +30,5 @@
 - [ ] Temporary PostgreSQL cleanup access, general database credential rotation and table-level PostgreSQL ACL drift.
 - [ ] Certificate status and automated SMTP delivery probes.
 - [x] Stripe Checkout, Customer Portal, subscription lifecycle and billing enforcement.
-- [ ] Docker Mailserver provider, Stripe metered usage, and HostKit-generated invoices.
+- [ ] Stripe metered usage and HostKit-generated invoices.
 - [ ] Tenant automation credentials, team roles and richer client self-service. [Feature roadmap](ROADMAP_FEATURES.md)

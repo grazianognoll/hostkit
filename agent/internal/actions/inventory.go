@@ -34,7 +34,8 @@ type inventoryDomain struct {
 
 type tenantInventoryInput struct {
 	AccountInput
-	Domains []inventoryDomain `json:"domains"`
+	Domains           []inventoryDomain `json:"domains"`
+	PostgresDatabases []string          `json:"postgres_databases"`
 }
 
 // Inventory resource keys are machine names, and values contain only the
@@ -52,6 +53,11 @@ func (e *Executor) tenantInventory(ctx context.Context, tenant string, raw json.
 	}
 	if err := validateInventoryDomains(input.Domains); err != nil {
 		return "", err
+	}
+	for _, database := range input.PostgresDatabases {
+		if _, err := postgresIdentifier(database); err != nil || !strings.HasPrefix(database, tenant+"_") || database == tenant+"_" {
+			return "", fmt.Errorf("invalid PostgreSQL inventory database")
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
@@ -121,6 +127,9 @@ func (e *Executor) tenantInventory(ctx context.Context, tenant string, raw json.
 	probe("mysql", func() (inventorySection, error) { return e.inventoryMySQL(ctx, tenant) })
 	probe("postgres", func() (inventorySection, error) { return e.inventoryPostgres(ctx, tenant) })
 	probe("postgres_schema", func() (inventorySection, error) { return e.inventoryPostgresSchemas(ctx, tenant, sections["postgres"]) })
+	probe("postgres_objects", func() (inventorySection, error) {
+		return e.inventoryPostgresObjects(ctx, tenant, sections["postgres"], input.PostgresDatabases)
+	})
 	probe("mail", func() (inventorySection, error) { return e.inventoryMail(ctx, tenant, input.Domains) })
 	body, err := json.Marshal(map[string]any{"sections": sections, "errors": problems})
 	return string(body), err

@@ -32,7 +32,7 @@ From the checkout run `scripts/gen-env.sh`. It creates a new mode-0600 `.env` wi
 - `HOSTKIT_PANEL_HOST` to the panel DNS hostname and `HOSTKIT_ACME_EMAIL` to an operator address. Point the panel's public A and any AAAA records to Traefik. Set `HOSTKIT_PUBLIC_IPS` to the public site addresses and configure `HOSTKIT_DNS_RESOLVERS` as needed.
 - `TRUSTED_PROXY_CIDRS=172.31.252.2/32` for the shipped Traefik ingress. When changing ingress, list the actual trusted proxy addresses or narrow CIDRs. Keep client-supplied forwarding headers out of the trusted portion of the chain.
 - `HOSTKIT_CLOUDFLARE_TOKEN` if using managed mail DNS. Restrict it to DNS editing and zone read access for the managed zones. Set `HOSTKIT_DNS_HEALTH_ZONE` to a zone to verify access to that zone. Use manual DNS instructions with other authoritative providers.
-- `HOSTKIT_MAIL_HOST` on both services for Mailcow. Install it separately and put `MAILCOW_URL` and `MAILCOW_API_KEY` in the agent environment only. [Mailcow installation and DNS](EMAIL.md)
+- `HOSTKIT_MAIL_HOST` on both services for email. Set `HOSTKIT_MAIL_BACKEND` consistently and install the selected mail stack separately. For Mailcow, put `MAILCOW_URL` and `MAILCOW_API_KEY` in the agent environment only. [Mail installation and DNS](EMAIL.md)
 - `HOSTKIT_BACKUPS_ENABLED=1` when you have configured at least one supported target in the agent environment. Plan backups land in local or S3-compatible restic repositories. Keep off-host copies and review [restore permissions and key escrow](BACKUP.md).
 
 The overlay uses `172.30.0.0/24` for database infrastructure, `172.30.128.0/17` for site database bridges, `172.31.250.0/24`, `172.31.251.0/24`, and `172.31.252.0/24`. Check them against Docker, LAN and VPN networks before boot. If you change subnets, update the service endpoints, MySQL source and tenant host patterns, PostgreSQL HBA, agent bind address, and proxy allowlist together. The database services have no published ports. The agent connects from the host to the two dedicated customer database addresses on the Docker bridges.
@@ -87,7 +87,7 @@ sudo journalctl -u hostkit-agent.service -n 30
 docker compose run --rm backend hostkit-doctor
 ```
 
-Doctor uses the running environment. It checks the database and migration head, mutual TLS and signed agent access, verified customer database connections, Docker and Compose, backup tools, quota configuration, and configured Cloudflare and Mailcow services. On native installs export the API environment and use `make doctor` from the checkout. Any FAIL returns a nonzero exit status. Optional disabled services and measurement-only quota can produce warnings.
+Doctor uses the running environment. It checks the database and migration head, mutual TLS and signed agent access, verified customer database connections, Docker and Compose, backup tools, quota configuration, and configured Cloudflare and mail services. On native installs export the API environment and use `make doctor` from the checkout. Any FAIL returns a nonzero exit status. Optional disabled services and measurement-only quota can produce warnings.
 
 ## 4. Seed the first administrator and start HTTPS
 
@@ -102,7 +102,7 @@ docker compose up -d --wait backend frontend traefik docker-api
 
 Open `https://<panel-host>`, sign in as `admin`, enroll a TOTP authenticator, then sign in again with a current code. Generate recovery codes and put them in protected operator storage. The overlay forces secure cookies and MFA and sets WebAuthn's origin and relying-party ID to match the configured hostname. Traefik routes `/api/*` and the frontend at the same HTTPS origin.
 
-Allow incoming TCP 80 and 443 for Traefik and 22 for SFTP, scoped where customers and administrators permit. Mailcow uses its separate documented ports and firewall. Keep API, agent, Docker socket proxy, metrics and DB ports off public interfaces. Restrict traffic from the shared tenant Docker bridge to management listeners with host firewall rules, and apply forwarded-traffic controls for any intentionally published database port. Verify those restrictions from a tenant network. [Website edge and firewall considerations](WEBSITES.md)
+Allow incoming TCP 80 and 443 for Traefik and 22 for SFTP, scoped where customers and administrators permit. The selected mail backend uses its separate documented ports and firewall. Keep API, agent, Docker socket proxy, metrics and DB ports off public interfaces. Restrict traffic from the shared tenant Docker bridge to management listeners with host firewall rules, and apply forwarded-traffic controls for any intentionally published database port. Verify those restrictions from a tenant network. [Website edge and firewall considerations](WEBSITES.md)
 
 For Prometheus, put the scrapers on management networks, use `METRICS_TOKEN` for backend and agent, and set the listener addresses to ones the scrapers can reach. Set `BACKEND_METRICS_ADDR` for the Compose API on an interface reachable from the private scraper network. Set `METRICS_ADDR` in `agent.env` to loopback or an operator-only address and firewall it. Use the shipped scrape and alert examples, adjusting targets and secret paths. [Metrics and alerting](OPERATIONS.md)
 

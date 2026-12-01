@@ -76,7 +76,7 @@ export default function EmailForwardingPage() {
   }
 
   return (
-    <AppShell title="Email Forwarding" subtitle="Manage forwarding rules synced to mailcow.">
+    <AppShell title="Email Forwarding" subtitle="Manage forwarding rules synced to the mail server.">
       <Card>
         <CardHeader>
           <CardTitle>Forwarding Rules</CardTitle>

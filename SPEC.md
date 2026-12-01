@@ -130,12 +130,12 @@ All mutating infrastructure actions must execute as async jobs through the agent
   - job record
   - audit log record
 
-## 8. Email Forwarding & Mail Management (mailcow)
+## 8. Email Forwarding & Mail Management
 
-- Mailcow runs as a separate Compose project. Signed tenant-scoped agent actions use its HTTPS API for domain and mailbox management, alias reconciliation, DKIM and usage.
-- Mail domain activation requires confirmed Mailcow provisioning and a website hostname claim proved within 24 hours. Verified claims are rechecked daily, and expired proofs withdraw routes and block mail operations.
-- Mailcow mutations require the matching tenant and reservation marker. Ordinary domain deletion refuses unmanaged mailboxes and aliases. An audited admin force operation still requires the marker. Alias reconciliation mutates only aliases whose Mailcow ID and source are recorded for that domain. Quotas are capped by tenant feature limits and enforced in Mailcow.
-- Manual DNS and Cloudflare publishing share the expected mail records and resolver checks. Customer Cloudflare tokens are stored encrypted. The agent polls Mailcow version, container status and SMTP/IMAP TCP ports on request from the API's periodic monitor.
+- Mailcow and Docker Mailserver run as separate Compose projects. Mailcow remains the default. The DMS driver uses the local container, watched FILE accounts and aliases, and a private ownership journal. Signed tenant-scoped agent actions use its HTTPS API for domain and mailbox management, alias reconciliation, DKIM and usage.
+- Mail domain activation requires confirmed mail provisioning and a website hostname claim proved within 24 hours. Verified claims are rechecked daily, and expired proofs withdraw routes and block mail operations.
+- Mailcow mutations require the matching tenant and reservation marker. Ordinary domain deletion refuses unmanaged mailboxes and aliases. An audited admin force operation still requires the marker. Alias reconciliation mutates only aliases whose Mailcow ID and source are recorded for that domain. Quotas are capped by tenant feature limits and enforced by Mailcow for domains and mailboxes and by Dovecot for DMS mailboxes.
+- Manual DNS and Cloudflare publishing share the expected mail records and resolver checks. Customer Cloudflare tokens are stored encrypted. The agent polls the selected backend version, container status and SMTP/IMAP TCP ports on request from the API's periodic monitor.
 - Deployment, configuration and upgrade steps are in [Email hosting](docs/EMAIL.md).
 
 ## 9. Security Requirements
@@ -146,7 +146,7 @@ All mutating infrastructure actions must execute as async jobs through the agent
 - Login rate limiting + lockout/backoff
 - Strict RBAC and tenant scoping on every endpoint
 - Privileged actions only via agent allowlist, with tenant identity from the queued job, HMAC request signing, and replay protection
-- Agent filesystem operations are confined to the tenant root. MySQL names must match the client prefix and Mailcow addresses must match an asserted tenant domain.
+- Agent filesystem operations are confined to the tenant root. MySQL names must match the client prefix and mail addresses must match an asserted tenant domain.
 - Local Compose requires operator-supplied database, agent and seed-admin credentials.
 - SFTP password toggle must use explicit account/auth policy (not "empty password" behavior)
 

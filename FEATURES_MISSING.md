@@ -5,7 +5,7 @@
 - Session authentication with Argon2id, admin MFA by default, optional client MFA, TOTP and passkeys, recovery codes, atomic password resets with credential revocation, recent sign-in for factor changes, access audit and tenant-scoped client APIs.
 - Tenant provisioning and suspension, SFTP keys and password controls, static/PHP/Node site lifecycle, renewable DNS ownership checks, DNS pointing diagnostics and per-domain redirects.
 - Private customer MySQL and PostgreSQL with agent-confirmed lifecycle, scoped users and grants, usage collection and size-limit enforcement. MySQL remote allowlists require a separate TLS-enabled deployment.
-- Mailcow ownership-checked domain deletion and mailbox lifecycle, alias sync, quotas and health, manual DNS instructions and Cloudflare mail DNS publishing and verification.
+- Mailcow and Docker Mailserver ownership-checked domain deletion and mailbox lifecycle, alias sync, quotas and health, manual DNS instructions and Cloudflare mail DNS publishing and verification.
 - Restic backup runs, retention, history and restore for managed webroots, customer database dumps and Maildir. Web replacement includes service restart verification and rollback.
 - Job leases, retries, dead letters, idempotency for supported operations, tenant drift inventory and limited repairs, audit, monitoring, plans, tenant overrides, daily usage summaries and signed billing webhook delivery and public HTTPS tenant job webhooks. Admin views cover global health, tenant details, plans and billing delivery.
 - Optional Stripe subscriptions with hosted Checkout and Customer Portal, linked plan prices, and billing-specific grace, suspension and recovery.
@@ -15,15 +15,15 @@
 
 - Linux systemd agent, dedicated filesystem, SSH policy and hard quota enforcement. Measurement-only mode gates panel operations and leaves SFTP writes to the filesystem.
 - Traefik ingress with public DNS and ACME, deployment-specific firewall rules, and private CA provisioning and rotation. Generated sites use dedicated bridges and per-site PHP-FPM sockets. Replacing shared infrastructure containers requires redeploying affected sites to restore their bridge attachments. Container limits are per service.
-- Mailcow deployment and external delivery verification, Cloudflare credentials if using managed DNS, and Prometheus targets and alert recipients.
-- Off-host repository storage, backup key escrow, panel database and arbitrary container-volume recovery. Live database import needs scoped credentials. Mail import needs matching Mailcow encryption keys and Dovecot staging.
+- Production mail deployment and external delivery verification, Cloudflare credentials if using managed DNS, and Prometheus targets and alert recipients.
+- Off-host repository storage, backup key escrow, panel database and arbitrary container-volume recovery. Live database import needs scoped credentials. Mail import needs Dovecot staging. Encrypted Mailcow archives also require the corresponding encryption keys.
 - Stripe sandbox and deployment acceptance, Customer Portal configuration, webhook delivery and dunning settings. [Stripe setup](docs/BILLING.md)
 - Production acceptance checks for SFTP, quota enforcement, public TLS, mail delivery, live customer PostgreSQL and remote MySQL. The fresh-install test exercises local restic recovery in a disposable Linux container stack.
 
 ## Still missing
 
-- Docker Mailserver integration, end-to-end SMTP delivery probes, generic DNS zone management and certificate issuance or expiry reporting in the panel.
+- End-to-end SMTP delivery probes, generic DNS zone management and certificate issuance or expiry reporting in the panel.
 - Stripe metered billing and HostKit-generated invoices. Customers can access Stripe invoices through the Customer Portal.
-- Temporary PostgreSQL cleanup access for quota-blocked customers, table-level PostgreSQL ACL drift checks, and a general managed database credential-rotation workflow.
+- Temporary PostgreSQL cleanup access for quota-blocked customers and a general managed database credential-rotation workflow.
 - Full automatic drift repair, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
 - Tenant API keys and team roles, browser file management, full access-log viewer, cron management, one-click installs, Git deploy and staging workflows.

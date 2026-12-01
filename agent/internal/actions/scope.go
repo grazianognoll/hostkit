@@ -38,6 +38,8 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		return "", fmt.Errorf("%w: invalid tenant", ErrScope)
 	}
 
+	ctx = context.WithValue(ctx, dmsTenantKey{}, tenant)
+
 	lock := &e.operations[crc32.ChecksumIEEE([]byte(tenant))%uint32(len(e.operations))]
 	if action == ActionSiteStatus || action == ActionBackupList || action == ActionBackupUsage {
 		if !lock.TryLock() {
@@ -208,7 +210,7 @@ func validateDatabaseScope(action, tenant string, payload json.RawMessage) error
 		if matches(input.Username) {
 			return nil
 		}
-	case ActionMysqlGrant, ActionMysqlRevoke, "postgres_grant", "postgres_revoke":
+	case ActionMysqlGrant, ActionMysqlRevoke, "postgres_grant", "postgres_revoke", ActionPostgresRepair:
 		if matches(input.Database) && matches(input.Username) {
 			return nil
 		}
