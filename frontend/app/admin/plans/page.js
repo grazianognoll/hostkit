@@ -37,7 +37,7 @@ export default function PlansPage() {
     const fields = new FormData(event.currentTarget);
     const limits = Object.fromEntries(Object.keys(editor.limits).map((key) => [key, Number(fields.get(key))]));
     const body = { name: fields.get("name"), slug: fields.get("slug"), active: editor.id === 1 || fields.has("active"),
-      price_cents: Number(fields.get("price_cents")), currency: fields.get("currency"), interval: fields.get("interval"), limits };
+      price_cents: Number(fields.get("price_cents")), currency: fields.get("currency"), interval: editor.stripe_price_id ? editor.interval : fields.get("interval"), stripe_price_id: fields.get("stripe_price_id"), limits };
     operation.run(async () => {
       await adminRequest(editor.id ? `/plans/${editor.id}` : "/plans", { method: editor.id ? "PUT" : "POST", csrf, body });
       setEditor(null);
@@ -51,10 +51,16 @@ export default function PlansPage() {
     {catalog.length > 0 && <section className="ui-card">
       <h2>Plan catalog</h2>
       <button className="ui-button" onClick={() => setEditor({ active: true, limits: catalog.find((plan) => plan.id === 1).limits })}>New plan</button>
-      <Table columns={["Name", "Slug", "State", "Price", "Actions"]} rows={catalog.map((plan) => [
-        plan.id, plan.name, plan.slug, plan.active ? "Active" : "Inactive", `${plan.price_cents} cents ${plan.currency} • ${plan.interval}`,
+      <Table columns={["Name", "Slug", "State", "Price", "Stripe Price", "Actions"]} rows={catalog.map((plan) => [
+        plan.id, plan.name, plan.slug, plan.active ? "Active" : "Inactive", `${plan.price_cents} cents ${plan.currency} • ${plan.interval}`, plan.stripe_price_id || "—",
         <div><button className="ui-button" onClick={() => setEditor(plan)}>Edit</button>
-          {plan.id !== 1 && <button className="ui-button" disabled={!csrf || operation.busy} onClick={() => {
+          {!plan.stripe_price_id && plan.interval !== "none" && <button className="ui-button" disabled={!csrf || operation.busy}
+            onClick={() => operation.run(async () => {
+              await adminRequest(`/plans/${plan.id}/stripe-sync`, { method: "POST", csrf });
+              await load();
+              return "Stripe price linked";
+            })}>Sync to Stripe</button>}
+          {plan.id !== 1 && !plan.stripe_price_id && <button className="ui-button" disabled={!csrf || operation.busy} onClick={() => {
             if (!window.confirm(`Delete plan ${plan.name}?`)) return;
             operation.run(async () => {
               await adminRequest(`/plans/${plan.id}`, { method: "DELETE", csrf });
@@ -71,9 +77,10 @@ export default function PlansPage() {
         <label>Name <input className="ui-input" name="name" defaultValue={editor.name} maxLength="120" required /></label>
         <label>Slug <input className="ui-input" name="slug" defaultValue={editor.slug} readOnly={editor.id === 1} maxLength="63" required /></label>
         <label>Active <input name="active" type="checkbox" defaultChecked={editor.active} disabled={editor.id === 1} /></label>
-        <label>Price in cents <input className="ui-input" name="price_cents" type="number" min="0" defaultValue={editor.price_cents ?? 0} required /></label>
-        <label>Currency <input className="ui-input" name="currency" defaultValue={editor.currency || "USD"} pattern="[A-Z]{3}" required /></label>
-        <label>Interval <select className="ui-input" name="interval" defaultValue={editor.interval || "monthly"}>
+        <label>Stripe Price ID <input className="ui-input" name="stripe_price_id" defaultValue={editor.stripe_price_id || ""} readOnly={!!editor.stripe_price_id} pattern="price_[A-Za-z0-9]+" /></label>
+        <label>Price in minor units <input className="ui-input" name="price_cents" type="number" min="0" readOnly={!!editor.stripe_price_id} defaultValue={editor.price_cents ?? 0} required /></label>
+        <label>Currency <input className="ui-input" name="currency" defaultValue={editor.currency || "USD"} pattern="[A-Z]{3}" readOnly={!!editor.stripe_price_id} required /></label>
+        <label>Interval <select className="ui-input" name="interval" disabled={!!editor.stripe_price_id} defaultValue={editor.interval || "monthly"}>
           <option value="monthly">Monthly</option><option value="yearly">Yearly</option><option value="none">None</option>
         </select></label>
         {Object.entries(editor.limits).map(([key, value]) => <label key={key}>{limitLabel(key)}

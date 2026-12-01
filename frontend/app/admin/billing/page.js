@@ -11,17 +11,26 @@ const timestamp = (seconds) => seconds ? new Date(seconds * 1000).toLocaleString
 export default function BillingPage() {
   const operation = useOperation();
   const [tenants, setTenants] = useState([]);
+  const [subscriptions, setSubscriptions] = useState([]);
   const [tenant, setTenant] = useState("");
   const [authorized, setAuthorized] = useState(false);
   useEffect(() => {
     operation.run(async () => {
-      setTenants((await adminRequest("/tenants")).tenants || []);
+      const [clients, billing] = await Promise.all([adminRequest("/tenants"), adminRequest("/billing/subscriptions")]);
+      setTenants(clients.tenants || []);
+      setSubscriptions(billing.subscriptions);
       setAuthorized(true);
     });
   }, []);
   return <AppShell title="Billing usage and delivery">
     <p role="status">{operation.status}</p>
     {authorized && <>
+      <section className="ui-card">
+        <h2>Subscriptions</h2>
+        <Table columns={["Tenant", "Provider", "Status", "Next renewal"]} rows={subscriptions.map((item) => [
+          item.tenant_id, item.name, item.provider, item.status || "—", timestamp(item.renewal_at),
+        ])} />
+      </section>
       <TenantSelect tenants={tenants} value={tenant} onChange={setTenant} />
       <TenantBilling key={tenant} tenant={tenant} />
     </>}
