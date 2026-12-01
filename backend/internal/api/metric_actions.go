@@ -42,6 +42,8 @@ func metricAction(action string) string {
 		"postgres_grant",
 		"postgres_revoke",
 		"postgres_set_password",
+		"mysql_set_password",
+		"reconcile_recreate_missing",
 		"rotate_sftp_password",
 		"scaffold_tenant_files",
 		"set_container_limits",

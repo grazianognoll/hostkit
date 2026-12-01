@@ -41,7 +41,7 @@ func (t DatabaseTarget) Input(ctx context.Context, store repository.Store, tenan
 			return nil, fmt.Errorf("database user does not belong to tenant")
 		}
 		engine, input["username"] = user.Engine, user.Username
-		if action == "mysql_create_user" || action == "mysql_set_remote" {
+		if action == "mysql_create_user" || action == "mysql_set_remote" || action == "mysql_set_password" {
 			input["remote_cidrs"] = strings.Fields(user.RemoteCIDRs)
 		}
 		if action == "mysql_set_remote" {
@@ -86,6 +86,9 @@ func (t DatabaseTarget) Input(ctx context.Context, store repository.Store, tenan
 			return nil, fmt.Errorf("database and user must be active to grant access")
 		}
 		input["over_quota"] = db.Status == "over_quota"
+		if db.Engine == "mysql" && operation == "grant" {
+			input["remote_cidrs"] = strings.Fields(user.RemoteCIDRs)
+		}
 		engine, input["db_name"], input["username"], input["privilege"] = db.Engine, db.DBName, user.Username, g.Privilege
 	default:
 		return nil, fmt.Errorf("unknown managed database target")
@@ -150,11 +153,27 @@ func (w *Worker) finishDatabase(ctx context.Context, job repository.Job, t Datab
 			case "database":
 				err = w.store.ManagedDatabases().DeleteByID(ctx, t.ID)
 			case "user":
+				user, loadErr := w.store.ManagedDatabaseUsers().ByID(ctx, t.ID)
+				if loadErr != nil {
+					return loadErr
+				}
+				if err := w.store.Drift().ClearCredentialReset(ctx, tenantID, user.Engine, "user:"+user.Username, user.Engine == "mysql"); err != nil {
+					return err
+				}
 				err = w.store.ManagedDatabaseUsers().DeleteByID(ctx, t.ID)
 			case "grant":
 				err = w.store.ManagedDatabaseGrants().DeleteByID(ctx, t.ID)
 			}
 		} else {
+			if t.Kind == "user" && (strings.HasSuffix(action, "_set_password") || strings.HasSuffix(action, "_create_user")) {
+				user, err := w.store.ManagedDatabaseUsers().ByID(ctx, t.ID)
+				if err != nil {
+					return err
+				}
+				if err := w.store.Drift().ClearCredentialReset(ctx, tenantID, user.Engine, "user:"+user.Username, user.Engine == "mysql"); err != nil {
+					return err
+				}
+			}
 			op.Status, op.LastError = "active", ""
 			err = w.store.SetDatabaseOperation(ctx, t.Kind, tenantID, t.ID, op)
 		}
@@ -163,4 +182,14 @@ func (w *Worker) finishDatabase(ctx context.Context, job repository.Job, t Datab
 		}
 		return w.store.Jobs().Finish(ctx, job.ID, status, scrubbed, &detail)
 	})
+}
+
+func DatabaseUserRequiresReset(resets map[string]bool, username string) bool {
+	key := "user:" + username
+	for resource := range resets {
+		if resource == key || strings.HasPrefix(resource, key+"@") {
+			return true
+		}
+	}
+	return false
 }

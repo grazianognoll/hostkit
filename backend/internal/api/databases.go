@@ -110,7 +110,25 @@ func (s *Server) handleDatabaseResource(w http.ResponseWriter, r *http.Request, 
 			}
 			action, err = s.setMySQLRemoteSources(ctx, tenant.ID, id, req.RemoteCIDRs)
 		case http.MethodDelete, http.MethodPatch:
-			action, err = s.nextDatabaseAction(ctx, tenant.ID, target, r.Method == http.MethodPatch)
+			if r.Method == http.MethodPatch && kind == "user" && req.Password != "" {
+				dbUser, loadErr := s.store.ManagedDatabaseUsers().ByID(ctx, id)
+				if loadErr != nil || dbUser.TenantID != tenant.ID {
+					return databaseRequestError{"database user not found", http.StatusNotFound}
+				}
+				if dbUser.Status == "active" {
+					resets, err := s.store.Drift().CredentialResets(ctx, tenant.ID, dbUser.Engine)
+					if err != nil {
+						return err
+					}
+					if !jobs.DatabaseUserRequiresReset(resets, dbUser.Username) {
+						return databaseRequestError{"database user does not require a password reset", http.StatusConflict}
+					}
+					action = dbUser.Engine + "_set_password"
+				}
+			}
+			if action == "" {
+				action, err = s.nextDatabaseAction(ctx, tenant.ID, target, r.Method == http.MethodPatch)
+			}
 		}
 		if err != nil {
 			return err
@@ -119,7 +137,7 @@ func (s *Server) handleDatabaseResource(w http.ResponseWriter, r *http.Request, 
 		if err != nil {
 			return databaseRequestError{err.Error(), http.StatusConflict}
 		}
-		if strings.HasSuffix(action, "_create_user") || (action == "mysql_set_remote" && len(input["remote_cidrs"].([]string)) != 0) {
+		if strings.HasSuffix(action, "_set_password") || strings.HasSuffix(action, "_create_user") || (action == "mysql_set_remote" && len(input["remote_cidrs"].([]string)) != 0) {
 			if len(req.Password) < 8 || len(req.Password) > 1024 || !utf8.ValidString(req.Password) || strings.ContainsRune(req.Password, 0) {
 				return databaseRequestError{"password must contain 8–1024 bytes of valid password text", http.StatusBadRequest}
 			}
@@ -311,6 +329,17 @@ func (s *Server) listDatabaseResources(ctx context.Context, tenant repository.Te
 		users, err := s.store.ManagedDatabaseUsers().ListByTenantID(ctx, tenant.ID)
 		if err != nil {
 			return nil, err
+		}
+		for _, engine := range []string{"mysql", "postgres"} {
+			resets, err := s.store.Drift().CredentialResets(ctx, tenant.ID, engine)
+			if err != nil {
+				return nil, err
+			}
+			for i := range users {
+				if users[i].Engine == engine {
+					users[i].CredentialsResetRequired = jobs.DatabaseUserRequiresReset(resets, users[i].Username)
+				}
+			}
 		}
 		return map[string]any{"users": users, "prefix": tenant.SystemID + "_", "mysql_remote_enabled": os.Getenv("HOSTKIT_MYSQL_REMOTE_ENABLED") == "1"}, err
 	}

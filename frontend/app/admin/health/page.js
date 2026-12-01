@@ -1,5 +1,6 @@
 "use client";
 
+import { canRequestRecreation, recreationLabel } from "../../../components/drift-recreation.mjs";
 import { useEffect, useState } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { useCsrf } from "../../../hooks/use-csrf";
@@ -98,9 +99,10 @@ export default function HealthPage() {
             <label>Tenant ID <input className="ui-input" type="number" min="1" required value={tenant} onChange={(event) => setTenant(event.target.value)} /></label>
             <button className="ui-button" disabled={busy || !csrf}>Reconcile now</button>
           </form>
-          <DataTable columns={["Tenant", "Kind", "Resource", "Expected", "Observed", "Detected", "Action"]} empty="No open drift" rows={health.drift.map((item) => [
-            item.id, item.tenant_id, item.kind, item.resource, item.expected, item.actual, date(item.detected_at),
-            <button className="ui-button" disabled={busy || !csrf} onClick={() => reconcile(item.tenant_id)}>Reconcile now</button>,
+          <DataTable columns={["Tenant", "Kind", "Resource", "Expected", "Observed", "Detected", "Recreation", "Action"]} empty="No open drift" rows={health.drift.map((item) => [
+            item.id, item.tenant_id, item.kind, item.resource, item.expected, item.actual, date(item.detected_at), recreationLabel(item),
+            canRequestRecreation(item) && <button className="ui-button" disabled={busy || !csrf}
+              onClick={() => mutate(`/api/admin/tenants/${item.tenant_id}/reconcile?drift_id=${item.id}`, "Recreation queued")}>Recreate now</button>,
           ])} />
           {health.next_drift > 0 && <button className="ui-button" disabled={busy} onClick={() => run(() => load({ ...cursors, drift_before: health.next_drift }))}>Older drift</button>}
         </Section>

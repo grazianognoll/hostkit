@@ -14,6 +14,8 @@
 - [x] Install and upgrade guides, production overlay, secret generator and doctor.
 - [x] CI formatting, vet, race tests, frontend lint/test/build, logical schema parity and disposable Compose restore workflow.
 
+- [x] Opt-in and on-demand recreation of missing managed resources with throttling, alerts, auditing and password resets.
+
 ## Operator acceptance
 
 - [ ] Run the production guide with the systemd agent on Debian or Ubuntu and validate host firewall, SFTP, quotas and public HTTPS.

@@ -9,6 +9,7 @@
 - Restic backup runs, retention, history and restore for managed webroots, customer database dumps and Maildir. Web replacement includes service restart verification and rollback.
 - Job leases, retries, dead letters, idempotency for supported operations, tenant drift inventory and limited repairs, audit, monitoring, plans, tenant overrides, daily usage summaries and signed billing webhook delivery and public HTTPS tenant job webhooks. Admin views cover global health, tenant details, plans and billing delivery.
 - Optional Stripe subscriptions with hosted Checkout and Customer Portal, linked plan prices, and billing-specific grace, suspension and recovery.
+- Opt-in recreation for missing managed databases, logins, grants, mail resources and routes on running sites. Manual recreation uses the same tenant safeguards. Recovery creates empty databases and mailboxes, and affected users must set a new password.
 - Production installation and upgrade instructions, secret generation, doctor, SQLite/PostgreSQL migration parity and a disposable Compose smoke workflow.
 
 ## Requires operator setup and verification
@@ -26,5 +27,5 @@
 - End-to-end SMTP delivery probes, generic DNS zone management and certificate issuance or expiry reporting in the panel.
 - Stripe metered billing and HostKit-generated invoices. Customers can access Stripe invoices through the Customer Portal.
 - A general managed database credential-rotation workflow.
-- Full automatic drift repair, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
+- Automatic recovery of quota-blocked databases and remaining unmanaged drift, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
 - Tenant API keys and team roles, browser file management, full access-log viewer, cron management, one-click installs, Git deploy and staging workflows.

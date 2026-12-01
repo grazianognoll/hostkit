@@ -96,6 +96,7 @@ func NewRegistry() Registry {
 		"postgres_drop_database":   scopeDatabase,
 		"postgres_create_user":     scopeDatabase,
 		"postgres_drop_user":       scopeDatabase,
+		"mysql_set_password":       scopeDatabase,
 		"postgres_set_password":    scopeDatabase,
 		ActionPostgresRepair:       scopeDatabase,
 		"postgres_grant":           scopeDatabase,

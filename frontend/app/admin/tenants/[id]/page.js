@@ -6,6 +6,7 @@ import Link from "next/link";
 import { AppShell } from "../../../../components/layout/app-shell";
 import { adminRequest, Table, useOperation } from "../../../../components/admin-operations";
 import { TenantPlan } from "../../../../components/tenant-plan";
+import { canRequestRecreation, recreationLabel } from "../../../../components/drift-recreation.mjs";
 import { BackupPanel } from "../../../../components/backup-panel";
 import { useCsrf } from "../../../../hooks/use-csrf";
 import { useJobStatus } from "../../../../hooks/use-job-status";
@@ -65,9 +66,12 @@ function TenantDetail({ id }) {
         <button className="ui-button" disabled={!csrf || operation.busy || Boolean(job.jobId && !job.isTerminal) ||
             !["active", "suspended"].includes(detail.tenant.Status)}
           onClick={() => change(path + "/reconcile", undefined, { "Idempotency-Key": crypto.randomUUID() })}>Reconcile now</button>
-        <Table columns={["Kind", "Resource", "Expected", "Observed", "Detected", "Resolved"]} rows={detail.drift.map((item) => [
+        <Table columns={["Kind", "Resource", "Expected", "Observed", "Detected", "Resolved", "Recreation", "Action"]} rows={detail.drift.map((item) => [
           item.id, item.kind, item.resource, item.expected, item.actual, new Date(item.detected_at).toLocaleString(),
-          item.resolved_at ? new Date(item.resolved_at).toLocaleString() : "Open",
+          item.resolved_at ? new Date(item.resolved_at).toLocaleString() : "Open", recreationLabel(item),
+          canRequestRecreation(item) && detail.tenant.Status === "active" && <button className="ui-button"
+            disabled={!csrf || operation.busy || Boolean(job.jobId && !job.isTerminal)}
+            onClick={() => change(path + `/reconcile?drift_id=${item.id}`)}>Recreate now</button>,
         ])} />
       </section>
       <section className="ui-card">
@@ -78,7 +82,7 @@ function TenantDetail({ id }) {
       <section className="ui-card">
         <h2>Recent tenant audit</h2>
         <Table columns={["Time", "Actor", "Action", "Target", "Result"]} rows={detail.audit.map((entry) => [
-          entry.ID, new Date(entry.CreatedAt).toLocaleString(), entry.ActorID, entry.Action, entry.Target, entry.Result,
+          entry.ID, new Date(entry.CreatedAt).toLocaleString(), entry.ActorRole === "reconciler" ? "reconciler" : entry.ActorID, entry.Action, entry.Target, entry.Result,
         ])} />
       </section>
     </>}

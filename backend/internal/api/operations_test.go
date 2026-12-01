@@ -2,15 +2,14 @@ package api
 
 import (
 	"encoding/json"
-	"github.com/emanuele/hostkit/backend/internal/alerting"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/emanuele/hostkit/backend/internal/alerting"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/emanuele/hostkit/backend/internal/storage/sqlite"
 )
@@ -19,11 +18,7 @@ func TestOperationsAuditAndAdminJobControls(t *testing.T) {
 	db := mustOpenTestDB(t)
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
-	migration, err := os.ReadFile("../../migrations/0026_tenant_drift.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	execSQL(t, db, string(migration))
+
 	server := NewServer(store, Config{DisableAdminMFA: true, JobSecrets: jobTestKey(t)})
 	server.ConfigureOperations(store.Operations(), alerting.New(time.Hour, nil))
 	ts := httptest.NewServer(server.Handler())

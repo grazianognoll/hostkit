@@ -11,8 +11,11 @@ import (
 
 func (w *Worker) confirmMailOperation(ctx context.Context, tenantID int64, payload JobPayload, output string) error {
 	var input struct {
-		Domain    string `json:"domain"`
-		MailboxID int64  `json:"mailbox_id"`
+		Domain         string `json:"domain"`
+		MailboxID      int64  `json:"mailbox_id"`
+		Mailbox        string `json:"mailbox"`
+		Password       string `json:"password"`
+		RecreateSource string `json:"recreate_source"`
 	}
 	if err := json.Unmarshal(payload.Input, &input); err != nil {
 		return err
@@ -31,8 +34,18 @@ func (w *Worker) confirmMailOperation(ctx context.Context, tenantID int64, paylo
 		_, err = repo.Update(ctx, domain)
 		return err
 	case "mailcow_add_mailbox":
-		return w.store.MailcowMailboxes().ConfirmProvisioned(ctx, tenantID, domain.ID, input.MailboxID)
+		if err := w.store.MailcowMailboxes().ConfirmProvisioned(ctx, tenantID, domain.ID, input.MailboxID); err != nil {
+			return err
+		}
+		return w.store.Drift().ClearCredentialReset(ctx, tenantID, "mail", "mailbox:"+input.Mailbox, false)
+	case "mailcow_edit_mailbox":
+		if input.Password != "" {
+			return w.store.Drift().ClearCredentialReset(ctx, tenantID, "mail", "mailbox:"+input.Mailbox, false)
+		}
 	case "mailcow_delete_mailbox":
+		if err := w.store.Drift().ClearCredentialReset(ctx, tenantID, "mail", "mailbox:"+input.Mailbox, false); err != nil {
+			return err
+		}
 		if input.MailboxID != 0 {
 			return w.store.MailcowMailboxes().DeleteByID(ctx, input.MailboxID)
 		}
@@ -51,6 +64,12 @@ func (w *Worker) confirmMailOperation(ctx context.Context, tenantID int64, paylo
 			if host != domain.DomainName || id <= 0 {
 				return fmt.Errorf("invalid managed alias in reconciliation result")
 			}
+		}
+		if input.RecreateSource != "" {
+			if len(result.Errors) != 0 || len(result.Managed) != 1 || result.Managed[input.RecreateSource] <= 0 {
+				return fmt.Errorf("invalid alias recreation result")
+			}
+			return repo.ReplaceManagedAlias(ctx, tenantID, domain.ID, input.RecreateSource, result.Managed[input.RecreateSource])
 		}
 		if err := repo.SaveManagedAliases(ctx, tenantID, domain.ID, result.Managed); err != nil {
 			return err

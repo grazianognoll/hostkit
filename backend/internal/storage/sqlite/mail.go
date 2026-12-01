@@ -28,3 +28,7 @@ func (r *mailcowMailboxRepository) ConfirmProvisioned(ctx context.Context, tenan
 func (r *mailcowMailboxRepository) ConfirmedLocalParts(ctx context.Context, tenantID, domainID int64) ([]string, error) {
 	return repository.ConfirmedMailLocalParts(ctx, r.db, tenantID, domainID)
 }
+
+func (r *mailcowDomainRepository) ReplaceManagedAlias(ctx context.Context, tenantID, domainID int64, source string, providerID int) error {
+	return repository.ReplaceManagedMailAlias(ctx, r.db, tenantID, domainID, source, providerID)
+}

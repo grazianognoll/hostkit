@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -275,6 +276,9 @@ func (e *Executor) refreshSiteRouting(payload json.RawMessage) (string, error) {
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
+	if req.RecreateOnly && (len(req.Sites) != 1 || req.SiteID != req.Sites[0].ID || req.Sites[0].WithdrawRoutes) {
+		return "", fmt.Errorf("invalid routing recreation scope")
+	}
 	if len(req.Sites) > 256 {
 		return "", fmt.Errorf("too many sites")
 	}
@@ -338,6 +342,21 @@ func (e *Executor) refreshSiteRouting(payload json.RawMessage) (string, error) {
 		if stopErr != nil && !os.IsNotExist(stopErr) {
 			return "", stopErr
 		}
+		if req.RecreateOnly {
+			if !hasRoute || stopErr == nil {
+				return "", fmt.Errorf("routing recreation requires a running site")
+			}
+			_, routes, err := e.inventoryContainers(ctx, req.Tenant, true)
+			if err != nil {
+				return "", err
+			}
+			prefix := fmt.Sprintf("site-%d-web:", site.ID)
+			for resource := range routes {
+				if host, ok := strings.CutPrefix(resource, prefix); ok && !slices.Contains(site.Domains, host) {
+					return "", fmt.Errorf("routing recreation would withdraw an existing route")
+				}
+			}
+		}
 		if !hasRoute || stopErr == nil {
 			// Remove stale stopped or partially created containers so a
 			// daemon restart cannot republish released hostname labels.
@@ -368,8 +387,11 @@ func (e *Executor) refreshSiteRouting(payload json.RawMessage) (string, error) {
 		if err := e.ensureSiteNetworks(ctx, req.Tenant, site); err != nil {
 			return "", err
 		}
-		if _, err := e.host.run(ctx, home, nil, nil, "docker", append(siteComposeArgs(req.Tenant, home, site.ID),
-			"up", "-d", "--wait", "--wait-timeout", "100")...); err != nil {
+		args := append(siteComposeArgs(req.Tenant, home, site.ID), "up", "-d", "--wait", "--wait-timeout", "100")
+		if req.RecreateOnly {
+			args = append(args, "--no-deps", "--", fmt.Sprintf("site-%d-web", site.ID))
+		}
+		if _, err := e.host.run(ctx, home, nil, nil, "docker", args...); err != nil {
 			return "", err
 		}
 	}
