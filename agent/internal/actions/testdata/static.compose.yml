@@ -1,0 +1,78 @@
+services:
+    site-42-web:
+        image: nginxinc/nginx-unprivileged:1.28-alpine
+        cpus: 0.5
+        mem_limit: 128m
+        memswap_limit: 128m
+        pids_limit: 64
+        user: 20000:20000
+        read_only: true
+        security_opt:
+            - no-new-privileges:true
+        cap_drop:
+            - ALL
+        tmpfs:
+            - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m
+        logging:
+            driver: local
+            options:
+                max-file: "3"
+                max-size: 10m
+        restart: unless-stopped
+        entrypoint:
+            - nginx
+            - -g
+            - daemon off;
+            - -c
+            - /etc/hostkit/nginx.conf
+        networks:
+            - edge
+            - internal
+        volumes:
+            - type: bind
+              source: ./sites/42/public
+              target: /srv/site
+              read_only: true
+              bind:
+                create_host_path: false
+            - type: bind
+              source: ./.hostkit/site-42-ccccf466b141b94e265c64e2d352d6fceac85dd5ac78db78b5ff54d334846e14-nginx.conf
+              target: /etc/hostkit/nginx.conf
+              read_only: true
+              bind:
+                create_host_path: false
+        labels:
+            hostkit.edge: hostkit-edge
+            traefik.docker.network: hostkit-edge
+            traefik.enable: "true"
+            traefik.http.middlewares.t0000000000000001-site-42-d0-https.redirectregex.permanent: "true"
+            traefik.http.middlewares.t0000000000000001-site-42-d0-https.redirectregex.regex: ^http://(?i:example\.test)\.?(?::[0-9]+)?([/?].*)?$$
+            traefik.http.middlewares.t0000000000000001-site-42-d0-https.redirectregex.replacement: https://example.test$${1}
+            traefik.http.middlewares.t0000000000000001-site-42-d1-https.redirectregex.permanent: "true"
+            traefik.http.middlewares.t0000000000000001-site-42-d1-https.redirectregex.regex: ^http://(?i:www\.example\.test)\.?(?::[0-9]+)?([/?].*)?$$
+            traefik.http.middlewares.t0000000000000001-site-42-d1-https.redirectregex.replacement: https://www.example.test$${1}
+            traefik.http.routers.t0000000000000001-site-42-d0-http.entrypoints: web
+            traefik.http.routers.t0000000000000001-site-42-d0-http.middlewares: t0000000000000001-site-42-d0-https,hostkit-headers@file
+            traefik.http.routers.t0000000000000001-site-42-d0-http.rule: Host(`example.test`)
+            traefik.http.routers.t0000000000000001-site-42-d0-http.service: noop@internal
+            traefik.http.routers.t0000000000000001-site-42-d0.entrypoints: websecure
+            traefik.http.routers.t0000000000000001-site-42-d0.middlewares: hostkit-headers@file
+            traefik.http.routers.t0000000000000001-site-42-d0.rule: Host(`example.test`)
+            traefik.http.routers.t0000000000000001-site-42-d0.service: t0000000000000001-site-42
+            traefik.http.routers.t0000000000000001-site-42-d0.tls.certresolver: hostkit
+            traefik.http.routers.t0000000000000001-site-42-d1-http.entrypoints: web
+            traefik.http.routers.t0000000000000001-site-42-d1-http.middlewares: t0000000000000001-site-42-d1-https,hostkit-headers@file
+            traefik.http.routers.t0000000000000001-site-42-d1-http.rule: Host(`www.example.test`)
+            traefik.http.routers.t0000000000000001-site-42-d1-http.service: noop@internal
+            traefik.http.routers.t0000000000000001-site-42-d1.entrypoints: websecure
+            traefik.http.routers.t0000000000000001-site-42-d1.middlewares: hostkit-headers@file
+            traefik.http.routers.t0000000000000001-site-42-d1.rule: Host(`www.example.test`)
+            traefik.http.routers.t0000000000000001-site-42-d1.service: t0000000000000001-site-42
+            traefik.http.routers.t0000000000000001-site-42-d1.tls.certresolver: hostkit
+            traefik.http.services.t0000000000000001-site-42.loadbalancer.server.port: "8080"
+networks:
+    edge:
+        name: hostkit-edge
+        external: true
+    internal:
+        internal: true

@@ -286,6 +286,9 @@ func (r *sshKeyRepo) ListByTenantID(ctx context.Context, tenantID int64) ([]repo
 // --- Site ---
 
 func (r *siteRepo) Create(ctx context.Context, s repository.Site) (repository.Site, error) {
+	if s.Runtime == "" {
+		s.Runtime = "static"
+	}
 	if s.Path == "" {
 		s.Path = "/public/www"
 	}
@@ -293,18 +296,18 @@ func (r *siteRepo) Create(ctx context.Context, s repository.Site) (repository.Si
 		s.Metadata = "{}"
 	}
 	var out repository.Site
-	row := r.db.QueryRowContext(ctx, `INSERT INTO sites (tenant_id,name,path,metadata) VALUES ($1,$2,$3,$4) RETURNING id,tenant_id,name,path,metadata,created_at,updated_at`, s.TenantID, s.Name, s.Path, s.Metadata)
-	err := row.Scan(&out.ID, &out.TenantID, &out.Name, &out.Path, &out.Metadata, &out.CreatedAt, &out.UpdatedAt)
+	row := r.db.QueryRowContext(ctx, `INSERT INTO sites (tenant_id,name,path,metadata,runtime,runtime_version) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,tenant_id,name,path,metadata,runtime,runtime_version,created_at,updated_at,deployment_status`, s.TenantID, s.Name, s.Path, s.Metadata, s.Runtime, s.RuntimeVersion)
+	err := row.Scan(&out.ID, &out.TenantID, &out.Name, &out.Path, &out.Metadata, &out.Runtime, &out.RuntimeVersion, &out.CreatedAt, &out.UpdatedAt, &out.DeploymentStatus)
 	return out, err
 }
 func (r *siteRepo) ByID(ctx context.Context, id int64) (repository.Site, error) {
 	var s repository.Site
-	row := r.db.QueryRowContext(ctx, `SELECT id,tenant_id,name,path,metadata,created_at,updated_at FROM sites WHERE id=$1`, id)
-	err := row.Scan(&s.ID, &s.TenantID, &s.Name, &s.Path, &s.Metadata, &s.CreatedAt, &s.UpdatedAt)
+	row := r.db.QueryRowContext(ctx, `SELECT id,tenant_id,name,path,metadata,runtime,runtime_version,created_at,updated_at, deployment_status FROM sites WHERE id=$1`, id)
+	err := row.Scan(&s.ID, &s.TenantID, &s.Name, &s.Path, &s.Metadata, &s.Runtime, &s.RuntimeVersion, &s.CreatedAt, &s.UpdatedAt, &s.DeploymentStatus)
 	return s, err
 }
 func (r *siteRepo) ListByTenantID(ctx context.Context, tenantID int64) ([]repository.Site, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id,tenant_id,name,path,metadata,created_at,updated_at FROM sites WHERE tenant_id=$1 ORDER BY id DESC`, tenantID)
+	rows, err := r.db.QueryContext(ctx, `SELECT id,tenant_id,name,path,metadata,runtime,runtime_version,created_at,updated_at, deployment_status FROM sites WHERE tenant_id=$1 ORDER BY id DESC`, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -312,7 +315,7 @@ func (r *siteRepo) ListByTenantID(ctx context.Context, tenantID int64) ([]reposi
 	var out []repository.Site
 	for rows.Next() {
 		var s repository.Site
-		if err := rows.Scan(&s.ID, &s.TenantID, &s.Name, &s.Path, &s.Metadata, &s.CreatedAt, &s.UpdatedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.TenantID, &s.Name, &s.Path, &s.Metadata, &s.Runtime, &s.RuntimeVersion, &s.CreatedAt, &s.UpdatedAt, &s.DeploymentStatus); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -320,22 +323,28 @@ func (r *siteRepo) ListByTenantID(ctx context.Context, tenantID int64) ([]reposi
 	return out, rows.Err()
 }
 
+func (r *siteRepo) UpdateRuntime(ctx context.Context, tenantID, siteID int64, runtime, version string) error {
+	return r.db.QueryRowContext(ctx, `UPDATE sites SET runtime=$1, runtime_version=$2, updated_at=CURRENT_TIMESTAMP WHERE tenant_id=$3 AND id=$4 RETURNING id`, runtime, version, tenantID, siteID).Scan(&siteID)
+}
+
 // --- Domain ---
 
 func (r *domainRepo) Create(ctx context.Context, d repository.Domain) (repository.Domain, error) {
 	var out repository.Domain
-	row := r.db.QueryRowContext(ctx, `INSERT INTO domains (site_id,hostname,dns_status,active) VALUES ($1,$2,$3,$4) RETURNING id,site_id,hostname,dns_status,active,created_at,updated_at`, d.SiteID, d.Hostname, d.DNSStatus, d.Active)
-	err := row.Scan(&out.ID, &out.SiteID, &out.Hostname, &out.DNSStatus, &out.Active, &out.CreatedAt, &out.UpdatedAt)
-	return out, err
+	row := r.db.QueryRowContext(ctx, `INSERT INTO domains (site_id,hostname,dns_status,active,verification_token,claim_expires_at) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,site_id,hostname,dns_status,active,verified,created_at, updated_at, verification_token, verification_status, checked_at, routing, claim_expires_at, routing_revision`, d.SiteID, d.Hostname, d.DNSStatus, d.Active, d.VerificationToken, d.ClaimExpiresAt)
+	err := row.Scan(&out.ID, &out.SiteID, &out.Hostname, &out.DNSStatus, &out.Active, &out.Verified, &out.CreatedAt, &out.UpdatedAt, &out.VerificationToken, &out.VerificationStatus, &out.CheckedAt, &out.Routing, &out.ClaimExpiresAt, &out.RoutingRevision)
+	err = out.DecodeRouting(err)
+	return out, domainClaimError(err)
 }
 func (r *domainRepo) ByID(ctx context.Context, id int64) (repository.Domain, error) {
 	var d repository.Domain
-	row := r.db.QueryRowContext(ctx, `SELECT id,site_id,hostname,dns_status,active,created_at,updated_at FROM domains WHERE id=$1`, id)
-	err := row.Scan(&d.ID, &d.SiteID, &d.Hostname, &d.DNSStatus, &d.Active, &d.CreatedAt, &d.UpdatedAt)
+	row := r.db.QueryRowContext(ctx, `SELECT id,site_id,hostname,dns_status,active,verified,created_at, updated_at, verification_token, verification_status, checked_at, routing, claim_expires_at, routing_revision FROM domains WHERE id=$1`, id)
+	err := row.Scan(&d.ID, &d.SiteID, &d.Hostname, &d.DNSStatus, &d.Active, &d.Verified, &d.CreatedAt, &d.UpdatedAt, &d.VerificationToken, &d.VerificationStatus, &d.CheckedAt, &d.Routing, &d.ClaimExpiresAt, &d.RoutingRevision)
+	err = d.DecodeRouting(err)
 	return d, err
 }
 func (r *domainRepo) ListBySiteID(ctx context.Context, siteID int64) ([]repository.Domain, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id,site_id,hostname,dns_status,active,created_at,updated_at FROM domains WHERE site_id=$1 ORDER BY id DESC`, siteID)
+	rows, err := r.db.QueryContext(ctx, `SELECT id,site_id,hostname,dns_status,active,verified,created_at, updated_at, verification_token, verification_status, checked_at, routing, claim_expires_at, routing_revision FROM domains WHERE site_id=$1 ORDER BY id DESC`, siteID)
 	if err != nil {
 		return nil, err
 	}
@@ -343,7 +352,10 @@ func (r *domainRepo) ListBySiteID(ctx context.Context, siteID int64) ([]reposito
 	var out []repository.Domain
 	for rows.Next() {
 		var d repository.Domain
-		if err := rows.Scan(&d.ID, &d.SiteID, &d.Hostname, &d.DNSStatus, &d.Active, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.SiteID, &d.Hostname, &d.DNSStatus, &d.Active, &d.Verified, &d.CreatedAt, &d.UpdatedAt, &d.VerificationToken, &d.VerificationStatus, &d.CheckedAt, &d.Routing, &d.ClaimExpiresAt, &d.RoutingRevision); err != nil {
+			return nil, err
+		}
+		if err := d.DecodeRouting(nil); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -358,8 +370,6 @@ func (r *domainRepo) UpdateDNSStatus(ctx context.Context, id int64, status strin
 	_, err := r.db.ExecContext(ctx, `UPDATE domains SET dns_status=$1,updated_at=NOW() WHERE id=$2`, status, id)
 	return err
 }
-
-// --- EmailForwardRule ---
 
 func (r *emailForwardRuleRepo) Create(ctx context.Context, e repository.EmailForwardRule) (repository.EmailForwardRule, error) {
 	var out repository.EmailForwardRule
@@ -476,7 +486,13 @@ func (r *jobRepo) ClaimNextPending(ctx context.Context) (repository.Job, error) 
 	var tenantID sql.NullInt64
 	var nextRunAt, startedAt, finishedAt sql.NullTime
 	var errMsg sql.NullString
-	row := tx.QueryRowContext(ctx, `SELECT id,type,attempts,max_attempts,actor_id,tenant_id,payload,status,next_run_at,started_at,finished_at,error,created_at,updated_at FROM jobs WHERE status='pending' AND next_run_at<=NOW() ORDER BY id ASC LIMIT 1 FOR UPDATE SKIP LOCKED`)
+	row := tx.QueryRowContext(ctx, `SELECT id,type,attempts,max_attempts,actor_id,tenant_id,payload,status,next_run_at,started_at,finished_at,error,created_at,updated_at FROM jobs WHERE ((status='pending' AND next_run_at<=NOW())
+        OR (status='running' AND COALESCE(started_at,updated_at)<=NOW()-INTERVAL '10 minutes'))
+    AND NOT EXISTS (SELECT 1 FROM jobs earlier WHERE earlier.tenant_id=jobs.tenant_id
+        AND earlier.id<>jobs.id
+        AND ((earlier.status='running' AND (earlier.id<jobs.id OR COALESCE(earlier.started_at,earlier.updated_at)>NOW()-INTERVAL '10 minutes'))
+          OR (earlier.status='pending' AND earlier.id<jobs.id)))
+    ORDER BY id ASC LIMIT 1 FOR UPDATE SKIP LOCKED`)
 	if err := row.Scan(&j.ID, &j.Type, &j.Attempts, &j.MaxAttempts, &j.ActorID, &tenantID, &j.Payload, &j.Status, &nextRunAt, &startedAt, &finishedAt, &errMsg, &j.CreatedAt, &j.UpdatedAt); err != nil {
 		return repository.Job{}, err
 	}

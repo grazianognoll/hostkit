@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -453,6 +454,21 @@ func TestSitesAndDomainsLifecycle(t *testing.T) {
 		t.Fatalf("expected 1 domain, got %d", len(items))
 	}
 	domainID := mustMapInt64(t, items[0].(map[string]any), "id", "ID")
+
+	approve, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/admin/domains/verification",
+		strings.NewReader(fmt.Sprintf(`{"domain_id":%d,"verified":true}`, domainID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	approve.Header.Set("X-CSRF-Token", csrfToken)
+	approveResp, err := client.Do(approve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approveResp.Body.Close()
+	if approveResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("client could reach domain approval: %d", approveResp.StatusCode)
+	}
 
 	dnsResp := get(t, client, ts.URL+"/api/me/domains/"+strconv.FormatInt(domainID, 10)+"/dns-status")
 	if dnsResp.StatusCode != http.StatusOK {
@@ -1416,18 +1432,32 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		name TEXT NOT NULL,
 		path TEXT NOT NULL,
 		metadata TEXT NOT NULL DEFAULT '{}',
+		runtime TEXT NOT NULL DEFAULT 'static',
+		runtime_version TEXT NOT NULL DEFAULT '',
+        deployment_status TEXT NOT NULL DEFAULT 'draft',
+        routing_retry_at BIGINT NOT NULL DEFAULT 0,
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
 	CREATE TABLE domains (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		site_id INTEGER NOT NULL,
-		hostname TEXT NOT NULL UNIQUE,
+		hostname TEXT NOT NULL,
 		dns_status TEXT NOT NULL DEFAULT 'unknown',
 		active INTEGER NOT NULL DEFAULT 1,
+		verified BOOLEAN NOT NULL DEFAULT FALSE,
+        verification_token TEXT NOT NULL DEFAULT '',
+        verification_status TEXT NOT NULL DEFAULT 'pending',
+        checked_at BIGINT NOT NULL DEFAULT 0,
+        claim_expires_at BIGINT NOT NULL DEFAULT 0,
+        routing TEXT NOT NULL DEFAULT '{}',
+        routing_revision BIGINT NOT NULL DEFAULT 0,
+        routing_applied BIGINT NOT NULL DEFAULT 0,
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
+ CREATE UNIQUE INDEX verified_hostname ON domains(lower(hostname)) WHERE verified;
+ CREATE UNIQUE INDEX domains_site_hostname ON domains(site_id,lower(hostname));
 	CREATE TABLE email_forward_rules (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		tenant_id INTEGER NOT NULL,

@@ -1,0 +1,151 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"github.com/emanuele/hostkit/backend/internal/storage/repository"
+	sqliteDriver "modernc.org/sqlite"
+	"modernc.org/sqlite/lib"
+)
+
+func (r *domainRepository) SetVerified(ctx context.Context, id int64, verified bool) error {
+	return domainClaimError(r.db.QueryRowContext(ctx, `UPDATE domains SET verified=CASE WHEN ? THEN TRUE ELSE verified END, verification_status=CASE WHEN ? THEN 'verified' WHEN verified THEN 'revoking' ELSE 'failed' END, checked_at=0, routing_revision=routing_revision+1, updated_at=CURRENT_TIMESTAMP WHERE id=? AND active RETURNING id`, verified, verified, id).Scan(&id))
+}
+func (r *domainRepository) ClaimCheck(ctx context.Context, id, now, cutoff, expires int64, token string) error {
+	return r.db.QueryRowContext(ctx, `UPDATE domains SET checked_at=?, claim_expires_at=CASE WHEN claim_expires_at=0 THEN ? ELSE claim_expires_at END, verification_token=CASE WHEN verification_token='' THEN ? ELSE verification_token END WHERE id=? AND active AND checked_at<=? RETURNING id`, now, expires, token, id, cutoff).Scan(&id)
+}
+func (r *domainRepository) FinishCheck(ctx context.Context, id, claimed int64, expected, status, pointing string) error {
+	return domainClaimError(r.db.QueryRowContext(ctx, `UPDATE domains SET verification_status=?, routing_revision=routing_revision+CASE WHEN ?='verified' AND NOT verified THEN 1 ELSE 0 END, verified=CASE WHEN ?='verified' THEN TRUE ELSE verified END, dns_status=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND active AND checked_at=? AND verification_status=? RETURNING id`, status, status, status, pointing, id, claimed, expected).Scan(&id))
+}
+func (r *domainRepository) SetRouting(ctx context.Context, id int64, routing string) error {
+	return r.db.QueryRowContext(ctx, `UPDATE domains SET routing=?, routing_revision=routing_revision+CASE WHEN verified THEN 1 ELSE 0 END WHERE id=? AND active RETURNING id`, routing, id).Scan(&id)
+}
+func (r *domainRepository) Retire(ctx context.Context, id int64) (bool, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var reserved bool
+	if err := tx.QueryRowContext(ctx, `UPDATE domains SET active=FALSE, routing_revision=routing_revision+1 WHERE id=? RETURNING verified`, id).Scan(&reserved); err != nil {
+		return false, err
+	}
+	if !reserved {
+		if _, err := tx.ExecContext(ctx, `UPDATE email_forward_rules SET domain_id=NULL WHERE domain_id=?`, id); err != nil {
+			return false, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM domains WHERE id=?`, id); err != nil {
+			return false, err
+		}
+	}
+	return reserved, tx.Commit()
+}
+
+func domainClaimError(err error) error {
+	var e *sqliteDriver.Error
+	if errors.As(err, &e) && e.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
+		return repository.ErrDomainClaimConflict
+	}
+	return err
+}
+func (r *domainRepository) PendingChecks(ctx context.Context, cutoff int64) ([]repository.Domain, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id FROM domains WHERE active AND verification_status='pending' AND checked_at<=? ORDER BY checked_at,id LIMIT 50`, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	var result []repository.Domain
+	for _, id := range ids {
+		domain, err := r.ByID(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, domain)
+	}
+	return result, nil
+}
+func (r *siteRepository) ConfirmDeployment(ctx context.Context, tenantID, siteID int64, status string) error {
+	return r.db.QueryRowContext(ctx, `UPDATE sites SET deployment_status=?, updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND id=? RETURNING id`, status, tenantID, siteID).Scan(&siteID)
+}
+func (r *siteRepository) DeleteConfirmed(ctx context.Context, tenantID, siteID int64) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE email_forward_rules SET domain_id=NULL WHERE domain_id IN (
+        SELECT d.id FROM domains d JOIN sites s ON s.id=d.site_id WHERE s.id=? AND s.tenant_id=?)`, siteID, tenantID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM domains WHERE site_id IN (SELECT id FROM sites WHERE id=? AND tenant_id=?)`, siteID, tenantID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sites WHERE id=? AND tenant_id=?`, siteID, tenantID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *domainRepository) VerifiedApex(ctx context.Context, siteID int64, apex string) (bool, error) {
+	var found bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM domains d JOIN sites owner ON owner.id=d.site_id JOIN sites child ON child.tenant_id=owner.tenant_id WHERE child.id=? AND d.hostname=? AND d.active AND d.verified AND d.verification_status='verified')`, siteID, apex).Scan(&found)
+	return found, err
+}
+func (r *domainRepository) ConfirmRouting(ctx context.Context, id, revision int64) error {
+	// The revision guards against a DNS or routing edit racing with the agent.
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE email_forward_rules SET domain_id=NULL WHERE domain_id IN (SELECT id FROM domains WHERE id=? AND routing_revision=? AND NOT active)`, id, revision); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM domains WHERE id=? AND routing_revision=? AND NOT active`, id, revision); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE domains SET routing_applied=routing_revision, verified=CASE WHEN verification_status='revoking' THEN FALSE ELSE verified END,
+        verification_status=CASE WHEN verification_status='revoking' THEN 'failed' ELSE verification_status END
+        WHERE id=? AND routing_revision=? AND active`, id, revision); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func (r *siteRepository) DueRouting(ctx context.Context, now int64) ([]repository.Site, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id,tenant_id FROM sites WHERE routing_retry_at<=? AND EXISTS(SELECT 1 FROM domains WHERE site_id=sites.id AND routing_revision>routing_applied) ORDER BY routing_retry_at,id LIMIT 50`, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var sites []repository.Site
+	for rows.Next() {
+		var site repository.Site
+		if err := rows.Scan(&site.ID, &site.TenantID); err != nil {
+			return nil, err
+		}
+		sites = append(sites, site)
+	}
+	return sites, rows.Err()
+}
+func (r *siteRepository) ClaimRouting(ctx context.Context, siteID, now, retry int64) error {
+	return r.db.QueryRowContext(ctx, `UPDATE sites SET routing_retry_at=? WHERE id=? AND routing_retry_at<=? RETURNING id`, retry, siteID, now).Scan(&siteID)
+}

@@ -1,3 +1,6 @@
+include:
+  - deploy/compose.edge.yml
+
 services:
   postgres:
     image: postgres:16
@@ -37,6 +40,7 @@ services:
       AGENT_SHARED_TOKEN: "${AGENT_SHARED_TOKEN:?Set AGENT_SHARED_TOKEN in .env}"
       AGENT_SIGNING_KEY: "${AGENT_SIGNING_KEY:?Set AGENT_SIGNING_KEY in .env}"
       CLIENTS_ROOT: "/srv/clients"
+      HOSTKIT_DELETE_SITE_FILES: "${HOSTKIT_DELETE_SITE_FILES:-0}"
       MYSQL_HOST: "mysql"
       MYSQL_PORT: "3306"
       MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}"
@@ -73,6 +77,8 @@ services:
       WEBAUTHN_ORIGIN: "http://localhost:3000"
       WEBAUTHN_DISPLAY_NAME: "HostKit Local"
       BACKUP_DIR: "/workspace/tmp/backups"
+      HOSTKIT_DNS_RESOLVERS: "${HOSTKIT_DNS_RESOLVERS:-1.1.1.1,8.8.8.8}"
+      HOSTKIT_PUBLIC_IPS: "${HOSTKIT_PUBLIC_IPS:-}"
     ports:
       - "8080:8080"
     depends_on:

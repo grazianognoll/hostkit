@@ -341,6 +341,9 @@ func (r *sshKeyRepository) ListByTenantID(ctx context.Context, tenantID int64) (
 }
 
 func (r *siteRepository) Create(ctx context.Context, item repository.Site) (repository.Site, error) {
+	if item.Runtime == "" {
+		item.Runtime = "static"
+	}
 	if item.Path == "" {
 		item.Path = "/public/www"
 	}
@@ -348,9 +351,9 @@ func (r *siteRepository) Create(ctx context.Context, item repository.Site) (repo
 		item.Metadata = "{}"
 	}
 	res, err := r.db.ExecContext(ctx, `
-	INSERT INTO sites (tenant_id, name, path, metadata, created_at, updated_at)
-	VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-	`, item.TenantID, item.Name, item.Path, item.Metadata)
+	INSERT INTO sites (tenant_id, name, path, metadata, runtime, runtime_version, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+	`, item.TenantID, item.Name, item.Path, item.Metadata, item.Runtime, item.RuntimeVersion)
 	if err != nil {
 		return repository.Site{}, err
 	}
@@ -363,7 +366,7 @@ func (r *siteRepository) Create(ctx context.Context, item repository.Site) (repo
 
 func (r *siteRepository) ByID(ctx context.Context, id int64) (repository.Site, error) {
 	row := r.db.QueryRowContext(ctx, `
-	SELECT id, tenant_id, name, path, metadata, created_at, updated_at
+	SELECT id, tenant_id, name, path, metadata, runtime, runtime_version, created_at, updated_at, deployment_status
 	FROM sites
 	WHERE id = ?`, id)
 	return scanSite(row)
@@ -371,7 +374,7 @@ func (r *siteRepository) ByID(ctx context.Context, id int64) (repository.Site, e
 
 func (r *siteRepository) ListByTenantID(ctx context.Context, tenantID int64) ([]repository.Site, error) {
 	rows, err := r.db.QueryContext(ctx, `
-	SELECT id, tenant_id, name, path, metadata, created_at, updated_at
+	SELECT id, tenant_id, name, path, metadata, runtime, runtime_version, created_at, updated_at, deployment_status
 	FROM sites
 	WHERE tenant_id = ?
 	ORDER BY id DESC`, tenantID)
@@ -390,13 +393,17 @@ func (r *siteRepository) ListByTenantID(ctx context.Context, tenantID int64) ([]
 	return out, rows.Err()
 }
 
+func (r *siteRepository) UpdateRuntime(ctx context.Context, tenantID, siteID int64, runtime, version string) error {
+	return r.db.QueryRowContext(ctx, `UPDATE sites SET runtime=?, runtime_version=?, updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND id=? RETURNING id`, runtime, version, tenantID, siteID).Scan(&siteID)
+}
+
 func (r *domainRepository) Create(ctx context.Context, item repository.Domain) (repository.Domain, error) {
 	res, err := r.db.ExecContext(ctx, `
-	INSERT INTO domains (site_id, hostname, dns_status, active, created_at, updated_at)
-	VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-	`, item.SiteID, item.Hostname, item.DNSStatus, boolToInt(item.Active))
+	INSERT INTO domains (site_id, hostname, dns_status, active, verification_token, claim_expires_at, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+	`, item.SiteID, item.Hostname, item.DNSStatus, boolToInt(item.Active), item.VerificationToken, item.ClaimExpiresAt)
 	if err != nil {
-		return repository.Domain{}, err
+		return repository.Domain{}, domainClaimError(err)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
@@ -407,7 +414,7 @@ func (r *domainRepository) Create(ctx context.Context, item repository.Domain) (
 
 func (r *domainRepository) ByID(ctx context.Context, id int64) (repository.Domain, error) {
 	row := r.db.QueryRowContext(ctx, `
-	SELECT id, site_id, hostname, dns_status, active, created_at, updated_at
+	SELECT id, site_id, hostname, dns_status, active, verified, created_at, updated_at, verification_token, verification_status, checked_at, routing, claim_expires_at, routing_revision
 	FROM domains
 	WHERE id = ?`, id)
 	return scanDomain(row)
@@ -415,7 +422,7 @@ func (r *domainRepository) ByID(ctx context.Context, id int64) (repository.Domai
 
 func (r *domainRepository) ListBySiteID(ctx context.Context, siteID int64) ([]repository.Domain, error) {
 	rows, err := r.db.QueryContext(ctx, `
-	SELECT id, site_id, hostname, dns_status, active, created_at, updated_at
+	SELECT id, site_id, hostname, dns_status, active, verified, created_at, updated_at, verification_token, verification_status, checked_at, routing, claim_expires_at, routing_revision
 	FROM domains
 	WHERE site_id = ?
 	ORDER BY id DESC`, siteID)
@@ -543,7 +550,12 @@ func (r *jobRepository) ClaimNextPending(ctx context.Context) (repository.Job, e
 	row := tx.QueryRowContext(ctx, `
 	SELECT id, type, attempts, max_attempts, actor_id, tenant_id, payload, status, next_run_at, started_at, finished_at, error, created_at, updated_at
 	FROM jobs
-	WHERE status = 'pending' AND next_run_at <= CURRENT_TIMESTAMP
+	WHERE ((status='pending' AND next_run_at<=CURRENT_TIMESTAMP)
+        OR (status='running' AND datetime(COALESCE(started_at,updated_at))<=datetime('now','-10 minutes')))
+    AND NOT EXISTS (SELECT 1 FROM jobs earlier WHERE earlier.tenant_id=jobs.tenant_id
+        AND earlier.id<>jobs.id
+        AND ((earlier.status='running' AND (earlier.id<jobs.id OR datetime(COALESCE(earlier.started_at,earlier.updated_at))>datetime('now','-10 minutes')))
+          OR (earlier.status='pending' AND earlier.id<jobs.id)))
 	ORDER BY id ASC
 	LIMIT 1`)
 
@@ -752,7 +764,7 @@ func scanSSHKey(scanner interface{ Scan(dest ...any) error }) (repository.SSHKey
 
 func scanSite(scanner interface{ Scan(dest ...any) error }) (repository.Site, error) {
 	var item repository.Site
-	if err := scanner.Scan(&item.ID, &item.TenantID, &item.Name, &item.Path, &item.Metadata, &item.CreatedAt, &item.UpdatedAt); err != nil {
+	if err := scanner.Scan(&item.ID, &item.TenantID, &item.Name, &item.Path, &item.Metadata, &item.Runtime, &item.RuntimeVersion, &item.CreatedAt, &item.UpdatedAt, &item.DeploymentStatus); err != nil {
 		return repository.Site{}, err
 	}
 	return item, nil
@@ -761,11 +773,12 @@ func scanSite(scanner interface{ Scan(dest ...any) error }) (repository.Site, er
 func scanDomain(scanner interface{ Scan(dest ...any) error }) (repository.Domain, error) {
 	var item repository.Domain
 	var active int
-	if err := scanner.Scan(&item.ID, &item.SiteID, &item.Hostname, &item.DNSStatus, &active, &item.CreatedAt, &item.UpdatedAt); err != nil {
+	if err := scanner.Scan(&item.ID, &item.SiteID, &item.Hostname, &item.DNSStatus, &active, &item.Verified, &item.CreatedAt, &item.UpdatedAt, &item.VerificationToken, &item.VerificationStatus, &item.CheckedAt, &item.Routing, &item.ClaimExpiresAt, &item.RoutingRevision); err != nil {
 		return repository.Domain{}, err
 	}
 	item.Active = active == 1
-	return item, nil
+	err := item.DecodeRouting(nil)
+	return item, err
 }
 
 func scanEmailForwardRule(scanner interface{ Scan(dest ...any) error }) (repository.EmailForwardRule, error) {

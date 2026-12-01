@@ -1,0 +1,57 @@
+# Website hosting
+
+## Start the edge on the website host
+
+Use Docker Engine and Docker Compose v2.20 or later with support for `up --wait`. Run the systemd agent and the edge against the same Docker daemon on Debian or Ubuntu. Apply the control database migrations and provision tenant Unix accounts using the [isolation guide](ISOLATION.md). Use the existing single job worker for deployments.
+
+Create the shared bridge once and start the production edge from the repository root.
+
+```bash
+docker network create hostkit-edge
+docker compose --env-file .env -p hostkit-edge -f deploy/compose.edge.yml up -d
+```
+
+The root Compose stack includes the same edge for development. Start one edge per host. The production edge publishes TCP ports 80 and 443. Allow inbound traffic on both and point each verified site's A and any AAAA records at reachable addresses for this edge. Keep the agent, databases, and control plane on their intended management interfaces. In particular, firewall host/private management services from website containers and enforce any site-to-site traffic restrictions at the Docker bridge. The shared edge bridge allows network peers to connect directly to each other's listening ports unless host filtering blocks that traffic. Applications should authenticate sensitive endpoints and must not infer caller trust from Docker-network membership.
+
+Set `HOSTKIT_ACME_EMAIL` to an operator contact. The default CA is Let's Encrypt production with HTTP-01 over port 80. For a staging run, set `HOSTKIT_ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory` and `HOSTKIT_ACME_FILE=acme-staging.json`. After testing, remove those overrides to use the production CA and production certificate store. With public 443 handled directly by Traefik, set `HOSTKIT_ACME_CHALLENGE=tlschallenge=true` to use TLS-ALPN-01. A future DNS-01 setup can set `HOSTKIT_ACME_CHALLENGE=dnschallenge.provider=PROVIDER` and add the provider's credential environment or secret-file settings to Traefik in an operator override. Consult the provider's required variables before enabling it. [Traefik ACME options](https://doc.traefik.io/traefik/reference/install-configuration/tls/certificate-resolvers/acme/)
+
+Traefik writes `acme.json` at mode 0600 in the Compose `acme` volume. Keep the volume across container replacement and protect its backups because it contains private keys. Run a single Traefik writer per volume. Access logs go to the container log with Docker's local rotation. The dashboard is disabled.
+
+Docker discovery selects explicitly enabled services with the `hostkit.edge=hostkit-edge` label and connects through the `hostkit-edge` bridge. Traefik reaches Docker through an allowlisted HTTP proxy on a private network. The proxy mounts the Docker socket read-only, permits only the discovery reads, and publishes no ports. Container inspection can still reveal container configuration, including environment values. A read-only socket bind alone does not stop Docker API mutations, and compromise of the socket proxy itself can grant control of the Docker host. Keep the proxy network and configuration under operator control. [Traefik Docker provider security guidance](https://doc.traefik.io/traefik/reference/install-configuration/providers/docker/)
+
+## Verify ownership and check DNS
+
+Set `HOSTKIT_DNS_RESOLVERS` on the API to a comma-separated list of DNS resolver IPs. It defaults to `1.1.1.1,8.8.8.8`. Use `IP:port` or `[IPv6]:port` for a custom port. The API sends queries directly to these resolvers. Allow both UDP and TCP to each endpoint. Each lookup has a two-second timeout. Set `HOSTKIT_PUBLIC_IPS` to the edge's public IPv4 and IPv6 addresses, separated by commas.
+
+1. Add a hostname to a site in **Sites & Domains**. Copy the displayed record and publish `_hostkit-challenge.<hostname> TXT hostkit-verify=<token>`. Some DNS providers expect the owner name relative to the zone. Enter the displayed value verbatim, including its case.
+2. Click **Check Now**, or wait for a background check. HostKit requires the TXT match on every configured resolver. It checks each claim at most once per minute. Pending claims expire after seven days. Remove and re-add a failed claim to get a new token.
+3. Set the site's A or AAAA records, or point a CNAME at a hostname that resolves to the edge. The separate **DNS pointing** check follows CNAMEs and requires every returned address on every resolver to be in `HOSTKIT_PUBLIC_IPS`. Pointing is advisory. Check the Traefik logs if DNS and ownership are correct and certificate issuance still fails.
+
+Pending claims from different tenants can coexist. The first verified claim reserves the hostname. A tenant that owns the verified registrable apex can verify its subdomains automatically. The global hostname reservation still applies to each subdomain. An administrator can approve or revoke a particular claim through the [verification endpoint](API.md#post-apiadmindomainsverification). Revocation and deletion release a verified hostname after the agent confirms route removal. Verification applies to each claim independently. Revoke any child claims separately when transferring a domain.
+
+## Deploy and manage a site
+
+Create a site and choose Static, PHP 8.2/8.3/8.4, or Node.js 22. Click **Deploy** to provision the webroot, then upload through SFTP to `/sites/<site-id>/public`. The host path is `CLIENTS_ROOT/<system-id>/sites/<site-id>/public`. An empty Node deployment can fail while still creating the directory. Upload the app and redeploy.
+
+- **Redeploy** recreates the selected site's services using the configured runtime and verified hostnames. **Start** applies the latest settings and starts a stopped site. **Stop** takes the selected services and routes offline.
+- **Open Site** shows the configured runtime and live service state from `docker compose ps`. The deployment badge records the last agent-confirmed operation. An active deployment can later become unhealthy or exit. A failed or pending job does not mark a new site active.
+- **Delete** stops and removes the site's containers, removes its live webroot, and releases attached domains after host confirmation. The agent archives files under `CLIENTS_ROOT/<system-id>/.hostkit/site-archive/<site-id>` by default. Archives are accessible to the operator and count against the tenant filesystem quota. Set `HOSTKIT_DELETE_SITE_FILES=1` in `/etc/hostkit/agent.env` and restart the agent to permanently remove files on future deletes.
+- Use **Edit Runtime** to change the configured runtime. Deploy again to apply it. Recreating containers can briefly interrupt requests. The legacy `Path` field and site display name have no effect on filesystem paths.
+
+Routing changes retry in the background if applying them fails. For a revoked or deleted hostname, the agent stops the old containers before replacing their routes. If the replacement fails, the site can stay offline until a successful redeploy. Check job status and the agent journal for failures. After upgrading from the previous website release, restart the edge with the current Compose file to enable per-domain HTTP settings. Existing verified routes are queued for refresh. Redeploy a legacy site to confirm its deployment state and check HTTP and HTTPS before a cutover.
+
+## Configure redirects
+
+**Force HTTPS** defaults to enabled for each domain. Turn it off to serve both HTTP and HTTPS on that hostname. To redirect `www` to the apex, open settings on the `www` domain and select the apex. For the reverse direction, configure the apex domain. Both hostnames must be verified on the same site. Canonical redirects send requests to HTTPS and retain the path and query string. They take precedence over custom redirects on the source hostname.
+
+Add up to 32 exact, case-sensitive path redirects per hostname. Use a path such as `/old-page`, an absolute HTTP or HTTPS destination, and 301 or 302. HostKit uses the destination URL as entered, including its query and fragment. Nginx returns the selected status for static and PHP sites. Node uses Traefik redirect middleware for GET and an agent-generated listener on container port 8081 for other methods. Keep that port free inside Node site containers.
+
+## Runtime files and limits
+
+All website containers run as the tenant UID and GID with a read-only root filesystem, no added capabilities, no-new-privileges, local log rotation, and memory, swap, CPU, and PID limits. Docker restarts these services after a host restart unless they were explicitly stopped. The agent generates the full manifest and the runtime configs inside the root-controlled `.hostkit` directory. Published content is mounted read-only. Keep credentials and private data out of document roots. Web services join the shared edge and the tenant project’s internal network. PHP-FPM joins only the internal network.
+
+- **Static** serves `index.html` via Nginx. Dotfiles, symlinks, and PHP-like source extensions are denied.
+- **PHP** uses Nginx and a versioned PHP-FPM image. Publish an `index.php` or direct PHP entry points. FPM limits concurrent children and request duration. PHP limits scripts to 30 seconds and uploads to 8 MiB, disables common process-execution functions, and uses ephemeral `/tmp` for uploads and sessions. Persistent writable application storage and CMS-specific rewrites or extensions require additional integration.
+- **Node.js** requires `package.json`, a matching `package-lock.json`, a `start` script, and a listener on `0.0.0.0:$PORT` (8080). On startup the container copies the source into a memory-backed workspace and invokes `npm ci --omit=dev` followed by `npm start`. Allow registry access for dependencies and size the memory limit for the app, its scratch workspace (up to 256 MiB), and npm. Deploy after uploading changes. Scratch data is ephemeral; omit local `node_modules` and generated build caches from uploads.
+
+Runtime image tags are maintained in `agent/internal/actions/site_config.go`. Use supported release tags and pull approved image updates on the host as part of maintenance. Containers without site records still use the legacy, operator-controlled tenant manifest. For disk quota enrollment on an existing tenant, include the site's content in the offline migration described in the [isolation guide](ISOLATION.md).

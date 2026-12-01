@@ -106,6 +106,25 @@ func TestResourceJobsResolvePlanAndSitesFromStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := store.Sites().ConfirmDeployment(ctx, 1, owned.ID, "active"); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []repository.Domain{
+		{SiteID: owned.ID, Hostname: "verified.example", Active: true},
+		{SiteID: owned.ID, Hostname: "unchecked.example", Active: true, DNSStatus: "configured"},
+		{SiteID: owned.ID, Hostname: "inactive.example"},
+		{SiteID: foreign.ID, Hostname: "foreign.example", Active: true},
+	} {
+		domain, err := store.Domains().Create(ctx, item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if item.Active && item.Hostname != "unchecked.example" {
+			if err := store.Domains().SetVerified(ctx, domain.ID, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	maxMemory := int64(64)
 	if _, err := store.FeatureToggles().Upsert(ctx, repository.FeatureToggle{TenantID: 1, FeatureName: "max_memory_mb", Enabled: true, LimitValue: &maxMemory}); err != nil {
 		t.Fatal(err)
@@ -117,14 +136,18 @@ func TestResourceJobsResolvePlanAndSitesFromStorage(t *testing.T) {
 		}
 		if request.Action == "set_container_limits" {
 			var input struct {
-				SiteIDs []int64 `json:"site_ids"`
-				UID     int64   `json:"unix_uid"`
-				CPU     float64 `json:"cpu_cores"`
-				Memory  int     `json:"memory_mb"`
-				PIDs    int     `json:"pids_limit"`
+				Sites []struct {
+					ID      int64
+					Runtime string
+					Domains []string
+				} `json:"sites"`
+				UID    int64   `json:"unix_uid"`
+				CPU    float64 `json:"cpu_cores"`
+				Memory int     `json:"memory_mb"`
+				PIDs   int     `json:"pids_limit"`
 			}
 			if err := json.Unmarshal(request.Payload, &input); err != nil ||
-				len(input.SiteIDs) != 1 || input.SiteIDs[0] != owned.ID || input.UID != tenant.UnixUID ||
+				len(input.Sites) != 1 || input.Sites[0].ID != owned.ID || input.Sites[0].Runtime != "static" || len(input.Sites[0].Domains) != 1 || input.Sites[0].Domains[0] != "verified.example" || input.UID != tenant.UnixUID ||
 				input.CPU != 2 || input.Memory != 64 || input.PIDs != 256 {
 				t.Errorf("input escaped authoritative resource scope: %+v %v", input, err)
 			}
@@ -134,7 +157,7 @@ func TestResourceJobsResolvePlanAndSitesFromStorage(t *testing.T) {
 	defer agent.Close()
 	worker := jobs.NewWorker(store, agentclient.New(agent.URL, "token"), slog.Default(), nil)
 	for action, input := range map[string]map[string]any{
-		"set_container_limits":   {"site_ids": []int64{foreign.ID}, "unix_uid": 77, "cpu_cores": 400, "memory_mb": 999, "pidſ_limit": 1},
+		"set_container_limits":   {"sITEs": []map[string]any{{"id": foreign.ID, "domains": []string{"foreign.example"}}}, "unix_uid": 77, "cpu_cores": 400, "memory_mb": 999, "pidſ_limit": 1},
 		"collect_resource_usage": {"disk_limit_mb": 5},
 	} {
 		raw, _ := json.Marshal(input)

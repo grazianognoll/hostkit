@@ -21,7 +21,11 @@ Current state: ~85% to v1.0.0. Architecture, security model, and core flows are 
 
 ## P2 — Operational
 
-- [x] **SSL/TLS certificate management** — Handled automatically by Traefik's ACME resolver. No HostKit-side implementation needed.
+- [x] **SSL/TLS certificate management** — Traefik issues and renews certificates for active, verified site domains. See [Website hosting](docs/WEBSITES.md).
+- [x] **Website runtimes** — The panel deploys static, PHP-FPM, and Node.js sites from tenant SFTP webroots.
+- [x] **Website domain ownership** — Per-claim DNS TXT tokens, scheduled and on-demand verification, administrator approvals, and separate public DNS pointing status.
+- [x] **Website redirects and lifecycle** — Per-host HTTPS and canonical host settings, permanent and temporary path redirects, site-scoped deploy/start/stop/delete, live Compose status, and local file retention on delete.
+- [ ] **Managed website backups and certificate reporting** — Local deletion archives stay on the website host. Off-host backup/restore and ACME issuance status in the panel are still pending.
 - [x] **Tenant home isolation** — OpenSSH SFTP chroots with a group fallback, per-user password controls, and managed public keys.
 - [x] **Persistent container limits** — The agent applies a hardening profile and CPU, memory and PID caps to each service in the generated per-site Compose manifests.
 - [x] **Home disk quotas and usage** — XFS project and ext4 user/project backends apply hard block limits. The panel shows live usage versus limit, and usage jobs store snapshots. See [Tenant isolation](docs/ISOLATION.md).

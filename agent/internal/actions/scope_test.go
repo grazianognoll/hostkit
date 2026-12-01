@@ -104,6 +104,8 @@ func TestTenantDeployChecksComposeAndProjectOwnership(t *testing.T) {
 	}
 	workingDir := filepath.Join(root, "other")
 	running := false
+	withdrewRoute := false
+	manifestPath := "compose.yml"
 	executor.host = fakeHost(func(_ context.Context, dir string, _ io.Reader, _ []string, name string, args ...string) ([]byte, error) {
 		if name == "getent" {
 			return fmt.Appendf(nil, "%s:x:20000:20000::%s:%s\n", isolationTenant, tenant, tenantShell), nil
@@ -114,7 +116,13 @@ func TestTenantDeployChecksComposeAndProjectOwnership(t *testing.T) {
 		if args[0] == "ps" && args[1] == "-a" {
 			return json.Marshal(workingDir)
 		}
-		if args[0] == "compose" && dir == tenant && slices.Equal(args[1:7], []string{"--project-name", "t0000000000000001", "--env-file", os.DevNull, "-f", "compose.yml"}) {
+		if args[0] == "compose" && dir == tenant && slices.Equal(args[1:7], []string{"--project-name", "t0000000000000001", "--env-file", os.DevNull, "-f", manifestPath}) {
+			if slices.Contains(args, "ps") {
+				return []byte(`[{"Service":"site-14-web","State":"running"}]`), nil
+			}
+			if slices.Contains(args, "stop") {
+				withdrewRoute = true
+			}
 			return nil, nil
 		}
 		if args[0] == "ps" && slices.Contains(args, "label=com.docker.compose.project.working_dir="+tenant) {
@@ -138,6 +146,27 @@ func TestTenantDeployChecksComposeAndProjectOwnership(t *testing.T) {
 	if err != nil || !strings.Contains(output, "stack deployed for t0000000000000001") {
 		t.Fatalf("scoped deployment failed: %s, %v", output, err)
 	}
+	manifestPath = ".hostkit/site-14.yml"
+	sitePayload := json.RawMessage(`{"tenant_linux_user":"t0000000000000001","unix_uid":20000,"cpu_cores":1,"memory_mb":256,"pids_limit":128,"disk_limit_mb":10,"sites":[{"id":14,"runtime":"static","domains":["example.test"]}]}`)
+	if _, err := executor.Execute(ActionDeployTenantStack, isolationTenant, sitePayload); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := os.ReadFile(filepath.Join(tenant, manifestPath))
+	if err != nil || !strings.Contains(string(manifest), "Host(`example.test`)") {
+		t.Fatalf("missing verified route: %s %v", manifest, err)
+	}
+	revoked := json.RawMessage(strings.ReplaceAll(string(sitePayload), `"domains":["example.test"]`, `"domains":[],"withdraw_routes":true`))
+	if _, err := executor.Execute(ActionUpdateDomainRouting, isolationTenant, revoked); err != nil {
+		t.Fatal(err)
+	}
+	if !withdrewRoute {
+		t.Fatal("did not disable old routes before replacing the containers")
+	}
+	manifest, err = os.ReadFile(filepath.Join(tenant, manifestPath))
+	if err != nil || strings.Contains(string(manifest), "traefik.") {
+		t.Fatalf("revoked route remained: %s %v", manifest, err)
+	}
+
 }
 
 func TestAliasSyncOnlyMutatesDeclaredDomain(t *testing.T) {

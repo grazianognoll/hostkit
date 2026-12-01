@@ -1,0 +1,6 @@
+http:
+  middlewares:
+    hostkit-headers:
+      headers:
+        contentTypeNosniff: true
+        referrerPolicy: strict-origin-when-cross-origin

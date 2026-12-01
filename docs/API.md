@@ -74,19 +74,49 @@ Delete SSH key. Auto-enables password auth if last key removed. Returns 202 + jo
 List sites for current tenant.
 
 ### POST /api/me/sites
-Create site. Body: `{"name": "main-site"}`. Returns 201.
+Create a site with `{"name":"main-site","runtime":"php","runtime_version":"8.4"}`. Returns 201. The default runtime is `static` with an empty version. PHP supports `8.2`, `8.3`, and `8.4` (default), and Node.js supports `22` (default). The webroot uses the numeric site ID, independent of the legacy `path` field.
+
+### PATCH /api/me/sites/{id}
+
+Update the runtime of a site owned by the authenticated tenant. Send `{"runtime":"node","runtime_version":"22"}`. Returns 204.
+
+### POST /api/me/sites/deploy
+
+Queue deployment of the authenticated tenant's site inventory. Returns 202 with `job_id` and `job_status`.
 
 ### GET /api/me/sites/{id}/domains
 List domains for a site.
 
 ### POST /api/me/sites/{id}/domains
-Add domain. Body: `{"hostname": "example.com"}`. Returns 202 + job_id.
+
+Adds a hostname claim with body `{"hostname":"example.com"}`. Returns 202 with `item`, including `VerificationToken`, `VerificationStatus`, `ClaimExpiresAt`, `DNSStatus`, and `Settings`. A pending claim does not reserve the hostname globally.
 
 ### DELETE /api/me/sites/{id}/domains?domain_id={id}
-Remove domain. Returns 202 + job_id.
+
+Returns 202. A verified claim stays reserved until the agent applies route removal. Its response includes `job_id` and `job_status`.
+
+### POST /api/me/domains/{id}/check
+
+Checks TXT ownership and DNS pointing. Returns 200 with the updated `item` and, when verification succeeds, a routing `job_id` if queued. Requests within the one-minute check window receive 429 with `Retry-After`.
 
 ### GET /api/me/domains/{id}/dns-status
-Check DNS resolution status for a domain.
+
+Returns the stored DNS pointing result. Use the check endpoint to refresh it.
+
+### PATCH /api/me/domains/{id}/routing
+
+Saves settings with body `{"canonical":"","force_https":true,"redirects":[{"from":"/old","to":"https://example.com/new","code":301}]}`. Use `apex` on a verified `www` hostname or `www` on its verified counterpart. Returns 202 with a routing job for verified domains and 204 for pending claims.
+
+### POST /api/admin/domains/verification
+
+Records approval or revocation with body `{"domain_id":123,"verified":true}`. Requires an administrator session and CSRF token. Approval obeys the global verified hostname constraint and returns 409 on a conflicting owner. Accepted updates return 202 with `job_id` and `job_status`.
+
+### Site operations
+
+- `POST /api/me/sites/{id}/deploy` creates or recreates the selected site's services. `POST /api/me/sites/{id}/start` applies the current settings and starts them.
+- `POST /api/me/sites/{id}/stop` stops the site's services. `DELETE /api/me/sites/{id}` removes its services and files from the live webroot.
+- `GET /api/me/sites/{id}/status` returns the last confirmed deployment state and live Compose service states, including health and exit codes where available.
+- Mutating operations require CSRF and return 202 with `job_id` and `job_status`. `GET /api/me/jobs/{id}` returns a tenant-scoped job status.
 
 ---
 
