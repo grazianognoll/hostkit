@@ -111,7 +111,7 @@ All mutating infrastructure actions must execute as async jobs through the agent
   - Queue a separate deployment job to deploy/update the client stack
 - Queue tenant suspension or restoration and update panel status only after the host agent confirms. See [Tenant isolation](docs/ISOLATION.md).
 - Clamp site container CPU, memory, and PID limits from tenant features and apply them through a hardened per-site Compose manifest within the tenant project.
-- Apply tenant home disk limits through XFS project or ext4 user quotas, with ext4 project quotas on supported mounts. Display live home usage and gate panel site creation in measurement-only mode.
+- Apply tenant home disk limits through XFS project or ext4 user quotas, with ext4 project quotas on supported mounts. Display live home usage and gate panel site creation in measurement-only mode. Production doctor and API readiness require hard quotas unless the agent explicitly opts into measurement-only mode. Plan-level runtime budgets cap aggregate site CPU, memory and PIDs.
 - Configure per-client feature toggles:
   - Runtime options: PHP, Node.js, MySQL, email forwarding
   - Limits: CPU, RAM, storage, site/domain count
@@ -234,7 +234,7 @@ and terminal transitions scrub them from the stored payload.
 
 ## Tenant backups
 
-A dedicated worker schedules tenant-scoped restic jobs with plan-defined timing and retention. The Linux agent resolves local and S3-compatible repositories by immutable tenant ID. Live web replacement recreates and verifies only the active site’s services. On failure, the agent rolls back the webroot and attempts to recreate the original site. Encrypted per-tenant credentials, confirmed restores, run history and admin health are documented in [Tenant backups](docs/BACKUP.md).
+A dedicated worker schedules tenant-scoped restic jobs with plan-defined timing and retention. The Linux agent resolves local and S3-compatible repositories by immutable tenant ID. Live web replacement recreates and verifies only the active site’s services. On failure, the agent rolls back the webroot and attempts to recreate the original site. Database imports require a separate empty staging destination. Mail imports record and report per-mailbox completion. Encrypted per-tenant credentials, confirmed restores, run history and admin health are documented in [Tenant backups](docs/BACKUP.md).
 
 
 ## Admin operations and installation

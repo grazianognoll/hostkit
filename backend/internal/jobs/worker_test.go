@@ -221,7 +221,7 @@ func TestScopeJobChecksTenantResources(t *testing.T) {
  INSERT INTO domains VALUES (1, 1, 'example.test', 'unchecked', 1, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '', 'verified', 0, '{}', 0, 0, unixepoch(), 0);`); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"0029_plans.sql", "0035_stripe.sql"} {
+	for _, name := range []string{"0029_plans.sql", "0035_stripe.sql", "0036_runtime_budget.sql"} {
 		migration, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)

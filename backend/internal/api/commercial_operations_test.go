@@ -229,7 +229,7 @@ func testPlanChanges(t *testing.T, db *sql.DB, store repository.Store, tenant, f
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	for action, want := range map[string]int{"set_disk_quota": 2, "set_container_limits": 1, jobs.PlanDatabaseQuotaAction: 1, jobs.PlanMailQuotaAction: 1, "backup_run": 1} {
+	for action, want := range map[string]int{"set_disk_quota": 2, "set_container_limits": 2, jobs.PlanDatabaseQuotaAction: 1, jobs.PlanMailQuotaAction: 1, "backup_run": 1} {
 		if counts[action] != want {
 			t.Fatalf("job count %s = %d, want %d (%v)", action, counts[action], want, counts)
 		}

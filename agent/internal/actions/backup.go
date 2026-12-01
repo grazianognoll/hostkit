@@ -35,7 +35,7 @@ var backupSegment = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 type backupAsset struct {
 	Kind       string `json:"kind"`
 	Name       string `json:"name"`
-	ID         int64  `json:"id,omitempty"`
+	ID         int64  `json:"resource_id,omitempty"`
 	AllowEmpty bool   `json:"allow_empty,omitempty"`
 }
 
@@ -56,20 +56,21 @@ func (a backupAsset) validate(tenant string) bool {
 }
 
 type backupInput struct {
-	RepositoryPassword string          `json:"repository_password"`
-	UID                int             `json:"unix_uid"`
-	Assets             []backupAsset   `json:"assets"`
-	Manifest           json.RawMessage `json:"manifest"`
-	KeepDaily          int             `json:"keep_daily"`
-	KeepWeekly         int             `json:"keep_weekly"`
-	KeepMonthly        int             `json:"keep_monthly"`
-	Check              bool            `json:"check"`
-	Target             string          `json:"target"`
-	Snapshot           string          `json:"snapshot"`
-	Asset              backupAsset     `json:"asset"`
-	Mode               string          `json:"mode"`
-	Destination        backupAsset     `json:"destination"`
-	Mailboxes          []string        `json:"mailboxes"`
+	RepositoryPassword string           `json:"repository_password"`
+	UID                int              `json:"unix_uid"`
+	Assets             []backupAsset    `json:"assets"`
+	Manifest           json.RawMessage  `json:"manifest"`
+	KeepDaily          int              `json:"keep_daily"`
+	KeepWeekly         int              `json:"keep_weekly"`
+	KeepMonthly        int              `json:"keep_monthly"`
+	Check              bool             `json:"check"`
+	Target             string           `json:"target"`
+	Snapshot           string           `json:"snapshot"`
+	Asset              backupAsset      `json:"asset"`
+	Mode               string           `json:"mode"`
+	Destination        backupAsset      `json:"destination"`
+	MailboxIDs         map[string]int64 `json:"mailbox_ids"`
+	Mailboxes          []string         `json:"mailboxes"`
 }
 
 type backupSnapshot struct {
@@ -276,17 +277,20 @@ func validateBackupRestore(tenant string, in backupInput) error {
 	case "import":
 		switch in.Asset.Kind {
 		case "mysql", "postgres":
-			if in.Destination.Kind == in.Asset.Kind && in.Destination.validate(tenant) {
+			if in.Destination.Kind == in.Asset.Kind && in.Destination.Name != in.Asset.Name && in.Destination.validate(tenant) {
 				return nil
 			}
 		case "mail":
-			if len(in.Mailboxes) == 0 {
+			if len(in.Mailboxes) == 0 || len(in.Mailboxes) != len(in.MailboxIDs) || in.Asset.ID <= 0 {
 				break
 			}
+			seen := make(map[int64]bool, len(in.Mailboxes))
 			for _, local := range in.Mailboxes {
-				if validateMailboxAddress(local+"@"+in.Asset.Name) != nil {
+				id := in.MailboxIDs[local]
+				if id <= 0 || seen[id] || validateMailboxAddress(local+"@"+in.Asset.Name) != nil {
 					return fmt.Errorf("invalid restore mailbox")
 				}
+				seen[id] = true
 			}
 			return nil
 		}
@@ -516,7 +520,7 @@ func backupEnv(name, fallback string) string {
 }
 
 func pgBackupEnv(password string) ([]string, error) {
-	env := []string{"PGPASSWORD=" + password, "PGSSLMODE=disable", "PGSERVICE=", "PGOPTIONS=-c search_path=pg_catalog"}
+	env := []string{"PGPASSWORD=" + password, "PGSSLMODE=disable", "PGSERVICE", "PGHOSTADDR", "PGOPTIONS=-c search_path=pg_catalog"}
 	if ca := os.Getenv("HOSTKIT_CUSTOMER_PG_CA"); ca != "" {
 		env[1] = "PGSSLMODE=verify-full"
 		env = append(env, "PGSSLROOTCERT="+ca)
@@ -629,7 +633,7 @@ func (e *Executor) restoreBackup(ctx context.Context, repo resticRepository, ten
 		return "", err
 	}
 	defer root.Close()
-	if in.Asset.Kind == "mail" && len(in.Mailboxes) == 1 {
+	if in.Mode == "export" && in.Asset.Kind == "mail" && len(in.Mailboxes) == 1 {
 		info, err := root.Lstat(filepath.Join("data", in.Asset.Name, in.Mailboxes[0]))
 		if err != nil || !info.IsDir() {
 			return "", fmt.Errorf("requested mailbox is absent from the snapshot")
@@ -674,7 +678,7 @@ func (e *Executor) restoreBackup(ctx context.Context, repo resticRepository, ten
 		return scoped.replaceWebroot(ctx, tenant, home, stage, in.Asset.Name, &preserve)
 	}
 	if in.Mode == "import" {
-		return e.importBackupMail(ctx, stage, root, in)
+		return e.importBackupMail(ctx, tenant, stage, root, files, in)
 	}
 	dest := "restored-" + filepath.Base(stage)[len(".restore-"):]
 	if err := os.Rename(target, filepath.Join(home, dest)); err != nil {

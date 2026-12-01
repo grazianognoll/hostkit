@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
+	"strings"
 )
 
 type hostCommand interface {
@@ -32,7 +34,17 @@ func (linuxHost) run(ctx context.Context, directory string, input io.Reader, env
 	cmd := exec.CommandContext(ctx, executable, args...)
 	cmd.Dir = directory
 	cmd.Stdin = input
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = os.Environ()
+	for _, setting := range env {
+		if strings.Contains(setting, "=") {
+			cmd.Env = append(cmd.Env, setting)
+		} else {
+			// An unset variable differs from one set to an empty value for libpq.
+			cmd.Env = slices.DeleteFunc(cmd.Env, func(item string) bool {
+				return strings.HasPrefix(item, setting+"=")
+			})
+		}
+	}
 	var stderr bytes.Buffer
 	if executable == "xfs_quota" {
 		cmd.Stderr = &stderr

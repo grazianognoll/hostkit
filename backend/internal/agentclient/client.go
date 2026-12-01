@@ -99,7 +99,7 @@ func (c *Client) Execute(ctx context.Context, req ExecuteRequest) (ExecuteRespon
 				Error string `json:"error"`
 			}
 			if err := json.Unmarshal(raw, &detail); err == nil &&
-				detail.Code == "web_restore_recovery" && detail.Error != "" {
+				(detail.Code == "web_restore_recovery" || detail.Code == "database_staging") && detail.Error != "" {
 				return ExecuteResponse{}, fmt.Errorf("agent: %s", detail.Error)
 			}
 		}
@@ -179,3 +179,16 @@ func responseMAC(key []byte, req *http.Request, status int, raw []byte) []byte {
 }
 
 func (c *Client) ConfigError() error { return c.configErr }
+
+func (c *Client) CheckReadiness(ctx context.Context) error {
+	result, err := c.Execute(ctx, ExecuteRequest{
+		Action: "quota_readiness", Tenant: "hostkit-doctor", Payload: json.RawMessage("{}"),
+	})
+	if err != nil {
+		return err
+	}
+	if result.Status != "ok" || (result.Output != "ok" && result.Output != "measurement_only") {
+		return fmt.Errorf("agent filesystem quota prerequisite failed")
+	}
+	return nil
+}

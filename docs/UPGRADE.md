@@ -38,3 +38,10 @@ Start the updated databases and Traefik, replace the agent and backend together,
 ## Roll back
 
 Keep the old artifacts and the pre-upgrade backups until the new deployment is accepted. Schema changes are forward-only. To roll back after a migration, stop the new API and agent, recover the control database from the verified pre-upgrade copy, and restore matching tenant service data and agent state where new writes or migrations changed them. Restore the matching configuration, keys and previous images and binary. Confirm the old schema head and verify login, tenant mappings and jobs before reopening writes. Account explicitly for writes accepted after the recovery point and reconcile any external changes, such as DNS records or Mailcow state. Keep the original volumes or snapshots available while verifying the recovery.
+
+
+## Roll out tenant runtime budgets
+
+Apply the control database migrations and deploy matching API and agent builds together. Review each plan's aggregate CPU, memory and PID settings. The default aggregate limits apply to existing plans and tenants after migration. Existing containers retain the limits with which they were created until their next deployment or a container-limit job.
+
+For tenants with deployed sites, reapply container limits in a maintenance window. Remove obsolete containers from the verified tenant project if they prevent the new allocation from fitting. Check both nginx and FPM for PHP deployments. Confirm doctor and `/readyz` with the enforced quota backend before restoring traffic. Measurement-only development installations require `HOSTKIT_ALLOW_UNQUOTAED=1` on the agent.

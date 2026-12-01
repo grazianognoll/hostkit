@@ -92,7 +92,7 @@ func TestTenantDeployChecksComposeAndProjectOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	executor := NewExecutor(NewRegistry(), root, nil)
-	payload := json.RawMessage(`{"tenant_linux_user":"t0000000000000001","unix_uid":20000,"cpu_cores":1,"memory_mb":256,"pids_limit":128,"disk_limit_mb":10}`)
+	payload := json.RawMessage(`{"tenant_linux_user":"t0000000000000001","unix_uid":20000,"cpu_cores":1,"memory_mb":256,"pids_limit":128,"disk_limit_mb":10,"total_cpu_cores":8,"total_memory_mb":5120,"total_pids":1280,"runtime_slots":20,"runtime_services":1}`)
 	if _, err := executor.Execute(ActionDeployTenantStack, "t0000000000000001", payload); err == nil || !strings.Contains(err.Error(), "regular file") {
 		t.Fatalf("deploy used a symlinked compose file: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestTenantDeployChecksComposeAndProjectOwnership(t *testing.T) {
 			return nil, nil
 		}
 		if args[0] == "ps" && slices.Contains(args, "label=com.docker.compose.project.working_dir="+tenant) {
-			if running {
+			if running && !slices.Contains(args, "--all") {
 				return []byte("container\n"), nil
 			}
 			return nil, nil
@@ -159,7 +159,7 @@ func TestTenantDeployChecksComposeAndProjectOwnership(t *testing.T) {
 		t.Fatalf("scoped deployment failed: %s, %v", output, err)
 	}
 	manifestPath = ".hostkit/site-14.yml"
-	sitePayload := json.RawMessage(`{"tenant_linux_user":"t0000000000000001","unix_uid":20000,"cpu_cores":1,"memory_mb":256,"pids_limit":128,"disk_limit_mb":10,"sites":[{"id":14,"runtime":"static","domains":["example.test"]}]}`)
+	sitePayload := json.RawMessage(`{"tenant_linux_user":"t0000000000000001","unix_uid":20000,"cpu_cores":1,"memory_mb":256,"pids_limit":128,"disk_limit_mb":10,"total_cpu_cores":8,"total_memory_mb":5120,"total_pids":1280,"runtime_slots":20,"runtime_services":1,"sites":[{"id":14,"runtime":"static","domains":["example.test"]}]}`)
 	if _, err := executor.Execute(ActionDeployTenantStack, isolationTenant, sitePayload); err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,7 @@ import (
 
 const testDMSTenant = "t0000000000000001"
 
-func testDMS(t *testing.T) (*dmsBackend, context.Context) {
+func trustedTestBackupDir(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -31,15 +31,21 @@ func testDMS(t *testing.T) (*dmsBackend, context.Context) {
 		if trustedBackupDir(parent) != nil {
 			parent, err = os.UserHomeDir()
 			if err != nil || trustedBackupDir(parent) != nil {
-				t.Fatal("no trusted writable parent for DMS test fixture")
+				t.Fatal("no trusted writable parent for backup test fixture")
 			}
 		}
-		dir, err = os.MkdirTemp(parent, ".hostkit-dms-test-")
+		dir, err = os.MkdirTemp(parent, ".hostkit-backup-test-")
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	}
+	return dir
+}
+
+func testDMS(t *testing.T) (*dmsBackend, context.Context) {
+	t.Helper()
+	dir := trustedTestBackupDir(t)
 	data := filepath.Join(dir, "mail")
 	if err := os.Mkdir(data, 0700); err != nil {
 		t.Fatal(err)

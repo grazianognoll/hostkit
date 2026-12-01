@@ -89,13 +89,34 @@ func (s *Server) handleMeSiteSubpath(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	err = s.store.Sites().UpdateRuntime(r.Context(), *user.TenantID, id, input.Runtime, input.Version)
+	err = s.store.WithDatabaseTransaction(r.Context(), *user.TenantID, func(ctx context.Context) error {
+		sites, err := s.store.Sites().ListByTenantID(ctx, *user.TenantID)
+		if err != nil {
+			return err
+		}
+		for _, site := range sites {
+			if site.ID != id {
+				continue
+			}
+			delta := repository.RuntimeServices(input.Runtime) - repository.RuntimeServices(site.Runtime)
+			if delta > 0 {
+				limits, err := s.loadPlanLimits(ctx, *user.TenantID)
+				if err != nil {
+					return err
+				}
+				if !limits.FitsSiteServices(repository.SiteServiceCount(sites) + delta) {
+					return mailRequestError{http.StatusForbidden, "tenant runtime budget cannot accommodate the new runtime"}
+				}
+			}
+			return s.store.Sites().UpdateRuntime(ctx, *user.TenantID, id, input.Runtime, input.Version)
+		}
+		return sql.ErrNoRows
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "site not found"})
 		return
 	}
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update site runtime failed"})
+	if writeQuotaError(w, err, "update site runtime failed") {
 		return
 	}
 	_ = s.audit(r.Context(), &user, "me.sites.runtime", fmt.Sprintf("site:%d", id), "success", "{}")
@@ -119,6 +140,9 @@ func (s *Server) handleMeDeploySites(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(sites) == 0 {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "create a site first"})
+		return
+	}
+	if writeQuotaError(w, s.checkSiteRuntimeBudget(r.Context(), *user.TenantID, sites), "load runtime budget failed") {
 		return
 	}
 	s.queueSites(w, r, user, *user.TenantID, "deploy_tenant_stack")
@@ -269,6 +293,15 @@ func (s *Server) handleSiteOperation(w http.ResponseWriter, r *http.Request, par
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	if action == "site_deploy" || action == "site_start" {
+		sites, err := s.store.Sites().ListByTenantID(ctx, site.TenantID)
+		if err == nil {
+			err = s.checkSiteRuntimeBudget(ctx, site.TenantID, sites)
+		}
+		if writeQuotaError(w, err, "load runtime budget failed") {
+			return
+		}
+	}
 	job, err := s.enqueueAgentActionJob(ctx, user, action, &site.TenantID, map[string]any{"site_id": site.ID})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "queue site operation failed"})
@@ -328,4 +361,15 @@ func (s *Server) handleMeSiteJob(w http.ResponseWriter, r *http.Request) {
 		result["error"] = "Operation failed. Contact your hosting administrator."
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) checkSiteRuntimeBudget(ctx context.Context, tenantID int64, sites []repository.Site) error {
+	limits, err := s.loadPlanLimits(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if !limits.FitsSiteServices(repository.SiteServiceCount(sites)) {
+		return mailRequestError{http.StatusForbidden, "configured sites exceed the tenant runtime budget"}
+	}
+	return nil
 }

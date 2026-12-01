@@ -147,26 +147,48 @@ func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate, 
 	if err := ensureClientDir(e.files); err != nil {
 		return "", err
 	}
+	retiring := make(map[string]bool)
+	seen := make(map[int64]bool, len(req.Sites))
 	for i, site := range req.Sites {
-		if site.ID <= 0 {
-			return "", fmt.Errorf("invalid site ID")
+		if site.ID <= 0 || seen[site.ID] {
+			return "", fmt.Errorf("invalid or duplicate site ID")
+		}
+		seen[site.ID] = true
+		if !update && site.Runtime == "php" {
+			continue
+		}
+		exists, err := e.siteManifestExists(site.ID)
+		if err != nil {
+			return "", err
+		}
+		if !exists {
+			continue
+		}
+		prior, err := e.readSiteManifest(site.ID)
+		if err != nil {
+			return "", err
 		}
 		if update {
-			exists, err := e.siteManifestExists(site.ID)
-			if err != nil {
+			if err := site.useDeployedRuntime(prior); err != nil {
 				return "", err
 			}
-			if exists {
-				prior, err := e.readSiteManifest(site.ID)
-				if err != nil {
-					return "", err
-				}
-				if err := site.useDeployedRuntime(prior); err != nil {
-					return "", err
-				}
-				req.Sites[i] = site
-			}
+			req.Sites[i] = site
 		}
+		fpm := fmt.Sprintf("site-%d-fpm", site.ID)
+		if _, exists := prior.Services[fpm]; exists && site.Runtime != "php" {
+			retiring[fpm] = true
+		}
+	}
+	var stop []string
+	if len(req.Sites) > 0 {
+		req.allocated, stop, err = e.allocateRuntime(ctx, tenantDir, req, replacingSiteServices(req.Sites), retiring, 0)
+	} else if !req.HasPanelSites {
+		content, err = e.limitLegacyRuntime(ctx, tenantDir, req, content)
+	}
+	if err != nil {
+		return "", err
+	}
+	for _, site := range req.Sites {
 		if err := e.removePreviousFPM(ctx, tenantDir, req.Tenant, site); err != nil {
 			return "", err
 		}
@@ -181,6 +203,9 @@ func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate, 
 		}
 	}
 	if err := atomicWrite(e.files, composePath, content, 0600); err != nil {
+		return "", err
+	}
+	if err := e.stopRuntimeTransition(ctx, stop); err != nil {
 		return "", err
 	}
 	if req.HasPanelSites && len(req.Sites) == 0 {

@@ -4,9 +4,9 @@ Use a dedicated, updated Linux host with systemd, Docker Engine and Docker Compo
 
 ## 1. Prepare the host
 
-Install OpenSSH server, shadow account utilities, util-linux, procps, CA certificates, OpenSSL, and Docker Engine with the Compose plugin. Synchronize the host clock so signed agent requests and TOTP codes stay within their validity windows. Install Go 1.25 or later for the agent build, or build the Linux binary for the host architecture on a trusted build machine. Install the **Oracle MySQL 8.4** `mysql` and `mysqldump` clients, plus `pg_dump` and `pg_restore` compatible with customer PostgreSQL 16. Distribution-default MySQL clients may have different TLS options. For backups install the pinned restic release, verify its published checksum and install it at `/usr/local/bin/restic`. See [Backup tools and repository setup](BACKUP.md).
+Install OpenSSH server, shadow account utilities, util-linux, procps, CA certificates, OpenSSL, and Docker Engine with the Compose plugin. Synchronize the host clock so signed agent requests and TOTP codes stay within their validity windows. Install Go 1.25 or later for the agent build, or build the Linux binary for the host architecture on a trusted build machine. Install the **Oracle MySQL 8.4** `mysql` and `mysqldump` clients, plus the PostgreSQL 16 versions of `pg_dump`, `pg_restore` and `psql`. Distribution-default MySQL clients may have different TLS options. For backups install the pinned restic release, verify its published checksum and install it at `/usr/local/bin/restic`. See [Backup tools and repository setup](BACKUP.md).
 
-Put `/srv/clients` on a filesystem intended for tenant data and keep its ancestors root-owned and non-writable by tenants. For XFS, install `xfsprogs` and add `prjquota` to that filesystem's mount options in `/etc/fstab`. For ext4, install `quota` and `e2fsprogs`, enable `usrquota` and turn on quota enforcement. Using project quotas on ext4 additionally requires supported filesystem features, the `prjquota` option and compatible quota tools. Set `HOSTKIT_QUOTA_BACKEND=xfs` or `ext4` and `HOSTKIT_QUOTA_MOUNT` to the actual mountpoint in the agent environment. The default mode measures usage and gates some operations. Use enforced quotas to cap SFTP writes. See [Tenant filesystem and quota setup](ISOLATION.md#disk-quota-setup).
+Put `/srv/clients` on a filesystem intended for tenant data and keep its ancestors root-owned and non-writable by tenants. For XFS, install `xfsprogs` and add `prjquota` to that filesystem's mount options in `/etc/fstab`. For ext4, install `quota` and `e2fsprogs`, enable `usrquota` and turn on quota enforcement. Using project quotas on ext4 additionally requires supported filesystem features, the `prjquota` option and compatible quota tools. Set `HOSTKIT_QUOTA_BACKEND=xfs` or `ext4` and `HOSTKIT_QUOTA_MOUNT` to the actual mountpoint in the agent environment. Doctor and the panel API’s `/readyz` require an enforced quota backend. To run a disposable development stack in measurement-only mode, set `HOSTKIT_ALLOW_UNQUOTAED=1` in the agent environment. That mode leaves SFTP writes unbounded by HostKit. See [Tenant filesystem and quota setup](ISOLATION.md#disk-quota-setup).
 
 Create the SFTP group and install the shipped policy.
 
@@ -87,7 +87,7 @@ sudo journalctl -u hostkit-agent.service -n 30
 docker compose run --rm backend hostkit-doctor
 ```
 
-Doctor uses the running environment. It checks the database and migration head, mutual TLS and signed agent access, verified customer database connections, Docker and Compose, backup tools, quota configuration, and configured Cloudflare and mail services. On native installs export the API environment and use `make doctor` from the checkout. Any FAIL returns a nonzero exit status. Optional disabled services and measurement-only quota can produce warnings.
+Doctor uses the running environment. It checks the database and migration head, mutual TLS and signed agent access, verified customer database connections, Docker and Compose, backup tools, quota configuration, and configured Cloudflare and mail services. On native installs export the API environment and use `make doctor` from the checkout. Any FAIL returns a nonzero exit status. Optional disabled services and explicitly enabled measurement-only quota can produce warnings.
 
 ## 4. Seed the first administrator and start HTTPS
 
@@ -114,3 +114,7 @@ docker compose run --rm --user "$(id -u):$(id -g)" \
 ```
 
 Preserve the agent's root-controlled tenant state, service environments, and Traefik's ACME volume. Test recovery from independent copies before accepting customer data. [Disaster recovery and key export](BACKUP.md#key-escrow-and-panel-disaster-recovery)
+
+## Fresh-install smoke on macOS
+
+Docker Desktop's virtiofs host bind mounts can return `EIO` when restic reads the tenant filesystem. Run `scripts/smoke-dind.sh` from the checkout to run the CI fresh-install flow in a disposable privileged `docker:dind` container. The script streams the checkout into the container, generates fresh secrets, and runs Compose, doctor and `scripts/smoke.py` against its inner Docker daemon. Tenant files and restic repositories stay on the Linux side. The script removes its containers and volumes on exit. It requires a running Docker daemon with privileged containers enabled.

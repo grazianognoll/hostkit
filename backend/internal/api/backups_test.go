@@ -42,6 +42,10 @@ func TestBackupRestoreRequiresTenantOwnedResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	stage, err := store.ManagedDatabases().Create(ctx, repository.ManagedDatabase{TenantID: tenant.ID, Engine: "mysql", DBName: tenant.SystemID + "_stage", Status: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	server := NewServer(store, Config{BackupsEnabled: true})
 	post := func(source, dest int64, confirm bool, want int) {
 		t.Helper()
@@ -57,16 +61,17 @@ func TestBackupRestoreRequiresTenantOwnedResources(t *testing.T) {
 	post(local.ID, local.ID, false, http.StatusBadRequest)
 	post(foreign.ID, local.ID, true, http.StatusNotFound)
 	post(local.ID, foreign.ID, true, http.StatusNotFound)
-	local.Status = "over_quota"
-	if _, err := store.ManagedDatabases().Update(ctx, local); err != nil {
+	post(local.ID, local.ID, true, http.StatusBadRequest)
+	stage.Status = "over_quota"
+	if _, err := store.ManagedDatabases().Update(ctx, stage); err != nil {
 		t.Fatal(err)
 	}
-	post(local.ID, local.ID, true, http.StatusNotFound)
-	local.Status = "active"
-	if _, err := store.ManagedDatabases().Update(ctx, local); err != nil {
+	post(local.ID, stage.ID, true, http.StatusNotFound)
+	stage.Status = "active"
+	if _, err := store.ManagedDatabases().Update(ctx, stage); err != nil {
 		t.Fatal(err)
 	}
-	post(local.ID, local.ID, true, http.StatusAccepted)
+	post(local.ID, stage.ID, true, http.StatusAccepted)
 	runs, err := store.Backups().Recent(ctx, tenant.ID, 10)
 	if err != nil || len(runs) != 1 {
 		t.Fatalf("tenant runs %+v: %v", runs, err)

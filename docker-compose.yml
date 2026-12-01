@@ -72,6 +72,7 @@ services:
       db-admin:
         ipv4_address: 172.31.250.2
     environment:
+      HOSTKIT_ALLOW_UNQUOTAED: "${HOSTKIT_ALLOW_UNQUOTAED:-0}"
       AGENT_ADDR: ":8081"
       METRICS_ADDR: "${AGENT_METRICS_ADDR:-127.0.0.1:9091}"
       METRICS_TOKEN: "${METRICS_TOKEN:-}"

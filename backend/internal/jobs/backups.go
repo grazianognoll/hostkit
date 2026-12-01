@@ -45,7 +45,7 @@ func (s BackupSelection) Valid() bool {
 	case "web":
 		return (s.Mode == "export" || s.Mode == "replace") && s.MailboxID == 0 && s.DestinationID == 0
 	case "mysql", "postgres":
-		return s.MailboxID == 0 && ((s.Mode == "export" && s.DestinationID == 0) || (s.Mode == "import" && s.DestinationID > 0))
+		return s.MailboxID == 0 && ((s.Mode == "export" && s.DestinationID == 0) || (s.Mode == "import" && s.DestinationID > 0 && s.DestinationID != s.ResourceID))
 	case "mail":
 		return (s.Mode == "export" || s.Mode == "import") && s.DestinationID == 0
 	}
@@ -353,6 +353,7 @@ type BackupRestoreResources struct {
 	Asset       BackupAsset
 	Destination BackupAsset
 	Mailboxes   []string
+	MailboxIDs  map[string]int64
 }
 
 func ResolveBackupRestore(ctx context.Context, store repository.Store, tenantID int64, assets []BackupAsset, selection BackupSelection) (BackupRestoreResources, error) {
@@ -376,9 +377,11 @@ func ResolveBackupRestore(ctx context.Context, store repository.Store, tenantID 
 		if err != nil {
 			return resolved, err
 		}
+		resolved.MailboxIDs = make(map[string]int64)
 		for _, mailbox := range mailboxes {
 			if mailbox.DomainID == selection.ResourceID && (selection.MailboxID == 0 || mailbox.ID == selection.MailboxID) {
 				resolved.Mailboxes = append(resolved.Mailboxes, mailbox.LocalPart)
+				resolved.MailboxIDs[mailbox.LocalPart] = mailbox.ID
 			}
 		}
 		if len(resolved.Mailboxes) == 0 {
@@ -399,11 +402,24 @@ type BackupTargetResult struct {
 	RepositoryBytes int64  `json:"repository_bytes"`
 }
 
+type BackupMailboxResult struct {
+	Address string `json:"address"`
+	Status  string `json:"status"`
+}
+
+type BackupCutover struct {
+	Engine   string `json:"engine"`
+	Original string `json:"original"`
+	Staging  string `json:"staging"`
+}
+
 type BackupResult struct {
-	Targets     []BackupTargetResult `json:"targets,omitempty"`
-	Error       string               `json:"error,omitempty"`
-	Destination string               `json:"destination,omitempty"`
-	Message     string               `json:"message,omitempty"`
+	Cutover     *BackupCutover        `json:"cutover,omitempty"`
+	Mailboxes   []BackupMailboxResult `json:"mailboxes,omitempty"`
+	Targets     []BackupTargetResult  `json:"targets,omitempty"`
+	Error       string                `json:"error,omitempty"`
+	Destination string                `json:"destination,omitempty"`
+	Message     string                `json:"message,omitempty"`
 }
 
 func (w *Worker) processBackup(ctx context.Context, job repository.Job) (*jobNotification, error) {
@@ -442,6 +458,8 @@ func (w *Worker) executeBackup(ctx context.Context, job repository.Job) (BackupR
 	}
 	input := map[string]any{"unix_uid": tenant.UnixUID}
 	var webSite string
+	var restore BackupRestoreResources
+	var mode string
 	switch job.Type {
 	case repository.BackupRunJob:
 		policy, err := BackupPolicyFor(ctx, w.store, tenant.ID)
@@ -461,7 +479,9 @@ func (w *Worker) executeBackup(ctx context.Context, job repository.Job) (BackupR
 		if err != nil {
 			return result, err
 		}
+		restore, mode = resolved, selection.Mode
 		input["asset"], input["destination"], input["mailboxes"] = resolved.Asset, resolved.Destination, resolved.Mailboxes
+		input["mailbox_ids"] = resolved.MailboxIDs
 		input["mode"], input["snapshot"], input["target"] = selection.Mode, selection.Snapshot, selection.Target
 		if selection.Mode == "replace" {
 			webSite = resolved.Asset.Name
@@ -480,7 +500,20 @@ func (w *Worker) executeBackup(ctx context.Context, job repository.Job) (BackupR
 		return result, err
 	}
 	if job.Type == repository.BackupRestoreJob {
-		if webSite != "" {
+		if mode == "import" {
+			if restore.Asset.Kind == "mail" {
+				if json.Unmarshal([]byte(out), &result) != nil || len(result.Mailboxes) != len(restore.Mailboxes) {
+					return BackupResult{}, fmt.Errorf("invalid agent mail import result")
+				}
+			} else {
+				if out != restore.Destination.Name {
+					return BackupResult{}, fmt.Errorf("invalid agent database staging result")
+				}
+				result.Destination = out
+				result.Cutover = &BackupCutover{Engine: restore.Asset.Kind, Original: restore.Asset.Name, Staging: out}
+				result.Message = "Staging database restored. Verify it with your application before cutover."
+			}
+		} else if webSite != "" {
 			expected := "sites/" + webSite + "/public"
 			if out == expected {
 				result.Destination = out

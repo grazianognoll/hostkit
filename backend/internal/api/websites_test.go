@@ -219,3 +219,46 @@ func TestSiteOperationsConfirmOnlyAfterAgentSuccess(t *testing.T) {
 		t.Fatalf("domain remained after confirmation: %v", err)
 	}
 }
+
+func TestSiteRuntimeBudgetAdmission(t *testing.T) {
+	db := mustOpenTestDB(t)
+	seedAuthFixture(t, db)
+	store := sqlite.NewStore(db)
+	s := NewServer(store, Config{})
+	ctx := t.Context()
+	tenantID := int64(1)
+	user := repository.User{ID: 2, TenantID: &tenantID, Role: repository.RoleClient}
+	call := func(method, path, body string, handler http.HandlerFunc, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		handler(w, req.WithContext(context.WithValue(ctx, principalContextKey{}, Principal{User: user})))
+		if w.Code != want {
+			t.Fatalf("%s %s: got %d, want %d (%s)", method, path, w.Code, want, w.Body)
+		}
+		return w
+	}
+	twoServices := int64(32)
+	if err := store.Plans().SetOverrides(ctx, tenantID, repository.LimitOverrides{"total_pids": &twoServices}); err != nil {
+		t.Fatal(err)
+	}
+	// A different tenant's PHP site does not reserve this tenant's capacity.
+	if _, err := store.Sites().Create(ctx, repository.Site{TenantID: 2, Name: "foreign", Runtime: "php", RuntimeVersion: "8.4"}); err != nil {
+		t.Fatal(err)
+	}
+	r := call(http.MethodPost, "/api/me/sites", `{"name":"one","runtime":"php"}`, s.handleMeSites, http.StatusCreated)
+	var site repository.Site
+	if err := json.Unmarshal(r.Body.Bytes(), &site); err != nil {
+		t.Fatal(err)
+	}
+	call(http.MethodPost, "/api/me/sites", `{"name":"two","runtime":"static"}`, s.handleMeSites, http.StatusForbidden)
+
+	oneService := int64(16)
+	if err := store.Plans().SetOverrides(ctx, tenantID, repository.LimitOverrides{"total_pids": &oneService}); err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/api/me/sites/%d", site.ID)
+	call(http.MethodPost, path+"/deploy", "", s.handleMeSiteSubpath, http.StatusForbidden)
+	call(http.MethodPatch, path, `{"runtime":"static"}`, s.handleMeSiteSubpath, http.StatusNoContent)
+	call(http.MethodPost, path+"/deploy", "", s.handleMeSiteSubpath, http.StatusAccepted)
+}

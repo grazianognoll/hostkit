@@ -362,6 +362,11 @@ func (e *Executor) refreshSiteRouting(payload json.RawMessage) (string, error) {
 		}
 		one := req
 		one.Sites = []siteDeployment{site}
+		// Routing updates preserve deployed resource limits and cannot grow the project.
+		one.allocated, err = deployedRuntimeShare(prior)
+		if err != nil {
+			return "", err
+		}
 		if _, err := e.siteComposeFiles(policy, one); err != nil {
 			return "", err
 		}

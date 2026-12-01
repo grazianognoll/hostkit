@@ -1,6 +1,7 @@
 services:
   agent:
     environment:
+      HOSTKIT_ALLOW_UNQUOTAED: "1"
       BACKUP_ROOT: /var/lib/hostkit-backups
       BACKUP_DB_IMPORT_CREDENTIALS: /var/lib/hostkit-backups/import
       CLIENTS_ROOT: ${HOSTKIT_SMOKE_CLIENTS_ROOT:-/srv/clients}

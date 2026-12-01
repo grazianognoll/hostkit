@@ -1,0 +1,6 @@
+ALTER TABLE plans ADD COLUMN total_cpu_cores BIGINT NOT NULL DEFAULT 8;
+ALTER TABLE tenant_plans ADD COLUMN total_cpu_cores BIGINT;
+ALTER TABLE plans ADD COLUMN total_memory_mb BIGINT NOT NULL DEFAULT 5120;
+ALTER TABLE tenant_plans ADD COLUMN total_memory_mb BIGINT;
+ALTER TABLE plans ADD COLUMN total_pids BIGINT NOT NULL DEFAULT 1280;
+ALTER TABLE tenant_plans ADD COLUMN total_pids BIGINT;

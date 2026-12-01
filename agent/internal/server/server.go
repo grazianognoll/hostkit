@@ -184,6 +184,10 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &recovery) {
 			detail["code"] = "web_restore_recovery"
 		}
+		var staging actions.DatabaseStageError
+		if errors.As(err, &staging) {
+			detail["code"] = "database_staging"
+		}
 		s.writeSigned(w, r, http.StatusBadRequest, detail)
 		return
 	}
