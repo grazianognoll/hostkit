@@ -14,7 +14,7 @@ See [feature status](FEATURES_MISSING.md) for shipped features, operator setup a
 - Add subscriptions, invoices and payment processor integration on top of the plan catalog, usage records and billing outbox.
 - Add tenant team members with scoped roles and tenant automation credentials.
 - Add a web file manager, a scoped log viewer, application installs, Git-based deployment and staging.
-- Evaluate DNS zone management and a Docker Mailserver implementation after validating existing mail operations.
+- Evaluate DNS zone management after validating mail operations in production.
 
 
 ## Longer-term product work

@@ -70,7 +70,7 @@ func (e *Executor) executeMail(ctx context.Context, action, tenant string, paylo
 func (e *Executor) inspectMail(ctx context.Context, action, tenant string, payload json.RawMessage) (string, error) {
 	if err := e.requireMailcow(); err != nil {
 		if action == ActionMailcowHealth {
-			raw, _ := json.Marshal(mailcow.Health{Checks: map[string]string{"configuration": err.Error()}})
+			raw, _ := json.Marshal(mailcow.Health{Backend: mailBackendName(), Checks: map[string]string{"configuration": err.Error()}})
 			return string(raw), nil
 		}
 		return "", err
@@ -86,7 +86,7 @@ func (e *Executor) inspectMail(ctx context.Context, action, tenant string, paylo
 	case ActionMailcowHealth:
 		host := os.Getenv("HOSTKIT_MAIL_HOST")
 		if validateHostname(host) != nil {
-			raw, _ := json.Marshal(mailcow.Health{Checks: map[string]string{"configuration": "invalid HOSTKIT_MAIL_HOST"}})
+			raw, _ := json.Marshal(mailcow.Health{Backend: mailBackendName(), Checks: map[string]string{"configuration": "invalid HOSTKIT_MAIL_HOST"}})
 			return string(raw), nil
 		}
 		result = e.mailcow.Health(ctx, host)
@@ -131,7 +131,7 @@ func (e *Executor) inspectMail(ctx context.Context, action, tenant string, paylo
 
 func (e *Executor) requireMailcow() error {
 	if e.mailcow == nil {
-		return fmt.Errorf("Mailcow requires an HTTPS MAILCOW_URL and MAILCOW_API_KEY")
+		return fmt.Errorf("mail backend %q is unavailable or misconfigured", mailBackendName())
 	}
 	return nil
 }
@@ -168,7 +168,7 @@ func (e *Executor) mailcowAddDomain(ctx context.Context, tenant string, payload 
 	}
 	if len(existing) != 0 {
 		if existing["description"] == description && existing["domain_name"] == req.Domain {
-			return "mailcow domain already provisioned", nil
+			return "mail domain already provisioned", nil
 		}
 		return "", fmt.Errorf("domain already exists in Mailcow")
 	}
@@ -179,7 +179,7 @@ func (e *Executor) mailcowAddDomain(ctx context.Context, tenant string, payload 
 	if err != nil {
 		return "", fmt.Errorf("mailcow add domain: %w", err)
 	}
-	return fmt.Sprintf("mailcow domain %s added", req.Domain), nil
+	return fmt.Sprintf("mail domain %s added", req.Domain), nil
 }
 
 func (e *Executor) ownedMailDomain(ctx context.Context, tenant, domain string, id int64, allowMissing bool) (map[string]any, error) {
@@ -218,7 +218,7 @@ func (e *Executor) mailcowDeleteDomain(ctx context.Context, tenant string, paylo
 		return "", err
 	}
 	if len(remote) == 0 {
-		return "mailcow domain already removed", nil
+		return "mail domain already removed", nil
 	}
 	boxes, err := e.mailDomainDeletionInventory(ctx, req.Domain, remote, req.ManagedMailboxes, req.ManagedAliases, req.Force)
 	if err != nil {
@@ -241,7 +241,7 @@ func (e *Executor) mailcowDeleteDomain(ctx context.Context, tenant string, paylo
 	if err := e.mailcow.DeleteDomain(ctx, req.Domain); err != nil {
 		return "", fmt.Errorf("mailcow delete domain: %w", err)
 	}
-	return fmt.Sprintf("mailcow domain %s deleted", req.Domain), nil
+	return fmt.Sprintf("mail domain %s deleted", req.Domain), nil
 }
 
 type mailDomainInventory interface {
@@ -331,7 +331,7 @@ func (e *Executor) mailcowAddMailbox(ctx context.Context, payload json.RawMessag
 	}); err != nil {
 		return "", fmt.Errorf("mailcow add mailbox: %w", err)
 	}
-	return fmt.Sprintf("mailcow mailbox %s@%s created", req.LocalPart, req.Domain), nil
+	return fmt.Sprintf("mailbox %s@%s created", req.LocalPart, req.Domain), nil
 }
 
 func (e *Executor) mailcowEditMailbox(ctx context.Context, payload json.RawMessage) (string, error) {
@@ -372,7 +372,7 @@ func (e *Executor) mailcowEditMailbox(ctx context.Context, payload json.RawMessa
 	if err := e.mailcow.EditMailbox(ctx, mailcow.EditMailboxRequest{Items: []string{req.Mailbox}, Attr: attr}); err != nil {
 		return "", fmt.Errorf("mailcow edit mailbox: %w", err)
 	}
-	return fmt.Sprintf("mailcow mailbox %s updated", req.Mailbox), nil
+	return fmt.Sprintf("mailbox %s updated", req.Mailbox), nil
 }
 
 func (e *Executor) mailcowDeleteMailbox(ctx context.Context, payload json.RawMessage) (string, error) {
@@ -391,7 +391,7 @@ func (e *Executor) mailcowDeleteMailbox(ctx context.Context, payload json.RawMes
 	if err := e.mailcow.DeleteMailbox(ctx, req.Mailbox); err != nil {
 		return "", fmt.Errorf("mailcow delete mailbox: %w", err)
 	}
-	return fmt.Sprintf("mailcow mailbox %s deleted", req.Mailbox), nil
+	return fmt.Sprintf("mailbox %s deleted", req.Mailbox), nil
 }
 
 func (e *Executor) mailcowSyncAliases(ctx context.Context, payload json.RawMessage) (string, error) {
@@ -427,10 +427,12 @@ func (e *Executor) mailcowSyncAliases(ctx context.Context, payload json.RawMessa
 		}
 		desired[source] = mailcow.AddAliasRequest{Address: source, GoTo: alias.Destination, Active: active}
 	}
+	ctx = context.WithValue(ctx, dmsAliasDomainKey{}, req.Domain)
 	current, err := e.mailcow.GetAliases(ctx, req.Domain)
 	if err != nil {
 		return "", err
 	}
+	_, dmsManaged := e.mailcow.(*dmsBackend)
 	existing := make(map[string]mailcow.Alias)
 	owned := make(map[string]int)
 	var failures []string
@@ -443,7 +445,7 @@ func (e *Executor) mailcowSyncAliases(ctx context.Context, payload json.RawMessa
 			return "", fmt.Errorf("ambiguous alias source in Mailcow")
 		}
 		existing[source] = alias
-		if req.Managed[source] == alias.ID {
+		if dmsManaged || req.Managed[source] == alias.ID {
 			owned[source] = alias.ID
 		}
 	}
@@ -557,4 +559,11 @@ func mailcowCount(value any) (int, error) {
 		return 0, fmt.Errorf("invalid Mailcow count")
 	}
 	return int(n), nil
+}
+
+func mailBackendName() string {
+	if name := os.Getenv("HOSTKIT_MAIL_BACKEND"); name != "" {
+		return name
+	}
+	return "mailcow"
 }

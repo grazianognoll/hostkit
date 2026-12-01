@@ -38,6 +38,8 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		return "", fmt.Errorf("%w: invalid tenant", ErrScope)
 	}
 
+	ctx = context.WithValue(ctx, dmsTenantKey{}, tenant)
+
 	lock := &e.operations[crc32.ChecksumIEEE([]byte(tenant))%uint32(len(e.operations))]
 	if action == ActionSiteStatus || action == ActionBackupList || action == ActionBackupUsage {
 		if !lock.TryLock() {

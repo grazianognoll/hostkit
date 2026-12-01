@@ -91,7 +91,7 @@ export default function MailDNSPage() {
     <AppShell title="Mail DNS" subtitle={domain?.DomainName}>
       <div className="ui-card">
         <Link href="/mail/domains">Mail domains</Link>
-        {domain && !domain.MailcowActive && <p>Mailcow provisioning is pending.</p>}
+        {domain && !domain.MailcowActive && <p>Mail server provisioning is pending.</p>}
         {domain && (
           <form onSubmit={saveDNS}>
             <label>DNS provider

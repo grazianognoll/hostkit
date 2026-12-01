@@ -61,10 +61,10 @@ export default function AdminDashboardPage() {
               </tr>
               {h.mail && (
                 <tr>
-                  <td><strong>Mailcow</strong></td>
+                  <td><strong>Mail server</strong></td>
                   <td>
                     <span className={`ui-badge ${h.mail.status === "ok" ? "" : "ui-badge--warning"}`}>{h.mail.status}</span>{" "}
-                    {h.mail.version}
+                    {[h.mail.backend, h.mail.version].filter(Boolean).join(" · ")}
                     {Object.entries(h.mail.checks || {}).filter(([, value]) => value !== "ok").map(([check, detail]) => (
                       <p key={check}>{check} · {detail}</p>
                     ))}

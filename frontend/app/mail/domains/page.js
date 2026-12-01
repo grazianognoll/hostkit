@@ -9,7 +9,7 @@ import { useJobStatus } from "../../../hooks/use-job-status";
 
 const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
 
-export default function MailcowDomainsPage() {
+export default function MailDomainsPage() {
   const csrfToken = useCsrf();
   const job = useJobStatus({ scope: "me" });
   const [domains, setDomains] = useState([]);
@@ -27,7 +27,7 @@ export default function MailcowDomainsPage() {
     try {
       const res = await fetch(`${API}/api/me/mailcow/domains`, { credentials: "include" });
       if (!res.ok) {
-        if (res.status === 403) setStatus("Mailcow not enabled for this tenant");
+        if (res.status === 403) setStatus("Mail server is not enabled for this tenant");
         else if (res.status === 401) setStatus("Session expired — please log in again");
         return;
       }
@@ -54,7 +54,7 @@ export default function MailcowDomainsPage() {
   }
 
   async function handleDelete(id) {
-    if (!window.confirm("Remove this mail domain from Mailcow? Delete its mailboxes first.")) return;
+    if (!window.confirm("Remove this mail domain from the mail server? Delete its mailboxes first.")) return;
     try {
       const res = await fetch(`${API}/api/me/mailcow/domains?domain_id=${id}`, {
         method: "DELETE", credentials: "include",
@@ -68,7 +68,7 @@ export default function MailcowDomainsPage() {
   }
 
   return (
-    <AppShell title="Mail Domains" subtitle="Manage mailcow domains">
+    <AppShell title="Mail Domains" subtitle="Manage domains">
       <div className="grid-2">
         <div className="ui-card">
           <h2>Add Mail Domain</h2>

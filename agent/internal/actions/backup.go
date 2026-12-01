@@ -35,6 +35,7 @@ var backupSegment = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 type backupAsset struct {
 	Kind       string `json:"kind"`
 	Name       string `json:"name"`
+	ID         int64  `json:"id,omitempty"`
 	AllowEmpty bool   `json:"allow_empty,omitempty"`
 }
 
@@ -439,6 +440,15 @@ func (e *Executor) backupOne(ctx context.Context, tenant, tmp string, repo resti
 	var dir string
 	switch asset.Kind {
 	case "web", "mail":
+		if dms, ok := e.mailcow.(*dmsBackend); ok && asset.Kind == "mail" {
+			paths, err := dms.backupPaths(ctx, tenant, asset)
+			if err != nil || len(paths) == 0 {
+				return "", 0, err
+			}
+			dir = dms.data
+			args = append(append(args, "--one-file-system", "--"), paths...)
+			break
+		}
 		parent, name, err := e.backupSource(tenant, asset)
 		if err != nil {
 			return "", 0, err

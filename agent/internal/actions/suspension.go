@@ -382,6 +382,7 @@ func (e *Executor) killMySQLSessions(ctx context.Context, predicate string) erro
 }
 
 func (e *Executor) applyMailSuspension(ctx context.Context, req suspensionInput, suspend bool) error {
+	ctx = context.WithValue(ctx, dmsTenantKey{}, req.Tenant)
 	active := func(configured bool) int {
 		if !suspend && configured {
 			return 1

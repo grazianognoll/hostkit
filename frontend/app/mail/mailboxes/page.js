@@ -8,7 +8,7 @@ import { useJobStatus } from "../../../hooks/use-job-status";
 
 const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
 
-export default function MailcowMailboxesPage() {
+export default function MailMailboxesPage() {
   const csrfToken = useCsrf();
   const job = useJobStatus({ scope: "me" });
   const [mailboxes, setMailboxes] = useState([]);
@@ -30,7 +30,7 @@ export default function MailcowMailboxesPage() {
     try {
       const res = await fetch(`${API}/api/me/mailcow/mailboxes`, { credentials: "include" });
       if (!res.ok) {
-        if (res.status === 403) setStatus("Mailcow not enabled for this tenant");
+        if (res.status === 403) setStatus("Mail server is not enabled for this tenant");
         else if (res.status === 401) setStatus("Session expired — please log in again");
         return;
       }
@@ -96,7 +96,7 @@ export default function MailcowMailboxesPage() {
   }
 
   return (
-    <AppShell title="Mailboxes" subtitle="Manage mailcow mailboxes">
+    <AppShell title="Mailboxes" subtitle="Manage mailboxes">
       <div className="grid-2">
         <div className="ui-card">
           <h2>Create Mailbox</h2>

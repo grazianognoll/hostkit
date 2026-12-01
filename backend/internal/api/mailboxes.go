@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/emanuele/hostkit/backend/internal/mailconfig"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
 
@@ -67,6 +68,11 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 	if r.Method == http.MethodPost &&
 		(req.DomainID <= 0 || !mailLocalPart.MatchString(req.LocalPart) || len(req.LocalPart) > 64 || len(req.Password) < 8) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "valid domain ID, mailbox name and password of at least 8 characters are required"})
+		return
+	}
+	if r.Method == http.MethodPost && mailconfig.Backend() == "docker-mailserver" &&
+		(len(req.Password) > 72 || strings.ContainsRune(req.Password, 0) || strings.HasPrefix(req.LocalPart, "-")) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "DMS requires a password of at most 72 bytes without NUL and a mailbox name that does not start with a hyphen"})
 		return
 	}
 	boxes := s.store.MailcowMailboxes()

@@ -55,8 +55,9 @@ func cachedReadinessProbe(check func(context.Context) error) func(context.Contex
 }
 
 type readinessReport struct {
-	Status string            `json:"status"`
-	Checks map[string]string `json:"checks"`
+	Status      string            `json:"status"`
+	MailBackend string            `json:"mail_backend"`
+	Checks      map[string]string `json:"checks"`
 }
 
 func (s *Server) checkReadiness(ctx context.Context) readinessReport {
@@ -93,6 +94,7 @@ func (s *Server) checkReadiness(ctx context.Context) readinessReport {
 		case <-ctx.Done():
 		}
 	}
+	report.MailBackend = s.currentMailHealth().Backend
 	if s.readiness.mail {
 		report.Checks["mail"] = "unavailable"
 		if s.currentMailHealth().Status == "ok" {
