@@ -80,6 +80,11 @@ func main() {
 
 	agentClient := agentclient.New(agentURL, os.Getenv("AGENT_SHARED_TOKEN"))
 
+	grace, err := time.ParseDuration(envOrDefault("HOSTKIT_DOMAIN_PROOF_GRACE", "168h"))
+	if err != nil || grace < time.Second {
+		slog.Error("HOSTKIT_DOMAIN_PROOF_GRACE must be a duration of at least one second")
+		os.Exit(1)
+	}
 	srv := api.NewServer(store, api.Config{
 		JobSecrets:             secrets,
 		TrustedProxyCIDRs:      os.Getenv("TRUSTED_PROXY_CIDRS"),
@@ -87,6 +92,7 @@ func main() {
 		BillingDeliveryEnabled: os.Getenv("BILLING_WEBHOOK_URL") != "",
 		AgentClient:            agentClient,
 		SessionTTL:             24 * time.Hour,
+		DomainProofGrace:       grace,
 		CookieSecure:           os.Getenv("COOKIE_INSECURE") == "",
 		TOTPIssuer:             envOrDefault("TOTP_ISSUER", "HostKit"),
 		WebAuthnRPID:           rpID,

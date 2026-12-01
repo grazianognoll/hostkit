@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/alerting"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
@@ -29,6 +30,8 @@ type Worker struct {
 	logger             *slog.Logger
 	secrets            *secretbox.Box
 	quotaResumePercent int
+	webhookClient      *http.Client
+	webhookDevelopment bool
 }
 
 type routeConfirmation struct{ id, revision int64 }
@@ -43,7 +46,10 @@ type JobPayload struct {
 }
 
 func NewWorker(store repository.Store, defaultAgent *agentclient.Client, logger *slog.Logger, secrets *secretbox.Box) *Worker {
+	development := alerting.TenantWebhooksDevelopment()
 	return &Worker{
+		webhookClient:      alerting.NewTenantWebhookClient(development),
+		webhookDevelopment: development,
 		store:              store,
 		defaultAgent:       defaultAgent,
 		logger:             logger,
@@ -249,7 +255,7 @@ func (w *Worker) confirmOperation(ctx context.Context, tenant repository.Tenant,
 	switch payload.Action {
 	case "site_deploy", "site_start", "site_stop", "site_delete", "deploy_tenant_stack", "update_domain_routing":
 		return w.confirmSiteOperation(ctx, tenant.ID, payload)
-	case "mailcow_add_domain", "mailcow_delete_domain", "mailcow_sync_aliases", "mailcow_delete_mailbox":
+	case "mailcow_add_domain", "mailcow_delete_domain", "mailcow_sync_aliases", "mailcow_add_mailbox", "mailcow_delete_mailbox":
 		return w.confirmMailOperation(ctx, tenant.ID, payload, output)
 	case "collect_resource_usage":
 		var measured struct {
@@ -405,6 +411,10 @@ func (w *Worker) fireWebhooks(ctx context.Context, job repository.Job, event, de
 }
 
 func (w *Worker) deliverWebhook(wh repository.Webhook, job repository.Job, event, detail string) {
+	if err := alerting.ValidateTenantWebhook(wh.URL, w.webhookDevelopment); err != nil {
+		w.logger.Warn("webhook delivery failed", "webhook_id", wh.ID, "error_class", "invalid_destination")
+		return
+	}
 	payload, _ := json.Marshal(map[string]any{
 		"event": event, "job_id": job.ID, "type": job.Type,
 		"detail": detail, "sent_at": time.Now().UTC().Format(time.RFC3339),
@@ -417,20 +427,20 @@ func (w *Worker) deliverWebhook(wh repository.Webhook, job repository.Job, event
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, wh.URL, bytes.NewReader(payload))
 	if err != nil {
-		w.logger.Error("webhook request build failed", "webhook_id", wh.ID, "error", err)
+		w.logger.Error("webhook request build failed", "webhook_id", wh.ID, "error_class", "invalid_request")
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Webhook-Signature", sig)
 	req.Header.Set("X-Webhook-Event", event)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := w.webhookClient.Do(req)
 	if err != nil {
-		w.logger.Warn("webhook delivery failed", "webhook_id", wh.ID, "url", wh.URL, "error", err)
+		w.logger.Warn("webhook delivery failed", "webhook_id", wh.ID, "error_class", "transport")
 		return
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		w.logger.Warn("webhook endpoint returned error", "webhook_id", wh.ID, "status", resp.StatusCode)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		w.logger.Warn("webhook endpoint returned error", "webhook_id", wh.ID, "status", resp.StatusCode, "error_class", "http_status")
 	}
 }
 

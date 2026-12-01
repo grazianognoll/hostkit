@@ -90,6 +90,9 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 		if !domain.MailcowActive {
 			return mailRequestError{http.StatusConflict, "mail domain provisioning is pending"}
 		}
+		if err := s.requireMailOwnership(ctx, domain, false); err != nil {
+			return err
+		}
 		var limits planLimits
 		if r.Method != http.MethodDelete {
 			limits, err = s.loadPlanLimits(ctx, tenantID)

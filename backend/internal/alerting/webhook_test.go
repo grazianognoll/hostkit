@@ -156,3 +156,44 @@ func TestBillingWebhookSignsExactEventAndSendsID(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTenantWebhookPolicy(t *testing.T) {
+	for _, raw := range []string{
+		"http://example.com/hook", "https://user:pass@example.com/", "https://127.0.0.1/",
+		"https://[::ffff:10.1.2.3]/", "https://[fe80::1%25en0]/", "https://169.254.169.254/",
+		"https://example.com/#secret", "https:opaque", "/relative",
+	} {
+		if ValidateTenantWebhook(raw, false) == nil {
+			t.Errorf("accepted invalid destination %s", raw)
+		}
+	}
+	if err := ValidateTenantWebhook("https://example.com/webhook?token=opaque", false); err != nil {
+		t.Fatal(err)
+	}
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	if err := ValidateTenantWebhook(srv.URL, true); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL, strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := NewTenantWebhookClient(true).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer result.Body.Close()
+	if result.StatusCode != http.StatusTemporaryRedirect || hits.Load() != 1 {
+		t.Fatalf("redirect result = %d, hits = %d", result.StatusCode, hits.Load())
+	}
+	// Delivery checks even preexisting destinations that bypass registration.
+	if response, err := NewTenantWebhookClient(false).Do(req); err == nil {
+		response.Body.Close()
+		t.Fatal("guarded transport reached a private address")
+	}
+}

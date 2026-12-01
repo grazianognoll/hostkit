@@ -46,16 +46,19 @@ type Agent struct {
 }
 
 type Session struct {
-	ID          int64
-	UserID      int64
-	TokenID     string
-	CSRFToken   string
-	ExpiresAt   time.Time
-	LastSeenAt  time.Time
-	CreatedAt   time.Time
-	RemoteAddr  string
-	UserAgent   string
-	Impersonate bool
+	ImpersonatorID       int64
+	ExpectedPasswordHash string `json:"-"`
+	IssuerToken          string `json:"-"`
+	ID                   int64
+	UserID               int64
+	TokenID              string
+	CSRFToken            string
+	ExpiresAt            time.Time
+	LastSeenAt           time.Time
+	CreatedAt            time.Time
+	RemoteAddr           string
+	UserAgent            string
+	Impersonate          bool
 }
 
 type AuthFactor struct {
@@ -100,6 +103,8 @@ type Site struct {
 }
 
 type Domain struct {
+	ProofCheckedAt     int64
+	ProofMissingSince  int64
 	VerificationToken  string
 	VerificationStatus string
 	CheckedAt          int64

@@ -48,10 +48,15 @@ func main() {
 	}()
 
 	slog.Info("hostkit-agent listening", "addr", addr)
-	if err := http.ListenAndServe(addr, srv.Handler()); err != nil {
+	if err := newActionServer(addr, srv.Handler()).ListenAndServe(); err != nil {
 		slog.Error("server stopped", "error", err)
 		os.Exit(1)
 	}
+}
+
+func newActionServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 }
 
 func validateSharedToken(token, override string) error {

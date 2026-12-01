@@ -162,6 +162,40 @@ func (c *Client) GetAliases(ctx context.Context, domain string) ([]Alias, error)
 	return result, err
 }
 
+// MailboxAddresses lists the live mailboxes for a single domain.
+func (c *Client) MailboxAddresses(ctx context.Context, domain string) ([]string, error) {
+	var mailboxes emptyObjectList[struct {
+		Username string `json:"username"`
+	}]
+	if err := c.get(ctx, "/get/mailbox/all/"+url.PathEscape(domain), &mailboxes); err != nil {
+		return nil, err
+	}
+	addresses := make([]string, 0, len(mailboxes))
+	for _, mailbox := range mailboxes {
+		addresses = append(addresses, mailbox.Username)
+	}
+	return addresses, nil
+}
+
+// HasAliasDomains checks for alias domains that Mailcow would remove with the target.
+func (c *Client) HasAliasDomains(ctx context.Context, domain string) (bool, error) {
+	var aliases emptyObjectList[struct {
+		Target string `json:"target_domain"`
+	}]
+	if err := c.get(ctx, "/get/alias-domain/all", &aliases); err != nil {
+		return false, err
+	}
+	for _, alias := range aliases {
+		if alias.Target == "" {
+			return false, fmt.Errorf("invalid Mailcow alias domain inventory")
+		}
+		if strings.EqualFold(alias.Target, domain) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 type emptyObjectList[T any] []T
 
 func (l *emptyObjectList[T]) UnmarshalJSON(data []byte) error {

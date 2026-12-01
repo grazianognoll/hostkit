@@ -10,11 +10,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/auth"
+	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/emanuele/hostkit/backend/internal/storage/sqlite"
+	"github.com/go-webauthn/webauthn/webauthn"
 )
 
 const testLegacyClientHash = "sha256$iter=5$MDEyMzQ1Njc4OWFiY2RlZg$A9xGdShFW1dM06rVTFIT9lcbRx0Dqoqn1T1Eu/zRluU"
@@ -127,6 +130,9 @@ func TestAdminMFAEnrollmentSession(t *testing.T) {
 	}
 	factor := enroll(client, csrf)
 	staleFactor := enroll(stale, staleCSRF)
+	post(stale, verifyPath, staleCSRF, map[string]any{
+		"factor_id": factor["factor_id"], "code": testTOTP(t, factor["secret"].(string)),
+	}, http.StatusForbidden)
 	post(client, verifyPath, csrf, map[string]any{"factor_id": factor["factor_id"], "code": "forged"}, http.StatusUnauthorized)
 	post(client, verifyPath, csrf, map[string]any{
 		"factor_id": factor["factor_id"], "code": testTOTP(t, factor["secret"].(string)),
@@ -248,4 +254,128 @@ func TestAuthBrowserOrigin(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestFailedSecondFactorsChargeAccountAndSource(t *testing.T) {
+	db := mustOpenTestDB(t)
+	seedAuthFixture(t, db)
+	store := sqlite.NewStore(db)
+	server := NewServer(store, Config{MaxBadLogins: 2})
+	handler := server.Handler()
+	user, err := store.Users().ByUsername(t.Context(), "client1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := auth.GenerateTOTPSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AuthFactors().Create(t.Context(), repository.AuthFactor{UserID: user.ID, Type: "totp", Enabled: true, Secret: &secret}); err != nil {
+		t.Fatal(err)
+	}
+	post := func(path, body, remote string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.RemoteAddr = remote
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != want {
+			t.Fatalf("%s: status = %d, want %d (%s)", path, res.Code, want, res.Body)
+		}
+		return res
+	}
+	key := loginAccountKey(user.Username)
+	const badTOTP = `{"username":"client1","password":"secret-client1","totp_code":"forged"}`
+	post("/api/auth/login", badTOTP, "192.0.2.1:1", http.StatusUnauthorized)
+	post("/api/auth/login", badTOTP, "192.0.2.2:1", http.StatusUnauthorized)
+	post("/api/auth/login", badTOTP, "192.0.2.3:1", http.StatusTooManyRequests)
+	server.limiter.RecordSuccess(key)
+
+	credential := webauthn.Credential{ID: []byte("credential-id")}
+	raw, err := json.Marshal(credential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serialized := string(raw)
+	if _, err := store.AuthFactors().Create(t.Context(), repository.AuthFactor{UserID: user.ID, Type: "webauthn", Enabled: true, PublicKey: &serialized}); err != nil {
+		t.Fatal(err)
+	}
+	const source = "192.0.2.4"
+	for i := 0; i < 2; i++ {
+		challenge := post("/api/auth/login", `{"username":"client1","password":"secret-client1"}`, source+":1", http.StatusOK)
+		var login struct {
+			Ticket string `json:"mfa_ticket"`
+		}
+		if err := json.Unmarshal(challenge.Body.Bytes(), &login); err != nil || login.Ticket == "" {
+			t.Fatalf("passkey challenge = %s, %v", challenge.Body, err)
+		}
+		post("/api/auth/login/passkey/finish", fmt.Sprintf(`{"mfa_ticket":%q,"credential":{}}`, login.Ticket), source+":2", http.StatusUnauthorized)
+	}
+	post("/api/auth/login", badTOTP, "192.0.2.13:1", http.StatusTooManyRequests)
+	for i := 0; i < 6; i++ {
+		post("/api/auth/login/passkey/finish", `{"mfa_ticket":"unknown","credential":{}}`, source+":1", http.StatusUnauthorized)
+	}
+	post("/api/auth/login", `{"username":"client2","password":"secret-client2"}`, source+":2", http.StatusTooManyRequests)
+}
+
+func TestStaleSessionCannotChangeFactors(t *testing.T) {
+	db := mustOpenTestDB(t)
+	seedAuthFixture(t, db)
+	store := sqlite.NewStore(db)
+	server := NewServer(store, Config{})
+	handler := server.Handler()
+	const token = "signed-in-session"
+	if _, err := store.Sessions().Create(t.Context(), repository.Session{
+		UserID: 1, TokenID: token, CSRFToken: "csrf", ExpiresAt: time.Now().Add(time.Hour), LastSeenAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, db, `UPDATE sessions SET created_at=datetime('now','-11 minutes') WHERE user_id=1`)
+	request := func(method, path string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, nil)
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
+		req.Header.Set("X-CSRF-Token", "csrf")
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != want {
+			t.Fatalf("%s %s = %d, want %d (%s)", method, path, res.Code, want, res.Body)
+		}
+	}
+	request(http.MethodGet, "/api/me", http.StatusOK)
+	request(http.MethodGet, "/api/auth/mfa/recovery-codes", http.StatusOK)
+	request(http.MethodPost, "/api/auth/mfa/recovery-codes", http.StatusForbidden)
+	request(http.MethodPost, "/api/auth/mfa/totp/enroll", http.StatusForbidden)
+	request(http.MethodPost, "/api/auth/mfa/totp/verify", http.StatusForbidden)
+	request(http.MethodPost, "/api/auth/mfa/passkey/register/begin", http.StatusForbidden)
+	request(http.MethodPost, "/api/auth/mfa/passkey/register/finish", http.StatusForbidden)
+	request(http.MethodDelete, "/api/auth/mfa/passkeys/1", http.StatusForbidden)
+}
+
+func TestPasskeyRegistrationChallengeBelongsToInitiatingSession(t *testing.T) {
+	db := mustOpenTestDB(t)
+	seedAuthFixture(t, db)
+	store := sqlite.NewStore(db)
+	handler := NewServer(store, Config{}).Handler()
+	for _, token := range []string{"session-a", "session-b"} {
+		if _, err := store.Sessions().Create(t.Context(), repository.Session{
+			UserID: 1, TokenID: token, CSRFToken: "csrf", ExpiresAt: time.Now().Add(time.Hour), LastSeenAt: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send := func(token, path string, want int, message string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"credential":{}}`))
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
+		req.Header.Set("X-CSRF-Token", "csrf")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != want || !strings.Contains(rec.Body.String(), message) {
+			t.Fatalf("%s: status=%d body=%s", path, rec.Code, rec.Body)
+		}
+	}
+	send("session-a", "/api/auth/mfa/passkey/register/begin", http.StatusOK, "public_key")
+	send("session-b", "/api/auth/mfa/passkey/register/finish", http.StatusUnauthorized, "registration challenge not found")
+	send("session-a", "/api/auth/mfa/passkey/register/finish", http.StatusUnauthorized, "invalid passkey attestation")
 }

@@ -6,6 +6,7 @@
 - [x] Tenant provisioning and suspension, SFTP policy, site runtimes and routing, disk and container limits.
 - [x] Managed MySQL and PostgreSQL, quota enforcement, and opt-in remote MySQL.
 - [x] Mailcow API lifecycle, managed aliases and manual or Cloudflare DNS.
+- [x] Control-plane follow-ups for tenant webhooks, credential revocation, impersonation, MFA rate limits, DNS ownership expiry and Mailcow deletion.
 - [x] Tenant restic backup, asset-level restore, history and retention.
 - [x] Leased jobs, audit, tenant drift, Prometheus metrics, readiness and alerts.
 - [x] Plans, tenant overrides, usage summaries and signed billing webhook outbox.

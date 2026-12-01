@@ -141,6 +141,15 @@ func checkAtomicQuotaAPIs(t *testing.T, db *sql.DB, store repository.Store) {
 	run(server.handleMeDatabaseUsers, "/api/me/database-users", http.StatusAccepted, http.StatusForbidden, func(i int) string {
 		return fmt.Sprintf(`{"name":"user_%d","password":"strong-test-password"}`, i)
 	})
+	for _, hostname := range []string{"example.test", "allocated.example.test"} {
+		proof, err := store.Domains().Create(ctx, repository.Domain{SiteID: sites[0].ID, Hostname: hostname, Active: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Domains().SetVerified(ctx, proof.ID, true); err != nil {
+			t.Fatal(err)
+		}
+	}
 	mail, err := store.MailcowDomains().Create(ctx, repository.MailcowDomain{TenantID: tenant.ID, DomainName: "example.test", MailcowActive: true, MaxMailboxes: 2, MaxAliases: 2, QuotaMB: 10})
 	if err != nil {
 		t.Fatal(err)

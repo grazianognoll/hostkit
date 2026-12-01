@@ -30,6 +30,8 @@ func (w *Worker) confirmMailOperation(ctx context.Context, tenantID int64, paylo
 		domain.MailcowActive = true
 		_, err = repo.Update(ctx, domain)
 		return err
+	case "mailcow_add_mailbox":
+		return w.store.MailcowMailboxes().ConfirmProvisioned(ctx, tenantID, domain.ID, input.MailboxID)
 	case "mailcow_delete_mailbox":
 		if input.MailboxID != 0 {
 			return w.store.MailcowMailboxes().DeleteByID(ctx, input.MailboxID)
@@ -78,5 +80,5 @@ func (w *Worker) scopeAliasSync(ctx context.Context, domain repository.MailcowDo
 		}
 		desired = append(desired, map[string]any{"source": source, "destination": rule.Destination, "active": rule.Enabled})
 	}
-	return json.Marshal(map[string]any{"domain": domain.DomainName, "managed_aliases": managed, "aliases": desired})
+	return json.Marshal(map[string]any{"domain": domain.DomainName, "domain_id": domain.ID, "managed_aliases": managed, "aliases": desired})
 }

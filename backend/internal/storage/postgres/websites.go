@@ -10,13 +10,21 @@ import (
 )
 
 func (r *domainRepo) SetVerified(ctx context.Context, id int64, verified bool) error {
-	return domainClaimError(r.db.QueryRowContext(ctx, `UPDATE domains SET verified=CASE WHEN $1 THEN TRUE ELSE verified END, verification_status=CASE WHEN $2 THEN 'verified' WHEN verified THEN 'revoking' ELSE 'failed' END, checked_at=0, routing_revision=routing_revision+1, updated_at=CURRENT_TIMESTAMP WHERE id=$3 AND active RETURNING id`, verified, verified, id).Scan(&id))
+	return domainClaimError(r.db.QueryRowContext(ctx, `UPDATE domains SET verified=CASE WHEN $1 THEN TRUE ELSE verified END, verification_status=CASE WHEN $2 THEN 'verified' WHEN verified THEN 'revoking' ELSE 'failed' END, checked_at=0, proof_checked_at=0, proof_missing_since=0, routing_revision=routing_revision+1, updated_at=CURRENT_TIMESTAMP WHERE id=$3 AND active RETURNING id`, verified, verified, id).Scan(&id))
 }
 func (r *domainRepo) ClaimCheck(ctx context.Context, id, now, cutoff, expires int64, token string) error {
 	return r.db.QueryRowContext(ctx, `UPDATE domains SET checked_at=$1, claim_expires_at=CASE WHEN claim_expires_at=0 THEN $2 ELSE claim_expires_at END, verification_token=CASE WHEN verification_token='' THEN $3 ELSE verification_token END WHERE id=$4 AND active AND checked_at<=$5 RETURNING id`, now, expires, token, id, cutoff).Scan(&id)
 }
-func (r *domainRepo) FinishCheck(ctx context.Context, id, claimed int64, expected, status, pointing string) error {
-	return domainClaimError(r.db.QueryRowContext(ctx, `UPDATE domains SET verification_status=$1, routing_revision=routing_revision+CASE WHEN $2='verified' AND NOT verified THEN 1 ELSE 0 END, verified=CASE WHEN $3='verified' THEN TRUE ELSE verified END, dns_status=$4, updated_at=CURRENT_TIMESTAMP WHERE id=$5 AND active AND checked_at=$6 AND verification_status=$7 RETURNING id`, status, status, status, pointing, id, claimed, expected).Scan(&id))
+func (r *domainRepo) FinishCheck(ctx context.Context, id, claimed int64, expected, status, pointing string, matched bool) error {
+	return domainClaimError(r.db.QueryRowContext(ctx, `UPDATE domains SET verification_status=$1,
+		routing_revision=routing_revision+CASE WHEN ($1='verified' AND NOT verified) OR ($1='revoking' AND $5<>'revoking') THEN 1 ELSE 0 END,
+		verified=CASE WHEN $1='verified' THEN TRUE ELSE verified END,
+		dns_status=$2, proof_checked_at=CASE WHEN $3 THEN $4 ELSE proof_checked_at END,
+		proof_missing_since=CASE WHEN $3 THEN 0 WHEN $5='verified' AND proof_missing_since=0 THEN $4 ELSE proof_missing_since END,
+		claim_expires_at=CASE WHEN $1='revoking' AND $5<>'revoking' THEN 0 ELSE claim_expires_at END,
+		updated_at=CURRENT_TIMESTAMP
+		WHERE id=$6 AND active AND checked_at=$4 AND verification_status=$5 RETURNING id`,
+		status, pointing, matched, claimed, expected, id).Scan(&id))
 }
 func (r *domainRepo) SetRouting(ctx context.Context, id int64, routing string) error {
 	return r.db.QueryRowContext(ctx, `UPDATE domains SET routing=$1, routing_revision=routing_revision+CASE WHEN verified THEN 1 ELSE 0 END WHERE id=$2 AND active RETURNING id`, routing, id).Scan(&id)
@@ -47,8 +55,11 @@ func domainClaimError(err error) error {
 	}
 	return err
 }
-func (r *domainRepo) PendingChecks(ctx context.Context, cutoff int64) ([]repository.Domain, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id FROM domains WHERE active AND verification_status='pending' AND checked_at<=$1 ORDER BY checked_at,id LIMIT 50`, cutoff)
+func (r *domainRepo) DueChecks(ctx context.Context, pendingCutoff, verifiedCutoff, graceCutoff int64) ([]repository.Domain, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id FROM domains WHERE active AND
+		((verification_status='pending' AND checked_at<=$1) OR (verification_status='verified' AND (checked_at<=$2 OR
+			(checked_at<=$1 AND proof_missing_since>0 AND proof_missing_since<=$3))))
+		ORDER BY checked_at,id LIMIT 50`, pendingCutoff, verifiedCutoff, graceCutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -88,10 +99,16 @@ func (r *siteRepo) DeleteConfirmed(ctx context.Context, tenantID, siteID int64) 
 	return err
 }
 
-func (r *domainRepo) VerifiedApex(ctx context.Context, siteID int64, apex string) (bool, error) {
-	var found bool
-	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM domains d JOIN sites owner ON owner.id=d.site_id JOIN sites child ON child.tenant_id=owner.tenant_id WHERE child.id=$1 AND d.hostname=$2 AND d.active AND d.verified AND d.verification_status='verified')`, siteID, apex).Scan(&found)
-	return found, err
+func (r *domainRepo) VerifiedApexToken(ctx context.Context, siteID int64, apex string) (string, error) {
+	var token string
+	err := r.db.QueryRowContext(ctx, `SELECT d.verification_token FROM domains d
+		JOIN sites owner ON owner.id=d.site_id JOIN sites child ON child.tenant_id=owner.tenant_id
+		WHERE child.id=$1 AND d.hostname=$2 AND d.active AND d.verified AND d.verification_status='verified'`,
+		siteID, apex).Scan(&token)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return token, err
 }
 func (r *domainRepo) ConfirmRouting(ctx context.Context, id, revision int64) error {
 	// The revision guards against a DNS or routing edit racing with the agent.

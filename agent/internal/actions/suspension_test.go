@@ -26,6 +26,11 @@ func TestSuspendTenantServicesAndRestore(t *testing.T) {
 	var mailMu sync.Mutex
 	mailCalls := map[string][]int{}
 	mail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/get/domain/example.test" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"domain_name": "example.test", "description": inventoryDomainMarker(isolationTenant, 1)})
+			return
+		}
+
 		var body struct {
 			Items []string
 			Attr  map[string]int
@@ -151,7 +156,7 @@ func TestSuspendTenantServicesAndRestore(t *testing.T) {
 	})
 	newExecutor := func() *Executor { e := NewExecutor(NewRegistry(), root, client); e.host = host; return e }
 	execute := func(e *Executor, rev int, suspended bool) error {
-		raw := fmt.Appendf(nil, `{"tenant_linux_user":"%s","unix_uid":20000,"job_id":%d,"suspended":%t,"domains":[{"name":"example.test","active":true,"mailboxes":[{"address":"a@example.test","active":true},{"address":"disabled@example.test","active":false}]}]}`, isolationTenant, rev, suspended)
+		raw := fmt.Appendf(nil, `{"tenant_linux_user":"%s","unix_uid":20000,"job_id":%d,"suspended":%t,"domains":[{"name":"example.test","domain_id":1,"active":true,"mailboxes":[{"address":"a@example.test","active":true},{"address":"disabled@example.test","active":false}]}]}`, isolationTenant, rev, suspended)
 		_, err := e.Execute(ActionSetTenantSuspension, isolationTenant, raw)
 		return err
 	}
@@ -219,5 +224,26 @@ func TestMySQLSuspensionRejectsForeignAccount(t *testing.T) {
 	err := executor.applyMySQLSuspension(context.Background(), isolationTenant, true, &state)
 	if err == nil || len(state.MySQLUsers) != 0 {
 		t.Fatalf("accepted foreign inventory row: %v", err)
+	}
+}
+
+func TestMailSuspensionRequiresMatchingDomainMarker(t *testing.T) {
+	mail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("foreign domain reached mutation: %s %s", r.Method, r.URL.Path)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"domain_name": "example.test",
+			"description": inventoryDomainMarker("t0000000000000002", 7),
+		})
+	}))
+	defer mail.Close()
+	e := NewExecutor(NewRegistry(), t.TempDir(), mailcow.NewClient(mail.URL, "key"))
+	var req suspensionInput
+	if err := json.Unmarshal([]byte(`{"tenant_linux_user":"t0000000000000001","domains":[{"name":"example.test","domain_id":7,"active":true}]}`), &req); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.applyMailSuspension(t.Context(), req, true); err == nil {
+		t.Fatal("suspension accepted a foreign Mailcow domain")
 	}
 }

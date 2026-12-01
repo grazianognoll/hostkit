@@ -50,7 +50,7 @@ func (r *userRepository) UpdatePasswordHash(ctx context.Context, userID int64, p
 }
 
 func (r *userRepository) ByID(ctx context.Context, id int64) (repository.User, error) {
-	row := r.db.QueryRowContext(ctx, `
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `
 	SELECT id, tenant_id, role, username, password_hash, status, created_at, updated_at
 	FROM users
 	WHERE id = ?
@@ -160,53 +160,8 @@ func (r *tenantRepository) List(ctx context.Context) ([]repository.Tenant, error
 	return out, rows.Err()
 }
 
-func (r *sessionRepository) Create(ctx context.Context, session repository.Session) (repository.Session, error) {
-	res, err := r.db.ExecContext(ctx, `
-	INSERT INTO sessions (user_id, token_id, csrf_token, expires_at, last_seen_at, remote_addr, user_agent, impersonate, created_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-	`, session.UserID, session.TokenID, session.CSRFToken, session.ExpiresAt.UTC(), session.LastSeenAt.UTC(),
-		session.RemoteAddr, session.UserAgent, boolToInt(session.Impersonate))
-	if err != nil {
-		return repository.Session{}, err
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return repository.Session{}, err
-	}
-	row := r.db.QueryRowContext(ctx, `
-	SELECT id, user_id, token_id, csrf_token, expires_at, last_seen_at, created_at, remote_addr, user_agent, impersonate
-	FROM sessions WHERE id = ?`, id)
-	return scanSession(row)
-}
-
-func (r *sessionRepository) ByTokenID(ctx context.Context, tokenID string) (repository.Session, error) {
-	row := r.db.QueryRowContext(ctx, `
-	SELECT id, user_id, token_id, csrf_token, expires_at, last_seen_at, created_at, remote_addr, user_agent, impersonate
-	FROM sessions
-	WHERE token_id = ?`, tokenID)
-	return scanSession(row)
-}
-
-func (r *sessionRepository) TouchByTokenID(ctx context.Context, tokenID string) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE sessions SET last_seen_at = CURRENT_TIMESTAMP WHERE token_id = ?`, tokenID)
-	return err
-}
-
-func (r *sessionRepository) DeleteByTokenID(ctx context.Context, tokenID string) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_id = ?`, tokenID)
-	return err
-}
-
-func (r *sessionRepository) DeleteExpired(ctx context.Context) (int64, error) {
-	res, err := r.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= CURRENT_TIMESTAMP`)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
 func (r *authFactorRepository) Create(ctx context.Context, factor repository.AuthFactor) (repository.AuthFactor, error) {
-	res, err := r.db.ExecContext(ctx, `
+	res, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `
 	INSERT INTO auth_factors (user_id, type, secret, public_key, enabled, created_at, updated_at)
 	VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 	`, factor.UserID, factor.Type, nullableString(factor.Secret), nullableString(factor.PublicKey), boolToInt(factor.Enabled))
@@ -221,7 +176,7 @@ func (r *authFactorRepository) Create(ctx context.Context, factor repository.Aut
 }
 
 func (r *authFactorRepository) ByID(ctx context.Context, id int64) (repository.AuthFactor, error) {
-	row := r.db.QueryRowContext(ctx, `
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `
 	SELECT id, user_id, type, secret, public_key, enabled, created_at, updated_at
 	FROM auth_factors WHERE id = ?`, id)
 	return scanAuthFactor(row)
@@ -250,7 +205,7 @@ func (r *authFactorRepository) ListByUserID(ctx context.Context, userID int64) (
 }
 
 func (r *authFactorRepository) EnableFirstTOTP(ctx context.Context, userID, factorID int64) (bool, error) {
-	result, err := r.db.ExecContext(ctx, `UPDATE auth_factors SET enabled = 1, updated_at = CURRENT_TIMESTAMP
+	result, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `UPDATE auth_factors SET enabled = 1, updated_at = CURRENT_TIMESTAMP
  WHERE id = ? AND user_id = ? AND type = 'totp'
  AND NOT EXISTS (SELECT 1 FROM auth_factors WHERE user_id = ? AND enabled = 1 AND type IN ('totp', 'webauthn'))`,
 		factorID, userID, userID)
@@ -262,7 +217,7 @@ func (r *authFactorRepository) EnableFirstTOTP(ctx context.Context, userID, fact
 }
 
 func (r *authFactorRepository) SetEnabled(ctx context.Context, id int64, enabled bool) error {
-	_, err := r.db.ExecContext(ctx, `
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `
 	UPDATE auth_factors
 	SET enabled = ?, updated_at = CURRENT_TIMESTAMP
 	WHERE id = ?`, boolToInt(enabled), id)
@@ -414,7 +369,7 @@ func (r *domainRepository) Create(ctx context.Context, item repository.Domain) (
 
 func (r *domainRepository) ByID(ctx context.Context, id int64) (repository.Domain, error) {
 	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `
-	SELECT id, site_id, hostname, dns_status, active, verified, created_at, updated_at, verification_token, verification_status, checked_at, routing, claim_expires_at, routing_revision
+	SELECT id, site_id, hostname, dns_status, active, verified, created_at, updated_at, verification_token, verification_status, checked_at, routing, claim_expires_at, routing_revision, proof_checked_at, proof_missing_since
 	FROM domains
 	WHERE id = ?`, id)
 	return scanDomain(row)
@@ -422,7 +377,7 @@ func (r *domainRepository) ByID(ctx context.Context, id int64) (repository.Domai
 
 func (r *domainRepository) ListBySiteID(ctx context.Context, siteID int64) ([]repository.Domain, error) {
 	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `
-	SELECT id, site_id, hostname, dns_status, active, verified, created_at, updated_at, verification_token, verification_status, checked_at, routing, claim_expires_at, routing_revision
+	SELECT id, site_id, hostname, dns_status, active, verified, created_at, updated_at, verification_token, verification_status, checked_at, routing, claim_expires_at, routing_revision, proof_checked_at, proof_missing_since
 	FROM domains
 	WHERE site_id = ?
 	ORDER BY id DESC`, siteID)
@@ -542,16 +497,6 @@ func scanTenant(scanner interface{ Scan(dest ...any) error }) (repository.Tenant
 	return item, nil
 }
 
-func scanSession(scanner interface{ Scan(dest ...any) error }) (repository.Session, error) {
-	var session repository.Session
-	var impersonate int
-	if err := scanner.Scan(&session.ID, &session.UserID, &session.TokenID, &session.CSRFToken, &session.ExpiresAt, &session.LastSeenAt, &session.CreatedAt, &session.RemoteAddr, &session.UserAgent, &impersonate); err != nil {
-		return repository.Session{}, err
-	}
-	session.Impersonate = impersonate == 1
-	return session, nil
-}
-
 func scanAuthFactor(scanner interface{ Scan(dest ...any) error }) (repository.AuthFactor, error) {
 	var factor repository.AuthFactor
 	var secret sql.NullString
@@ -604,7 +549,7 @@ func scanSite(scanner interface{ Scan(dest ...any) error }) (repository.Site, er
 func scanDomain(scanner interface{ Scan(dest ...any) error }) (repository.Domain, error) {
 	var item repository.Domain
 	var active int
-	if err := scanner.Scan(&item.ID, &item.SiteID, &item.Hostname, &item.DNSStatus, &active, &item.Verified, &item.CreatedAt, &item.UpdatedAt, &item.VerificationToken, &item.VerificationStatus, &item.CheckedAt, &item.Routing, &item.ClaimExpiresAt, &item.RoutingRevision); err != nil {
+	if err := scanner.Scan(&item.ID, &item.SiteID, &item.Hostname, &item.DNSStatus, &active, &item.Verified, &item.CreatedAt, &item.UpdatedAt, &item.VerificationToken, &item.VerificationStatus, &item.CheckedAt, &item.Routing, &item.ClaimExpiresAt, &item.RoutingRevision, &item.ProofCheckedAt, &item.ProofMissingSince); err != nil {
 		return repository.Domain{}, err
 	}
 	item.Active = active == 1
@@ -1264,83 +1209,10 @@ func (r *backupLogRepository) ListRecent(ctx context.Context, limit int) ([]repo
 	return out, rows.Err()
 }
 
-// --- PasswordResetToken Repository ---
-
-func (r *passwordResetTokenRepository) Create(ctx context.Context, item repository.PasswordResetToken) (repository.PasswordResetToken, error) {
-	res, err := r.db.ExecContext(ctx, `
-	INSERT INTO password_reset_tokens (user_id, token, expires_at, used, created_at)
-	VALUES (?, ?, ?, 0, CURRENT_TIMESTAMP)
-	`, item.UserID, item.Token, item.ExpiresAt.UTC())
-	if err != nil {
-		return repository.PasswordResetToken{}, err
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return repository.PasswordResetToken{}, err
-	}
-	return r.byID(ctx, id)
-}
-
-func (r *passwordResetTokenRepository) byID(ctx context.Context, id int64) (repository.PasswordResetToken, error) {
-	row := r.db.QueryRowContext(ctx, `
-	SELECT id, user_id, token, expires_at, used, created_at
-	FROM password_reset_tokens WHERE id = ?`, id)
-	return scanPasswordResetToken(row)
-}
-
-func (r *passwordResetTokenRepository) ByToken(ctx context.Context, token string) (repository.PasswordResetToken, error) {
-	row := r.db.QueryRowContext(ctx, `
-	SELECT id, user_id, token, expires_at, used, created_at
-	FROM password_reset_tokens WHERE token = ?`, token)
-	return scanPasswordResetToken(row)
-}
-
-func (r *passwordResetTokenRepository) MarkUsed(ctx context.Context, id int64) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE password_reset_tokens SET used = 1 WHERE id = ?`, id)
-	return err
-}
-
-func (r *passwordResetTokenRepository) DeleteExpired(ctx context.Context) (int64, error) {
-	res, err := r.db.ExecContext(ctx, `DELETE FROM password_reset_tokens WHERE expires_at <= CURRENT_TIMESTAMP OR used = 1`)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-func scanPasswordResetToken(scanner interface{ Scan(dest ...any) error }) (repository.PasswordResetToken, error) {
-	var item repository.PasswordResetToken
-	var used int
-	if err := scanner.Scan(&item.ID, &item.UserID, &item.Token, &item.ExpiresAt, &used, &item.CreatedAt); err != nil {
-		return repository.PasswordResetToken{}, err
-	}
-	item.Used = used == 1
-	return item, nil
-}
-
 // --- RecoveryCode Repository ---
 
 func (r *recoveryCodeRepository) CreateBatch(ctx context.Context, userID int64, codeHashes []string) error {
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	// Clear existing codes for this user
-	if _, err := tx.ExecContext(ctx, `DELETE FROM recovery_codes WHERE user_id = ?`, userID); err != nil {
-		return err
-	}
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO recovery_codes (user_id, code_hash, used, created_at) VALUES (?, ?, 0, CURRENT_TIMESTAMP)`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-	for _, hash := range codeHashes {
-		if _, err := stmt.ExecContext(ctx, userID, hash); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+	return repository.ReplaceRecoveryCodes(ctx, r.db, userID, codeHashes)
 }
 
 func (r *recoveryCodeRepository) ListUnusedByUserID(ctx context.Context, userID int64) ([]repository.RecoveryCode, error) {

@@ -54,7 +54,11 @@ func (w *Worker) applyPlanMailQuota(ctx context.Context, tenant repository.Tenan
 	if domain.TenantID != tenant.ID {
 		return fmt.Errorf("plan mail domain outside job tenant")
 	}
-	if !domain.MailcowActive {
+	verified, err := w.store.MailcowDomains().VerifiedOwnership(ctx, tenant.ID, domain.DomainName, false)
+	if err != nil {
+		return err
+	}
+	if !domain.MailcowActive || !verified {
 		return nil
 	}
 	limits, err := repository.EffectiveLimits(ctx, w.store, tenant.ID)

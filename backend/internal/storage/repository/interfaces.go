@@ -9,6 +9,8 @@ import (
 // Store groups repository interfaces so implementations can be swapped.
 type Store interface {
 	Users() UserRepository
+	WithCredentialSession(ctx context.Context, userID int64, passwordHash, token string, fn func(context.Context) error) error
+	ChangePassword(ctx context.Context, userID int64, previousHash, newHash, keepToken, resetToken string) error
 	Tenants() TenantRepository
 	Sessions() SessionRepository
 	AuthFactors() AuthFactorRepository
@@ -99,10 +101,10 @@ type SiteRepository interface {
 }
 
 type DomainRepository interface {
-	PendingChecks(context.Context, int64) ([]Domain, error)
+	DueChecks(ctx context.Context, pendingCutoff, verifiedCutoff, graceCutoff int64) ([]Domain, error)
 	ClaimCheck(context.Context, int64, int64, int64, int64, string) error
-	FinishCheck(ctx context.Context, id, checkedAt int64, expected, status, pointing string) error
-	VerifiedApex(ctx context.Context, siteID int64, apex string) (bool, error)
+	FinishCheck(ctx context.Context, id, checkedAt int64, expected, status, pointing string, matched bool) error
+	VerifiedApexToken(ctx context.Context, siteID int64, apex string) (string, error)
 	ConfirmRouting(ctx context.Context, id, revision int64) error
 	SetRouting(context.Context, int64, string) error
 	Retire(context.Context, int64) (bool, error)
@@ -211,7 +213,6 @@ type BackupLogRepository interface {
 type PasswordResetTokenRepository interface {
 	Create(context.Context, PasswordResetToken) (PasswordResetToken, error)
 	ByToken(context.Context, string) (PasswordResetToken, error)
-	MarkUsed(context.Context, int64) error
 	DeleteExpired(context.Context) (int64, error)
 }
 
@@ -224,7 +225,7 @@ type RecoveryCodeRepository interface {
 
 type MailcowDomainRepository interface {
 	SetDNSSettings(ctx context.Context, domainID, tenantID int64, provider, token string) error
-	VerifiedOwnership(ctx context.Context, tenantID int64, hostname string) (bool, error)
+	VerifiedOwnership(ctx context.Context, tenantID int64, hostname string, fresh bool) (bool, error)
 	ManagedAliases(ctx context.Context, domainID int64) (map[string]int, error)
 	SaveManagedAliases(ctx context.Context, tenantID, domainID int64, aliases map[string]int) error
 	Create(context.Context, MailcowDomain) (MailcowDomain, error)
@@ -236,6 +237,8 @@ type MailcowDomainRepository interface {
 }
 
 type MailcowMailboxRepository interface {
+	ConfirmProvisioned(ctx context.Context, tenantID, domainID, mailboxID int64) error
+	ConfirmedLocalParts(ctx context.Context, tenantID, domainID int64) ([]string, error)
 	Create(context.Context, MailcowMailbox) (MailcowMailbox, error)
 	Update(context.Context, MailcowMailbox) (MailcowMailbox, error)
 	ByID(context.Context, int64) (MailcowMailbox, error)

@@ -196,13 +196,10 @@ func (s *Server) handleMailDNS(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 26*time.Second)
 	defer cancel()
-	if !domain.OwnershipOverride {
-		verified, err := s.store.MailcowDomains().VerifiedOwnership(ctx, domain.TenantID, domain.DomainName)
-		if err != nil || !verified {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "mail domain ownership is no longer verified"})
-			return
-		}
+	if err := s.requireMailOwnership(ctx, domain, false); writeQuotaError(w, err, "cannot check domain ownership") {
+		return
 	}
+
 	host, err := normalizeHostname(os.Getenv("HOSTKIT_MAIL_HOST"))
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "invalid HOSTKIT_MAIL_HOST"})
@@ -214,7 +211,7 @@ func (s *Server) handleMailDNS(w http.ResponseWriter, r *http.Request) {
 		TXT      string `json:"dkim_txt"`
 	}
 	if err == nil {
-		err = callMailAgent(ctx, client, tenant.SystemID, "mailcow_dkim", map[string]string{"domain": domain.DomainName}, &dkim)
+		err = callMailAgent(ctx, client, tenant.SystemID, "mailcow_dkim", map[string]any{"domain": domain.DomainName, "domain_id": domain.ID}, &dkim)
 	}
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "DKIM unavailable: " + err.Error()})

@@ -43,7 +43,13 @@ func (s *Server) checkAliasLimit(ctx context.Context, candidate repository.Email
 	limit := limits.Get("mailcow_aliases")
 	domain, err := s.store.MailcowDomains().ByDomainName(ctx, hostname)
 	switch {
-	case err == nil && domain.TenantID == candidate.TenantID:
+	case err == nil:
+		if domain.TenantID != candidate.TenantID {
+			return mailRequestError{http.StatusForbidden, "mail domain does not belong to tenant"}
+		}
+		if err := s.requireMailOwnership(ctx, domain, false); err != nil {
+			return err
+		}
 		limit = min(limit, domain.MaxAliases)
 	case err != nil && !errors.Is(err, sql.ErrNoRows):
 		return err

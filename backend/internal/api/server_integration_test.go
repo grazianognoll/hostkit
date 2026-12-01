@@ -790,6 +790,36 @@ func TestImpersonationStartStop(t *testing.T) {
 		t.Fatalf("expected impersonating client1, got %v", meBody["username"])
 	}
 
+	for _, endpoint := range []struct{ method, path string }{
+		{http.MethodPost, "/api/me/password"},
+		{http.MethodPost, "/api/auth/reset-password"},
+		{http.MethodPost, "/api/auth/mfa/totp/enroll"},
+		{http.MethodPost, "/api/auth/mfa/totp/verify"},
+		{http.MethodPost, "/api/auth/mfa/recovery-codes"},
+		{http.MethodPost, "/api/auth/mfa/passkey/register/begin"},
+		{http.MethodPost, "/api/auth/mfa/passkey/register/finish"},
+		{http.MethodDelete, "/api/auth/mfa/passkeys/1"},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), endpoint.method, ts.URL+endpoint.path, strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-CSRF-Token", newCSRF)
+		response, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusForbidden {
+			t.Fatalf("impersonated %s returned %d", endpoint.path, response.StatusCode)
+		}
+	}
+	var audited int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE actor_id=3 AND actor_role='admin' AND tenant_id=1
+		AND action IN ('http.POST', 'http.DELETE') AND result='denied'`).Scan(&audited); err != nil || audited != 8 {
+		t.Fatalf("impersonated denials attributed to initiating admin = %d, %v", audited, err)
+	}
+
 	// Stop impersonation
 	stopReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/admin/impersonation/stop", nil)
 	stopReq.Header.Set("X-CSRF-Token", newCSRF)
@@ -883,7 +913,7 @@ func TestMailcowDomainAndMailboxCRUD(t *testing.T) {
 	execSQL(t, db, `INSERT INTO feature_toggles (tenant_id, feature_name, enabled) VALUES (1, 'mailcow', 1)`)
 
 	execSQL(t, db, `INSERT INTO sites (id, tenant_id, name, path) VALUES (21, 1, 'Mail', '/mail'), (22, 2, 'Foreign', '/foreign')`)
-	execSQL(t, db, `INSERT INTO domains (site_id, hostname, verified, verification_status) VALUES (21, 'test.example.com', TRUE, 'verified'), (22, 'foreign.example.com', TRUE, 'verified')`)
+	execSQL(t, db, `INSERT INTO domains (site_id, hostname, verified, verification_status, proof_checked_at) VALUES (21, 'test.example.com', TRUE, 'verified', unixepoch()), (22, 'foreign.example.com', TRUE, 'verified', unixepoch())`)
 	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Agent-Signature") == "" {
 			t.Error("missing agent signature")
@@ -1057,6 +1087,9 @@ func TestMailcowForwardingBranch(t *testing.T) {
 	// Enable mailcow + add a mailcow domain
 	execSQL(t, db, `INSERT INTO feature_toggles (tenant_id, feature_name, enabled) VALUES (1, 'mailcow', 1)`)
 	execSQL(t, db, `INSERT INTO mailcow_domains (tenant_id, domain_name) VALUES (1, 'example.com')`)
+	execSQL(t, db, `INSERT INTO sites (id,tenant_id,name,path) VALUES (99,1,'mail','/srv/clients/client1');
+		INSERT INTO domains (site_id,hostname,verified,verification_status,proof_checked_at)
+		VALUES (99,'example.com',TRUE,'verified',unixepoch())`)
 
 	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
 	ts := httptest.NewServer(server.Handler())
@@ -1438,6 +1471,7 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
 	CREATE TABLE sessions (
+ impersonator_id INTEGER NOT NULL DEFAULT 0,
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		user_id INTEGER NOT NULL,
 		token_id TEXT NOT NULL UNIQUE,
@@ -1502,6 +1536,8 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
 	CREATE TABLE domains (
+ proof_checked_at INTEGER NOT NULL DEFAULT 0,
+ proof_missing_since INTEGER NOT NULL DEFAULT 0,
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		site_id INTEGER NOT NULL,
 		hostname TEXT NOT NULL,
@@ -1651,6 +1687,7 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
 	CREATE TABLE mailcow_mailboxes (
+ provision_confirmed INTEGER NOT NULL DEFAULT FALSE,
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		tenant_id INTEGER NOT NULL,
 		mailcow_domain_id INTEGER NOT NULL,

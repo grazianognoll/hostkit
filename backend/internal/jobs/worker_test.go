@@ -1,9 +1,11 @@
 package jobs
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -208,6 +210,8 @@ func TestScopeJobChecksTenantResources(t *testing.T) {
   max_aliases INTEGER, quota_mb INTEGER, created_at DATETIME, updated_at DATETIME, dns_provider TEXT DEFAULT 'manual', dns_token TEXT DEFAULT '', ownership_override BOOLEAN DEFAULT FALSE
  );
  CREATE TABLE mailcow_managed_aliases (domain_id INTEGER, source TEXT, mailcow_id INTEGER);
+ CREATE TABLE mailcow_mailboxes (id INTEGER, tenant_id INTEGER, mailcow_domain_id INTEGER, local_part TEXT, display_name TEXT, quota_mb INTEGER, active BOOLEAN, created_at DATETIME, updated_at DATETIME, provision_confirmed BOOLEAN);
+ INSERT INTO mailcow_mailboxes VALUES (1,1,1,'a','',10,TRUE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,TRUE);
  INSERT INTO mailcow_domains (id, tenant_id, domain_name, mailcow_active, max_mailboxes, max_aliases, quota_mb, created_at, updated_at) VALUES (1, 1, 'example.test', true, 10, 10, 100, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
  (2, 2, 'other.test', true, 10, 10, 100, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
  CREATE TABLE managed_databases (id INTEGER PRIMARY KEY, tenant_id INTEGER, db_name TEXT, engine TEXT DEFAULT 'mysql', size_limit_mb INTEGER DEFAULT 256, status TEXT DEFAULT 'active', usage_bytes INTEGER DEFAULT 0, quota_block_limit_mb INTEGER NOT NULL DEFAULT 0, last_job_id INTEGER DEFAULT 0, last_error TEXT DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP);
@@ -217,8 +221,8 @@ func TestScopeJobChecksTenantResources(t *testing.T) {
  CREATE TABLE feature_toggles (id INTEGER, tenant_id INTEGER, feature_name TEXT, enabled INTEGER, limit_value INTEGER, created_at DATETIME, updated_at DATETIME);
  CREATE TABLE sites (id INTEGER, tenant_id INTEGER, name TEXT, path TEXT, metadata TEXT, runtime TEXT, runtime_version TEXT, created_at DATETIME, updated_at DATETIME, deployment_status TEXT);
  INSERT INTO sites VALUES (1, 1, 'owned', '/srv/clients/client1', '{}', 'static', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'draft'), (2, 2, 'foreign', '/srv/clients/client2', '{}', 'static', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'draft');
- CREATE TABLE domains (id INTEGER, site_id INTEGER, hostname TEXT, dns_status TEXT, active INTEGER, verified BOOLEAN, created_at DATETIME, updated_at DATETIME, verification_token TEXT, verification_status TEXT, checked_at BIGINT, routing TEXT, claim_expires_at BIGINT, routing_revision BIGINT);
- INSERT INTO domains VALUES (1, 1, 'example.test', 'unchecked', 1, FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '', 'pending', 0, '{}', 0, 0);`); err != nil {
+ CREATE TABLE domains (id INTEGER, site_id INTEGER, hostname TEXT, dns_status TEXT, active INTEGER, verified BOOLEAN, created_at DATETIME, updated_at DATETIME, verification_token TEXT, verification_status TEXT, checked_at BIGINT, routing TEXT, claim_expires_at BIGINT, routing_revision BIGINT, proof_checked_at BIGINT, proof_missing_since BIGINT);
+ INSERT INTO domains VALUES (1, 1, 'example.test', 'unchecked', 1, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '', 'verified', 0, '{}', 0, 0, unixepoch(), 0);`); err != nil {
 		t.Fatal(err)
 	}
 	migration, err := os.ReadFile("../../migrations/0029_plans.sql")
@@ -229,6 +233,10 @@ func TestScopeJobChecksTenantResources(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	seedJobActor(t, db, 42)
+	if _, err := db.Exec(`INSERT INTO users (id,role,username,password_hash,status) VALUES (43,'client','client','x','active')`); err != nil {
+		t.Fatal(err)
+	}
 	worker := NewWorker(sqlite.NewStore(db), nil, slog.Default(), nil)
 	tenantID := int64(1)
 	for _, tc := range []struct {
@@ -248,9 +256,9 @@ func TestScopeJobChecksTenantResources(t *testing.T) {
 		{"unowned site delete", "site_delete", `{"site_id":2}`, "", &tenantID},
 		{"invalid direct start", "site_start", `{"site_id":0}`, "", &tenantID},
 		{"missing tenant", "rotate_sftp_password", `{}`, "", nil},
-		{"legacy mailbox", "mailcow_delete_mailbox", `{"mailbox":"a@example.test"}`, "t0000000000000001", &tenantID},
+		{"legacy mailbox", "mailcow_delete_mailbox", `{"mailbox":"a@example.test"}`, "", &tenantID},
 		{"unowned legacy mailbox", "mailcow_delete_mailbox", `{"mailbox":"a@other.test"}`, "", &tenantID},
-		{"owned mailbox", "mailcow_edit_mailbox", `{"domain":"example.test","mailbox":"a@example.test"}`, "t0000000000000001", &tenantID},
+		{"owned mailbox", "mailcow_edit_mailbox", `{"domain":"example.test","domain_id":1,"mailbox_id":1,"mailbox":"a@example.test"}`, "t0000000000000001", &tenantID},
 		{"unowned mailbox", "mailcow_edit_mailbox", `{"domain":"other.test","mailbox":"a@other.test"}`, "", &tenantID},
 		{"authorized deletion", "mailcow_delete_domain", `{"domain":"example.test","domain_id":1}`, "t0000000000000001", &tenantID},
 		{"legacy deletion without a reservation", "mailcow_delete_domain", `{"domain":"removed.test"}`, "", &tenantID},
@@ -266,12 +274,20 @@ func TestScopeJobChecksTenantResources(t *testing.T) {
 			if tc.name == "tenant identity from storage" && string(payload.Input) != `{"tenant_linux_user":"t0000000000000001","unix_uid":20000}` {
 				t.Fatalf("worker did not replace the forged UID: %s", payload.Input)
 			}
-
-			if tc.name == "legacy mailbox" && string(payload.Input) != `{"domain":"example.test","mailbox":"a@example.test"}` {
-				t.Fatalf("legacy scope = %s", payload.Input)
-			}
 		})
 	}
+	for _, tc := range []struct {
+		actor  int64
+		domain string
+		want   bool
+	}{{42, "example.test", true}, {43, "example.test", false}, {42, "other.test", false}} {
+		payload := JobPayload{Action: "mailcow_delete_domain", Input: json.RawMessage(fmt.Sprintf(`{"domain":%q,"domain_id":1,"force":true}`, tc.domain))}
+		_, _, err := worker.scopeJob(t.Context(), repository.Job{TenantID: &tenantID, ActorID: tc.actor}, &payload)
+		if (err == nil) != tc.want {
+			t.Fatalf("forced deletion by actor %d for %s: %v", tc.actor, tc.domain, err)
+		}
+	}
+
 }
 
 func TestWorkerSecretLifecycle(t *testing.T) {
@@ -434,4 +450,31 @@ func testSecretKey(t *testing.T) *secretbox.Box {
 		t.Fatal(err)
 	}
 	return key
+}
+
+type webhookRoundTripper func(*http.Request) (*http.Response, error)
+
+func (transport webhookRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return transport(req)
+}
+
+func TestTenantWebhookFailureLogsExcludeDestination(t *testing.T) {
+	var logs bytes.Buffer
+	worker := NewWorker(nil, nil, slog.New(slog.NewJSONHandler(&logs, nil)), nil)
+	const destination = "https://receiver.example.com/integration?secret=private-credential"
+	worker.webhookClient = &http.Client{Transport: webhookRoundTripper(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() != destination || req.Header.Get("X-Webhook-Signature") == "" {
+			t.Fatal("webhook lost its destination or signature")
+		}
+		return nil, fmt.Errorf("transport echoed URL %s", req.URL)
+	})}
+	worker.deliverWebhook(repository.Webhook{ID: 27, URL: destination, Secret: "signing-key"}, repository.Job{ID: 72}, "job.failed", "detail")
+	var entry map[string]any
+	if err := json.Unmarshal(logs.Bytes(), &entry); err != nil {
+		t.Fatal(err)
+	}
+	if entry["webhook_id"] != float64(27) || entry["error_class"] != "transport" || strings.Contains(logs.String(), "receiver.example.com") ||
+		strings.Contains(logs.String(), "private-credential") || strings.Contains(logs.String(), "signing-key") {
+		t.Fatalf("unexpected webhook diagnostic: %s", logs.String())
+	}
 }

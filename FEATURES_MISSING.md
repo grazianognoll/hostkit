@@ -2,12 +2,12 @@
 
 ## Implemented
 
-- Session authentication with Argon2id, admin MFA by default, optional client MFA, TOTP and passkeys, recovery codes, password resets, access audit and tenant-scoped client APIs.
-- Tenant provisioning and suspension, SFTP keys and password controls, static/PHP/Node site lifecycle, domain ownership checks, DNS pointing diagnostics and per-domain redirects.
+- Session authentication with Argon2id, admin MFA by default, optional client MFA, TOTP and passkeys, recovery codes, atomic password resets with credential revocation, recent sign-in for factor changes, access audit and tenant-scoped client APIs.
+- Tenant provisioning and suspension, SFTP keys and password controls, static/PHP/Node site lifecycle, renewable DNS ownership checks, DNS pointing diagnostics and per-domain redirects.
 - Private customer MySQL and PostgreSQL with agent-confirmed lifecycle, scoped users and grants, usage collection and size-limit enforcement. MySQL remote allowlists require a separate TLS-enabled deployment.
-- Mailcow domain and mailbox lifecycle, alias sync, quotas and health, manual DNS instructions and Cloudflare mail DNS publishing and verification.
+- Mailcow ownership-checked domain deletion and mailbox lifecycle, alias sync, quotas and health, manual DNS instructions and Cloudflare mail DNS publishing and verification.
 - Restic backup runs, retention, history and restore for managed webroots, customer database dumps and Maildir. Web replacement includes service restart verification and rollback.
-- Job leases, retries, dead letters, idempotency for supported operations, tenant drift inventory and limited repairs, audit, monitoring, plans, tenant overrides, daily usage summaries and signed billing webhook delivery. Admin views cover global health, tenant details, plans and billing delivery.
+- Job leases, retries, dead letters, idempotency for supported operations, tenant drift inventory and limited repairs, audit, monitoring, plans, tenant overrides, daily usage summaries and signed billing webhook delivery and public HTTPS tenant job webhooks. Admin views cover global health, tenant details, plans and billing delivery.
 - Production installation and upgrade instructions, secret generation, doctor, SQLite/PostgreSQL migration parity and a disposable Compose smoke workflow.
 
 ## Requires operator setup and verification

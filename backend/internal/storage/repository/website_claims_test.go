@@ -128,7 +128,7 @@ func checkWebsiteClaims(t *testing.T, db *sql.DB, store repository.Store, pg boo
 	if err := store.Domains().ConfirmRouting(ctx, legacyDomain, got.RoutingRevision+1); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Domains().FinishCheck(ctx, legacyDomain, stamp, "revoking", "revoking", "pointing"); !errors.Is(err, sql.ErrNoRows) {
+	if err := store.Domains().FinishCheck(ctx, legacyDomain, stamp, "revoking", "revoking", "pointing", false); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("in-flight DNS check changed a confirmed revocation: %v", err)
 	}
 	if err := store.Domains().SetVerified(ctx, claim.ID, true); err != nil {

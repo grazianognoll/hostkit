@@ -24,7 +24,7 @@ func (s *Store) Tenants() repository.TenantRepository {
 }
 
 func (s *Store) Sessions() repository.SessionRepository {
-	return &sessionRepository{db: s.db}
+	return repository.SQLSessions{DB: s.db}
 }
 
 func (s *Store) AuthFactors() repository.AuthFactorRepository {
@@ -92,7 +92,7 @@ func (s *Store) BackupLogs() repository.BackupLogRepository {
 }
 
 func (s *Store) PasswordResetTokens() repository.PasswordResetTokenRepository {
-	return &passwordResetTokenRepository{db: s.db}
+	return repository.SQLResetTokens{DB: s.db}
 }
 
 func (s *Store) RecoveryCodes() repository.RecoveryCodeRepository {
@@ -109,7 +109,6 @@ func (s *Store) MailcowMailboxes() repository.MailcowMailboxRepository {
 
 type userRepository struct{ db *sql.DB }
 type tenantRepository struct{ db *sql.DB }
-type sessionRepository struct{ db *sql.DB }
 type authFactorRepository struct{ db *sql.DB }
 type sftpSettingRepository struct{ db *sql.DB }
 type sshKeyRepository struct{ db *sql.DB }
@@ -124,7 +123,6 @@ type managedDatabaseGrantRepository struct{ db *sql.DB }
 type resourceUsageRepository struct{ db *sql.DB }
 type webhookRepository struct{ db *sql.DB }
 type backupLogRepository struct{ db *sql.DB }
-type passwordResetTokenRepository struct{ db *sql.DB }
 type recoveryCodeRepository struct{ db *sql.DB }
 type mailcowDomainRepository struct{ db *sql.DB }
 type mailcowMailboxRepository struct{ db *sql.DB }
@@ -156,3 +154,11 @@ func (s *Store) Plans() repository.PlanRepository {
 }
 
 func (s *Store) Billing() repository.BillingRepository { return repository.SQLBilling{DB: s.db} }
+
+func (s *Store) ChangePassword(ctx context.Context, userID int64, previousHash, newHash, keepToken, resetToken string) error {
+	return repository.ChangePassword(ctx, s.db, userID, previousHash, newHash, keepToken, resetToken)
+}
+
+func (s *Store) WithCredentialSession(ctx context.Context, userID int64, passwordHash, token string, fn func(context.Context) error) error {
+	return repository.WithCredentialSession(ctx, s.db, userID, passwordHash, token, fn)
+}
