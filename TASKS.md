@@ -18,11 +18,14 @@ Status legend:
 - [x] Set up SQLite migrations framework
 - [x] Create initial DB schema migration (users, tenants, sessions, jobs, audit_logs, etc.)
 - [x] Implement repository interfaces to keep DB swappable
-- [x] Add seed script for local dev admin account
+- [x] Seed the local admin from operator-supplied credentials and require Compose secrets
+- [x] Authenticate, sign and scope agent execute requests to job tenants
 
 ## Milestone 1 - Auth + Roles
 
 - [x] Implement password auth endpoints (`login`, `logout`)
+- [x] Use Argon2id for passwords and upgrade verified legacy hashes
+- [x] Require admin MFA by default, with restricted sessions for initial enrollment
 - [x] Implement secure session cookie handling
 - [x] Add CSRF protection for mutating routes
 - [x] Implement RBAC middleware (`admin`, `client`)
@@ -132,6 +135,12 @@ Status legend:
 - [ ] Require human review on auth/agent/infra-config changes
 - [ ] Keep migrations backward-safe and reversible where possible
 - [ ] Keep `SPEC.md`, `ROADMAP.md`, and this `TASKS.md` aligned
+
+## Security Hardening
+
+- [x] Validate MySQL identifiers, escape passwords, and pass credentials outside CLI arguments
+- [x] Validate customer hostnames at API and agent boundaries and marshal managed Compose settings as YAML
+- [x] Encrypt queued job credentials, redact job responses, and scrub terminal job payloads.
 
 ## Suggested First Sprint (Starter Set)
 

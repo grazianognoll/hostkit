@@ -10,10 +10,13 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/auth"
+	"github.com/emanuele/hostkit/backend/internal/secretbox"
+	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/emanuele/hostkit/backend/internal/storage/sqlite"
 	_ "modernc.org/sqlite"
 )
@@ -174,7 +177,7 @@ func TestAdminJobsCreateAndList(t *testing.T) {
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
 
-	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	server := NewServer(store, Config{DisableAdminMFA: true, SessionTTL: time.Hour, CookieSecure: false, JobSecrets: jobTestKey(t)})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
 
@@ -190,7 +193,22 @@ func TestAdminJobsCreateAndList(t *testing.T) {
 	decodeBody(t, loginResp, &loginBody)
 	csrfToken, _ := loginBody["csrf_token"].(string)
 
-	createReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/admin/jobs", bytes.NewReader([]byte(`{"action":"rotate_sftp_password","input":{"tenant":"client1"}}`)))
+	missingTenant, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/admin/jobs", bytes.NewReader([]byte(`{"action":"rotate_sftp_password","input":{"tenant_linux_user":"client1"}}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	missingTenant.Header.Set("Content-Type", "application/json")
+	missingTenant.Header.Set("X-CSRF-Token", csrfToken)
+	rejected, err := client.Do(missingTenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejected.Body.Close()
+	if rejected.StatusCode != http.StatusBadRequest {
+		t.Fatalf("missing tenant status = %d", rejected.StatusCode)
+	}
+
+	createReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/admin/jobs", bytes.NewReader([]byte(`{"action":"rotate_sftp_password","tenant_id":1,"input":{"tenant_linux_user":"client1","PaSSword_hash":"enc:v1:fake","nested":[{"API_TOKEN":"private-value"},{"privateKey":{"value":"nested-secret"}}],"count":9007199254740993}}`)))
 	if err != nil {
 		t.Fatalf("create request: %v", err)
 	}
@@ -206,15 +224,58 @@ func TestAdminJobsCreateAndList(t *testing.T) {
 		t.Fatalf("expected 202, got %d body=%s", createResp.StatusCode, string(raw))
 	}
 
+	var created repository.Job
+	decodeBody(t, createResp, &created)
+	checkRedacted := func(job repository.Job) {
+		t.Helper()
+		for _, value := range []string{"enc:v1:", "private-value", "nested-secret"} {
+			if strings.Contains(job.Payload, value) {
+				t.Fatal("job response exposed a secret")
+			}
+		}
+		if strings.Count(job.Payload, "[redacted]") != 3 || !strings.Contains(job.Payload, "9007199254740993") {
+			t.Fatalf("unexpected redacted job payload: %s", job.Payload)
+		}
+	}
+	checkRedacted(created)
+	stored, err := store.Jobs().ByID(context.Background(), created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(stored.Payload, "enc:v1:") != 3 {
+		t.Fatal("expected three sealed fields")
+	}
+	for _, value := range []string{"enc:v1:fake", "private-value", "nested-secret"} {
+		if strings.Contains(stored.Payload, value) {
+			t.Fatal("store contains plaintext")
+		}
+	}
+	// Historical errors may contain an agent echo.
+	if _, err := db.Exec("UPDATE jobs SET error = ? WHERE id = ?", "agent echoed private-value", created.ID); err != nil {
+		t.Fatal(err)
+	}
+	detailResp := get(t, client, ts.URL+"/api/admin/jobs/"+strconv.FormatInt(created.ID, 10))
+	if detailResp.StatusCode != http.StatusOK {
+		t.Fatalf("detail status: %d", detailResp.StatusCode)
+	}
+	var detail repository.Job
+	decodeBody(t, detailResp, &detail)
+	checkRedacted(detail)
+	if detail.Error == nil || *detail.Error != "[redacted]" {
+		t.Fatal("detail exposed an agent echo")
+	}
 	listResp := get(t, client, ts.URL+"/api/admin/jobs")
 	if listResp.StatusCode != http.StatusOK {
-		t.Fatalf("expected list jobs 200, got %d", listResp.StatusCode)
+		t.Fatalf("list status: %d", listResp.StatusCode)
 	}
-	var listBody map[string]any
-	decodeBody(t, listResp, &listBody)
-	jobsValue, ok := listBody["jobs"].([]any)
-	if !ok || len(jobsValue) == 0 {
-		t.Fatalf("expected at least one job in response, got %#v", listBody)
+	var list struct{ Jobs []repository.Job }
+	decodeBody(t, listResp, &list)
+	if len(list.Jobs) != 1 {
+		t.Fatalf("expected one job, got %d", len(list.Jobs))
+	}
+	checkRedacted(list.Jobs[0])
+	if list.Jobs[0].Error == nil || *list.Jobs[0].Error != "[redacted]" {
+		t.Fatal("list exposed an agent echo")
 	}
 }
 
@@ -266,7 +327,7 @@ func TestSFTPPasswordAuthToggleQueuesJobWhenKeyExists(t *testing.T) {
 	seedAuthFixture(t, db)
 	execSQL(t, db, `INSERT INTO ssh_keys (tenant_id, label, key_body, fingerprint) VALUES (1, 'k1', 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKw test@example', 'SHA256:test')`)
 
-	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false, JobSecrets: jobTestKey(t)})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
 
@@ -349,7 +410,22 @@ func TestSitesAndDomainsLifecycle(t *testing.T) {
 	}
 	siteID := mustMapInt64(t, siteBody, "id", "ID")
 
-	createDomainReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/sites/"+strconv.FormatInt(siteID, 10)+"/domains", bytes.NewReader([]byte(`{"hostname":"example.test"}`)))
+	invalidDomainReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/sites/"+strconv.FormatInt(siteID, 10)+"/domains", bytes.NewReader([]byte(`{"hostname":"example.test\ninvalid"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalidDomainReq.Header.Set("Content-Type", "application/json")
+	invalidDomainReq.Header.Set("X-CSRF-Token", csrfToken)
+	invalidDomainResp, err := client.Do(invalidDomainReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalidDomainResp.Body.Close()
+	if invalidDomainResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid domain, got %d", invalidDomainResp.StatusCode)
+	}
+
+	createDomainReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/sites/"+strconv.FormatInt(siteID, 10)+"/domains", bytes.NewReader([]byte(`{"hostname":"Example.TEST"}`)))
 	createDomainReq.Header.Set("Content-Type", "application/json")
 	createDomainReq.Header.Set("X-CSRF-Token", csrfToken)
 	createDomainResp, err := client.Do(createDomainReq)
@@ -490,7 +566,7 @@ func TestAdminCreateTenant(t *testing.T) {
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
 
-	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	server := NewServer(store, Config{DisableAdminMFA: true, SessionTTL: time.Hour, CookieSecure: false})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
 
@@ -570,7 +646,7 @@ func TestFeatureToggleCRUD(t *testing.T) {
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
 
-	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	server := NewServer(store, Config{DisableAdminMFA: true, SessionTTL: time.Hour, CookieSecure: false})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
 
@@ -620,7 +696,7 @@ func TestImpersonationStartStop(t *testing.T) {
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
 
-	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	server := NewServer(store, Config{DisableAdminMFA: true, SessionTTL: time.Hour, CookieSecure: false})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
 
@@ -700,7 +776,7 @@ func TestAdminAuditLogs(t *testing.T) {
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
 
-	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	server := NewServer(store, Config{DisableAdminMFA: true, SessionTTL: time.Hour, CookieSecure: false})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
 
@@ -761,7 +837,7 @@ func TestMailcowDomainAndMailboxCRUD(t *testing.T) {
 	// Enable mailcow feature for tenant 1
 	execSQL(t, db, `INSERT INTO feature_toggles (tenant_id, feature_name, enabled) VALUES (1, 'mailcow', 1)`)
 
-	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false, JobSecrets: jobTestKey(t)})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
 
@@ -778,7 +854,22 @@ func TestMailcowDomainAndMailboxCRUD(t *testing.T) {
 	csrfToken, _ := loginBody["csrf_token"].(string)
 
 	// Create mailcow domain
-	createDomainReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/mailcow/domains", bytes.NewReader([]byte(`{"domain_name":"test.example.com"}`)))
+	invalidDomainReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/mailcow/domains", bytes.NewReader([]byte(`{"domain_name":"example.test\ninvalid"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalidDomainReq.Header.Set("Content-Type", "application/json")
+	invalidDomainReq.Header.Set("X-CSRF-Token", csrfToken)
+	invalidDomainResp, err := client.Do(invalidDomainReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalidDomainResp.Body.Close()
+	if invalidDomainResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid domain, got %d", invalidDomainResp.StatusCode)
+	}
+
+	createDomainReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/mailcow/domains", bytes.NewReader([]byte(`{"domain_name":"Test.Example.COM"}`)))
 	createDomainReq.Header.Set("Content-Type", "application/json")
 	createDomainReq.Header.Set("X-CSRF-Token", csrfToken)
 	createDomainResp, err := client.Do(createDomainReq)
@@ -822,6 +913,18 @@ func TestMailcowDomainAndMailboxCRUD(t *testing.T) {
 	if createMbResp.StatusCode != http.StatusAccepted {
 		raw, _ := io.ReadAll(createMbResp.Body)
 		t.Fatalf("expected 202, got %d body=%s", createMbResp.StatusCode, string(raw))
+	}
+
+	var mailboxJob struct {
+		JobID int64 `json:"job_id"`
+	}
+	decodeBody(t, createMbResp, &mailboxJob)
+	queued, err := store.Jobs().ByID(context.Background(), mailboxJob.JobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(queued.Payload, "securepass123") || !strings.Contains(queued.Payload, `"password":"enc:v1:`) {
+		t.Fatal("mailbox job did not persist an encrypted password")
 	}
 
 	// List mailboxes
@@ -916,6 +1019,20 @@ func TestClientPasswordChange(t *testing.T) {
 	decodeBody(t, loginResp, &loginBody)
 	csrfToken, _ := loginBody["csrf_token"].(string)
 
+	// An authenticated client may still have a legacy hash when changing passwords.
+	execSQL(t, db, "UPDATE users SET password_hash = ? WHERE username = 'client1'", testLegacyClientHash)
+	badRequest := httptest.NewRequest(http.MethodPost, "/api/me/password", strings.NewReader(
+		`{"current_password":"wrong","new_password":"new-secure-pass-123"}`))
+	badRequest.Header.Set("X-CSRF-Token", csrfToken)
+	for _, cookie := range loginResp.Cookies() {
+		badRequest.AddCookie(cookie)
+	}
+	denied := httptest.NewRecorder()
+	server.Handler().ServeHTTP(denied, badRequest)
+	if denied.Code != http.StatusUnauthorized {
+		t.Fatalf("password change accepted wrong current password: %d", denied.Code)
+	}
+
 	// Change password
 	changeReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/me/password", bytes.NewReader([]byte(`{"current_password":"secret-client1","new_password":"new-secure-pass-123"}`)))
 	changeReq.Header.Set("Content-Type", "application/json")
@@ -928,6 +1045,14 @@ func TestClientPasswordChange(t *testing.T) {
 	if changeResp.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(changeResp.Body)
 		t.Fatalf("expected 200, got %d body=%s", changeResp.StatusCode, string(raw))
+	}
+
+	user, err := store.Users().ByUsername(t.Context(), "client1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, rehash := auth.VerifyPassword(user.PasswordHash, "new-secure-pass-123"); !ok || rehash {
+		t.Fatalf("changed password verification = %t, %t", ok, rehash)
 	}
 
 	// Verify new password works
@@ -948,7 +1073,7 @@ func TestAdminPasswordResetFlow(t *testing.T) {
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
 
-	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	server := NewServer(store, Config{DisableAdminMFA: true, SessionTTL: time.Hour, CookieSecure: false})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
 
@@ -1014,7 +1139,7 @@ func TestTenantSuspension(t *testing.T) {
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
 
-	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
+	server := NewServer(store, Config{DisableAdminMFA: true, SessionTTL: time.Hour, CookieSecure: false})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
 
@@ -1439,4 +1564,13 @@ func mustMapInt64(t *testing.T, src map[string]any, keys ...string) int64 {
 	}
 	t.Fatalf("missing int64 key from map, keys=%v map=%#v", keys, src)
 	return 0
+}
+
+func jobTestKey(t *testing.T) *secretbox.Box {
+	t.Helper()
+	key, err := secretbox.ParseKey(strings.Repeat("ab", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
 }

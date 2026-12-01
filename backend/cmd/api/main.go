@@ -9,13 +9,14 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
 	"github.com/emanuele/hostkit/backend/internal/api"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
+	"github.com/emanuele/hostkit/backend/internal/secretbox"
+	"github.com/emanuele/hostkit/backend/internal/storage"
 	"github.com/emanuele/hostkit/backend/internal/storage/postgres"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/emanuele/hostkit/backend/internal/storage/sqlite"
@@ -26,8 +27,14 @@ import (
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 
+	secrets, err := secretbox.FromEnv(slog.Default())
+	if err != nil {
+		slog.Error("job encryption setup failed", "error", err)
+		os.Exit(1)
+	}
+
 	addr := envOrDefault("API_ADDR", ":8080")
-	dbPath := envOrDefault("DB_DSN", "./hostkit.db")
+	dbPath := storage.DSN()
 	backupDir := envOrDefault("BACKUP_DIR", "/var/backups/hostkit")
 	agentURL := envOrDefault("AGENT_URL", "http://localhost:8081")
 
@@ -39,10 +46,7 @@ func main() {
 	}
 
 	var store repository.Store
-	dbDriver := "sqlite"
-	if strings.HasPrefix(dbPath, "postgres://") || strings.HasPrefix(dbPath, "postgresql://") {
-		dbDriver = "postgres"
-	}
+	dbDriver := storage.Driver(dbPath)
 	db, err := sql.Open(dbDriver, dbPath)
 	if err != nil {
 		slog.Error("open database", "driver", dbDriver, "error", err)
@@ -61,8 +65,13 @@ func main() {
 		store = sqlite.NewStore(db)
 	}
 
+	if err := jobs.BackfillSecrets(context.Background(), db, dbDriver, secrets); err != nil {
+		slog.Error("upgrade legacy job secrets failed", "error", err)
+		os.Exit(1)
+	}
+
 	// Validate agent reachability at startup (warn, don't block)
-	agentClient := agentclient.New(agentURL, envOrDefault("AGENT_SHARED_TOKEN", "dev-agent-token"))
+	agentClient := agentclient.New(agentURL, os.Getenv("AGENT_SHARED_TOKEN"))
 	if resp, err := http.Get(agentURL + "/healthz"); err != nil {
 		slog.Warn("agent not reachable at startup", "url", agentURL, "error", err)
 	} else {
@@ -75,6 +84,7 @@ func main() {
 	}
 
 	srv := api.NewServer(store, api.Config{
+		JobSecrets:          secrets,
 		SessionTTL:          24 * time.Hour,
 		CookieSecure:        os.Getenv("COOKIE_INSECURE") == "",
 		TOTPIssuer:          envOrDefault("TOTP_ISSUER", "HostKit"),
@@ -84,7 +94,7 @@ func main() {
 	})
 	srv.SetDBPinger(db)
 
-	worker := jobs.NewWorker(store, agentClient, slog.Default())
+	worker := jobs.NewWorker(store, agentClient, slog.Default(), secrets)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go worker.Start(ctx, 2*time.Second)

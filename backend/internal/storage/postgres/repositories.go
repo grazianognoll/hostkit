@@ -18,6 +18,16 @@ func (r *userRepo) Update(ctx context.Context, u repository.User) (repository.Us
 	row := r.db.QueryRowContext(ctx, `UPDATE users SET tenant_id=$1,role=$2,username=$3,password_hash=$4,status=$5,updated_at=NOW() WHERE id=$6 RETURNING id,tenant_id,role,username,password_hash,status,created_at,updated_at`, u.TenantID, u.Role, u.Username, u.PasswordHash, u.Status, u.ID)
 	return scanUser(row)
 }
+func (r *userRepo) UpdatePasswordHash(ctx context.Context, userID int64, previousHash, newHash string) (bool, error) {
+	result, err := r.db.ExecContext(ctx, `UPDATE users SET password_hash = $1, updated_at = NOW()
+ WHERE id = $2 AND password_hash = $3`, newHash, userID, previousHash)
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count == 1, err
+}
+
 func (r *userRepo) ByID(ctx context.Context, id int64) (repository.User, error) {
 	row := r.db.QueryRowContext(ctx, `SELECT id,tenant_id,role,username,password_hash,status,created_at,updated_at FROM users WHERE id=$1`, id)
 	return scanUser(row)
@@ -158,6 +168,31 @@ func (r *authFactorRepo) ListByUserID(ctx context.Context, userID int64) ([]repo
 	}
 	return out, rows.Err()
 }
+func (r *authFactorRepo) EnableFirstTOTP(ctx context.Context, userID, factorID int64) (bool, error) {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	// Serialize bootstrap attempts for this user, then check factors in a fresh statement.
+	var lockedID int64
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID).Scan(&lockedID); err != nil {
+		return false, err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE auth_factors SET enabled = TRUE, updated_at = NOW()
+ WHERE id = $1 AND user_id = $2 AND type = 'totp'
+ AND NOT EXISTS (SELECT 1 FROM auth_factors WHERE user_id = $2 AND enabled AND type IN ('totp', 'webauthn'))`,
+		factorID, userID)
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return count == 1, tx.Commit()
+}
+
 func (r *authFactorRepo) SetEnabled(ctx context.Context, id int64, enabled bool) error {
 	_, err := r.db.ExecContext(ctx, `UPDATE auth_factors SET enabled=$1,updated_at=NOW() WHERE id=$2`, enabled, id)
 	return err
@@ -442,8 +477,8 @@ func (r *jobRepo) ClaimNextPending(ctx context.Context) (repository.Job, error) 
 	j.StartedAt = &now
 	return j, nil
 }
-func (r *jobRepo) UpdateStatus(ctx context.Context, id int64, status repository.JobStatus, errMsg *string) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE jobs SET status=$1,error=$2,finished_at=CASE WHEN $1 IN ('succeeded','failed') THEN NOW() ELSE finished_at END,updated_at=NOW() WHERE id=$3`, status, errMsg, id)
+func (r *jobRepo) Finish(ctx context.Context, id int64, status repository.JobStatus, payload string, errMsg *string) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE jobs SET status=$1,payload=$2,error=$3,finished_at=NOW(),updated_at=NOW() WHERE id=$4`, status, payload, errMsg, id)
 	return err
 }
 func (r *jobRepo) MarkRetry(ctx context.Context, id int64, attempt int, delay time.Duration, errMsg *string) error {
@@ -727,7 +762,14 @@ func (r *recoveryCodeRepo) ListUnusedByUserID(ctx context.Context, userID int64)
 	return out, rows.Err()
 }
 func (r *recoveryCodeRepo) MarkUsed(ctx context.Context, id int64) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE recovery_codes SET used=TRUE WHERE id=$1`, id)
+	result, err := r.db.ExecContext(ctx, `UPDATE recovery_codes SET used = TRUE WHERE id = $1 AND NOT used`, id)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err == nil && count == 0 {
+		return sql.ErrNoRows
+	}
 	return err
 }
 func (r *recoveryCodeRepo) DeleteByUserID(ctx context.Context, userID int64) error {
@@ -742,6 +784,12 @@ func (r *managedDatabaseRepo) Create(ctx context.Context, d repository.ManagedDa
 	err := row.Scan(&out.ID, &out.TenantID, &out.DBName, &out.SizeLimitMB, &out.Status, &out.CreatedAt, &out.UpdatedAt)
 	return out, err
 }
+func (r *managedDatabaseRepo) TenantIDByName(ctx context.Context, name string) (int64, error) {
+	var tenantID int64
+	err := r.db.QueryRowContext(ctx, `SELECT tenant_id FROM managed_databases WHERE db_name=$1`, name).Scan(&tenantID)
+	return tenantID, err
+}
+
 func (r *managedDatabaseRepo) ByID(ctx context.Context, id int64) (repository.ManagedDatabase, error) {
 	var d repository.ManagedDatabase
 	row := r.db.QueryRowContext(ctx, `SELECT id,tenant_id,db_name,size_limit_mb,status,created_at,updated_at FROM managed_databases WHERE id=$1`, id)
@@ -783,6 +831,12 @@ func (r *managedDatabaseUserRepo) Create(ctx context.Context, u repository.Manag
 	err := row.Scan(&out.ID, &out.TenantID, &out.Username, &out.Status, &out.CreatedAt, &out.UpdatedAt)
 	return out, err
 }
+func (r *managedDatabaseUserRepo) TenantIDByName(ctx context.Context, name string) (int64, error) {
+	var tenantID int64
+	err := r.db.QueryRowContext(ctx, `SELECT tenant_id FROM managed_database_users WHERE username=$1`, name).Scan(&tenantID)
+	return tenantID, err
+}
+
 func (r *managedDatabaseUserRepo) ByID(ctx context.Context, id int64) (repository.ManagedDatabaseUser, error) {
 	var u repository.ManagedDatabaseUser
 	row := r.db.QueryRowContext(ctx, `SELECT id,tenant_id,username,status,created_at,updated_at FROM managed_database_users WHERE id=$1`, id)

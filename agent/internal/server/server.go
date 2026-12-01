@@ -1,7 +1,10 @@
 package server
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -11,14 +14,16 @@ import (
 )
 
 type Server struct {
-	registry    actions.Registry
-	executor    *actions.Executor
-	sharedToken string
+	registry        actions.Registry
+	executor        *actions.Executor
+	sharedToken     [sha256.Size]byte
+	tokenConfigured bool
+	signatures      *requestVerifier
 }
 
 type executeRequest struct {
 	Action  string          `json:"action"`
-	JobID   int64           `json:"job_id"`
+	Tenant  string          `json:"tenant"`
 	Payload json.RawMessage `json:"payload"`
 }
 
@@ -40,9 +45,11 @@ func New(registry actions.Registry, sharedToken string) *Server {
 		}
 	}
 	return &Server{
-		registry:    registry,
-		executor:    actions.NewExecutor(registry, clientsRoot, mc),
-		sharedToken: sharedToken,
+		registry:        registry,
+		executor:        actions.NewExecutor(registry, clientsRoot, mc),
+		sharedToken:     sha256.Sum256([]byte(sharedToken)),
+		tokenConfigured: sharedToken != "",
+		signatures:      newRequestVerifier(sharedToken),
 	}
 }
 
@@ -84,8 +91,17 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	if !s.signatures.verify(r.Header, body) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or replayed request signature"})
+		return
+	}
 	var req executeRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.Unmarshal(body, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
@@ -94,7 +110,7 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	output, err := s.executor.Execute(req.Action, req.Payload)
+	output, err := s.executor.Execute(req.Action, req.Tenant, req.Payload)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -107,8 +123,8 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) isAuthorized(r *http.Request) bool {
-	token := strings.TrimSpace(r.Header.Get("X-Agent-Token"))
-	return token != "" && token == s.sharedToken
+	digest := sha256.Sum256([]byte(r.Header.Get("X-Agent-Token")))
+	return subtle.ConstantTimeCompare(digest[:], s.sharedToken[:]) == 1 && s.tokenConfigured
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

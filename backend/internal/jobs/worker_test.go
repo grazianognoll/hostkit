@@ -7,10 +7,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/emanuele/hostkit/backend/internal/storage/sqlite"
 	_ "modernc.org/sqlite"
@@ -23,10 +25,17 @@ func TestWorkerProcessesSuccess(t *testing.T) {
 	seedJobsSchema(t, db)
 	seedJobActor(t, db, 1)
 	store := sqlite.NewStore(db)
+	tenantID := int64(1)
 
 	agentSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Agent-Token") != "token" {
 			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var request agentclient.ExecuteRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Tenant != "client1" {
+			t.Errorf("wrong signed tenant: %q (%v)", request.Tenant, err)
+			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -36,11 +45,12 @@ func TestWorkerProcessesSuccess(t *testing.T) {
 
 	payload, _ := json.Marshal(JobPayload{
 		Action: "rotate_sftp_password",
-		Input:  json.RawMessage(`{"tenant":"client1"}`),
+		Input:  json.RawMessage(`{"tenant_linux_user":"client1"}`),
 	})
 	job, err := store.Jobs().Create(context.Background(), repository.Job{
 		Type:        "agent_action",
 		ActorID:     1,
+		TenantID:    &tenantID,
 		Payload:     string(payload),
 		Status:      repository.JobPending,
 		MaxAttempts: 3,
@@ -49,7 +59,7 @@ func TestWorkerProcessesSuccess(t *testing.T) {
 		t.Fatalf("create job: %v", err)
 	}
 
-	worker := NewWorker(store, agentclient.New(agentSrv.URL, "token"), slog.Default())
+	worker := NewWorker(store, agentclient.New(agentSrv.URL, "token"), slog.Default(), nil)
 	if err := worker.ProcessOnce(context.Background()); err != nil {
 		t.Fatalf("process once: %v", err)
 	}
@@ -70,6 +80,7 @@ func TestWorkerRetriesOnFailure(t *testing.T) {
 	seedJobsSchema(t, db)
 	seedJobActor(t, db, 1)
 	store := sqlite.NewStore(db)
+	tenantID := int64(1)
 
 	agentSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
@@ -84,6 +95,7 @@ func TestWorkerRetriesOnFailure(t *testing.T) {
 	job, err := store.Jobs().Create(context.Background(), repository.Job{
 		Type:        "agent_action",
 		ActorID:     1,
+		TenantID:    &tenantID,
 		Payload:     string(payload),
 		Status:      repository.JobPending,
 		MaxAttempts: 2,
@@ -92,7 +104,7 @@ func TestWorkerRetriesOnFailure(t *testing.T) {
 		t.Fatalf("create job: %v", err)
 	}
 
-	worker := NewWorker(store, agentclient.New(agentSrv.URL, "token"), slog.Default())
+	worker := NewWorker(store, agentclient.New(agentSrv.URL, "token"), slog.Default(), nil)
 	if err := worker.ProcessOnce(context.Background()); err != nil {
 		t.Fatalf("process once: %v", err)
 	}
@@ -136,6 +148,8 @@ func mustOpenDB(t *testing.T) *sql.DB {
 func seedJobsSchema(t *testing.T, db *sql.DB) {
 	t.Helper()
 	queries := []string{
+		`CREATE TABLE tenants (id INTEGER PRIMARY KEY, client_name TEXT, linux_user TEXT, base_path TEXT, status TEXT, agent_id INTEGER, created_at DATETIME, updated_at DATETIME)`,
+		`INSERT INTO tenants VALUES (1, 'client-name', 'client1', '/srv/clients/client1', 'active', NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
 		`CREATE TABLE users (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			tenant_id INTEGER NULL,
@@ -175,4 +189,219 @@ func seedJobActor(t *testing.T, db *sql.DB, userID int64) {
 	if _, err := db.Exec(`INSERT INTO users (id, role, username, password_hash, status) VALUES (?, 'admin', 'admin', 'x', 'active')`, userID); err != nil {
 		t.Fatalf("seed actor: %v", err)
 	}
+}
+
+func TestScopeJobChecksTenantResources(t *testing.T) {
+	db := mustOpenDB(t)
+	seedJobsSchema(t, db)
+	if _, err := db.Exec(`CREATE TABLE mailcow_domains (
+  id INTEGER, tenant_id INTEGER, domain_name TEXT, mailcow_active BOOLEAN, max_mailboxes INTEGER,
+  max_aliases INTEGER, quota_mb INTEGER, created_at DATETIME, updated_at DATETIME
+ );
+ INSERT INTO mailcow_domains VALUES (1, 1, 'example.test', true, 10, 10, 100, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+ (2, 2, 'other.test', true, 10, 10, 100, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+ CREATE TABLE managed_databases (tenant_id INTEGER, db_name TEXT);
+ INSERT INTO managed_databases VALUES (1, 'client_name_db'), (2, 'client_name_other_db');
+ CREATE TABLE managed_database_users (tenant_id INTEGER, username TEXT);
+ INSERT INTO managed_database_users VALUES (1, 'client_name_user'), (2, 'client_name_other_user');
+ CREATE TABLE sites (id INTEGER, tenant_id INTEGER, name TEXT, path TEXT, metadata TEXT, created_at DATETIME, updated_at DATETIME);
+ INSERT INTO sites VALUES (1, 1, 'owned', '/srv/clients/client1', '{}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+ CREATE TABLE domains (id INTEGER, site_id INTEGER, hostname TEXT, dns_status TEXT, active INTEGER, created_at DATETIME, updated_at DATETIME);
+ INSERT INTO domains VALUES (1, 1, 'example.test', 'unchecked', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);`); err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(sqlite.NewStore(db), nil, slog.Default(), nil)
+	tenantID := int64(1)
+	for _, tc := range []struct {
+		name, action, input, deletedDomain, want string
+		tenant                                   *int64
+	}{
+		{"tenant identity", "rotate_sftp_password", `{"tenant_linux_user":"forged"}`, "", "client1", &tenantID},
+		{"mysql client name", "mysql_create_user", `{"username":"client_name_user"}`, "", "client-name", &tenantID},
+		{"overlapping database prefix", "mysql_drop_database", `{"db_name":"client_name_other_db"}`, "", "", &tenantID},
+		{"overlapping user prefix", "mysql_grant", `{"db_name":"client_name_db","username":"client_name_other_user"}`, "", "", &tenantID},
+		{"owned grant", "mysql_grant", `{"db_name":"client_name_db","username":"client_name_user"}`, "", "client-name", &tenantID},
+		{"legacy drop with deleted record", "mysql_drop_database", `{"db_name":"client_name_deleted_db"}`, "", "client-name", &tenantID},
+		{"owned routing domain", "update_domain_routing", `{"domains":["example.test"]}`, "", "client1", &tenantID},
+		{"unowned routing domain", "update_domain_routing", `{"domains":["other.test"]}`, "", "", &tenantID},
+		{"missing tenant", "rotate_sftp_password", `{}`, "", "", nil},
+		{"legacy mailbox", "mailcow_delete_mailbox", `{"mailbox":"a@example.test"}`, "", "client1", &tenantID},
+		{"unowned legacy mailbox", "mailcow_delete_mailbox", `{"mailbox":"a@other.test"}`, "", "", &tenantID},
+		{"owned mailbox", "mailcow_edit_mailbox", `{"domain":"example.test","mailbox":"a@example.test"}`, "", "client1", &tenantID},
+		{"unowned mailbox", "mailcow_edit_mailbox", `{"domain":"other.test","mailbox":"a@other.test"}`, "", "", &tenantID},
+		{"authorized deletion", "mailcow_delete_domain", `{"domain":"removed.test"}`, "removed.test", "client1", &tenantID},
+		{"unasserted deletion", "mailcow_delete_domain", `{"domain":"removed.test"}`, "", "", &tenantID},
+		{"reassigned domain", "mailcow_delete_domain", `{"domain":"other.test"}`, "other.test", "", &tenantID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := JobPayload{Action: tc.action, Input: json.RawMessage(tc.input), MailDomainToDelete: tc.deletedDomain}
+			_, tenant, err := worker.scopeJob(context.Background(), repository.Job{TenantID: tc.tenant}, &payload)
+			if tenant != tc.want || (err == nil) != (tc.want != "") {
+				t.Fatalf("tenant = %q, error = %v, want %q", tenant, err, tc.want)
+			}
+			if tc.name == "legacy mailbox" && string(payload.Input) != `{"domain":"example.test","mailbox":"a@example.test"}` {
+				t.Fatalf("legacy scope = %s", payload.Input)
+			}
+		})
+	}
+}
+
+func TestWorkerSecretLifecycle(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status repository.JobStatus
+	}{
+		{"success", repository.JobSucceeded},
+		{"permanent failure after retry", repository.JobFailed},
+		{"wrong tenant ciphertext", repository.JobFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			db := mustOpenDB(t)
+			seedJobsSchema(t, db)
+			seedJobActor(t, db, 1)
+			store := sqlite.NewStore(db)
+			key := testSecretKey(t)
+			tenantID := int64(1)
+
+			const secret = `bad'\password"`
+			raw, err := json.Marshal(map[string]string{"password_hash": secret})
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload := JobPayload{Action: "rotate_sftp_password", Input: raw}
+			aadTenant := tenantID
+			if tc.name == "wrong tenant ciphertext" {
+				aadTenant++
+			}
+			if err := payload.SealSecrets(key, &aadTenant); err != nil {
+				t.Fatal(err)
+			}
+			sealed, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			job, err := store.Jobs().Create(ctx, repository.Job{
+				Type: "agent_action", ActorID: 1, TenantID: &tenantID,
+				Status: repository.JobPending, Payload: string(sealed), MaxAttempts: 2,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.name == "wrong tenant ciphertext" {
+					t.Error("dispatched ciphertext bound to the wrong tenant")
+				}
+				var request agentclient.ExecuteRequest
+				var input map[string]string
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					t.Error(err)
+				}
+				if err := json.Unmarshal(request.Payload, &input); err != nil || input["password_hash"] != secret {
+					t.Error("agent did not receive original password hash")
+				}
+				if tc.status == repository.JobFailed {
+					w.WriteHeader(http.StatusBadRequest)
+				}
+				_ = json.NewEncoder(w).Encode(map[string]string{"output": secret, "error": secret})
+			}))
+			defer agent.Close()
+			worker := NewWorker(store, agentclient.New(agent.URL, "token"), slog.Default(), key)
+			if err := worker.ProcessOnce(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "permanent failure after retry" {
+				retry, err := store.Jobs().ByID(ctx, job.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if retry.Status != repository.JobPending || retry.Payload != job.Payload || retry.Error == nil || *retry.Error != "agent error (400)" {
+					t.Fatal("retry must preserve ciphertext and discard the agent error body")
+				}
+				if _, err := db.Exec("UPDATE jobs SET next_run_at = CURRENT_TIMESTAMP WHERE id = ?", job.ID); err != nil {
+					t.Fatal(err)
+				}
+				if err := worker.ProcessOnce(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			final, err := store.Jobs().ByID(ctx, job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if final.Status != tc.status || final.FinishedAt == nil || !strings.Contains(final.Payload, `"password_hash":"[redacted]"`) || strings.Contains(final.Payload, "enc:v1:") {
+				t.Fatal("terminal job did not scrub its payload")
+			}
+			wantDetail := `{"result":"[redacted]"}`
+			if tc.name == "permanent failure after retry" {
+				wantDetail = "agent error (400)"
+			}
+			if tc.name == "wrong tenant ciphertext" {
+				wantDetail = "unable to decrypt job payload"
+			}
+			if final.Error == nil || *final.Error != wantDetail {
+				t.Fatal("unexpected stored result or error")
+			}
+		})
+	}
+}
+
+func TestBackfillSecrets(t *testing.T) {
+	ctx := context.Background()
+	db := mustOpenDB(t)
+	seedJobsSchema(t, db)
+	seedJobActor(t, db, 1)
+	store := sqlite.NewStore(db)
+	key := testSecretKey(t)
+	tenantID := int64(1)
+	legacyError := "agent echoed old-password"
+	for _, status := range []repository.JobStatus{repository.JobPending, repository.JobFailed, repository.JobSucceeded} {
+		job, err := store.Jobs().Create(ctx, repository.Job{
+			Type: "agent_action", ActorID: 1, TenantID: &tenantID, Status: status,
+			Payload: `{"action":"mysql_create_user","input":{"password":"old-password"}}`,
+			Error:   &legacyError,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := BackfillSecrets(ctx, db, "sqlite", key); err != nil {
+			t.Fatal(err)
+		}
+		upgraded, err := store.Jobs().ByID(ctx, job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if upgraded.Error != nil || strings.Contains(upgraded.Payload, "old-password") || upgraded.Status != status {
+			t.Fatal("legacy job upgrade retained plaintext or changed status")
+		}
+		if status == repository.JobPending {
+			var payload JobPayload
+			if err := json.Unmarshal([]byte(upgraded.Payload), &payload); err != nil {
+				t.Fatal(err)
+			}
+			raw, sensitive, err := payload.openSecrets(key, &tenantID)
+			if err != nil || !sensitive || string(raw) != `{"password":"old-password"}` {
+				t.Fatal("legacy pending job lost its password")
+			}
+		} else if !strings.Contains(upgraded.Payload, `"password":"[redacted]"`) {
+			t.Fatal("legacy terminal job was not scrubbed")
+		}
+		if err := BackfillSecrets(ctx, db, "sqlite", key); err != nil {
+			t.Fatal(err)
+		}
+		reloaded, err := store.Jobs().ByID(ctx, job.ID)
+		if err != nil || reloaded.Payload != upgraded.Payload {
+			t.Fatal("legacy upgrade must be idempotent")
+		}
+	}
+}
+
+func testSecretKey(t *testing.T) *secretbox.Box {
+	t.Helper()
+	key, err := secretbox.ParseKey(strings.Repeat("ab", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
 }

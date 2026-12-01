@@ -1,51 +1,82 @@
 package server
 
 import (
-	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/emanuele/hostkit/agent/internal/actions"
 )
 
-func TestExecuteRequiresToken(t *testing.T) {
-	t.Parallel()
-	srv := New(actions.NewRegistry(), "secret")
-	ts := httptest.NewServer(srv.Handler())
-	t.Cleanup(ts.Close)
+func TestExecuteAuthenticationAndScope(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CLIENTS_ROOT", root)
+	t.Setenv("AGENT_SIGNING_KEY", "independent-signing-key")
+	const token = "shared-token"
+	handler := New(actions.NewRegistry(), token).Handler()
 
-	req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/execute", bytes.NewReader([]byte(`{"action":"create_linux_user","job_id":1,"payload":{}}`)))
-	if err != nil {
-		t.Fatalf("new request: %v", err)
+	const valid = `{"action":"create_linux_user","tenant":"alice","job_id":1,"payload":{"tenant_linux_user":"alice"}}`
+	const mismatch = `{"action":"create_linux_user","tenant":"alice","payload":{"tenant_linux_user":"bob"}}`
+	const traversal = `{"action":"create_linux_user","tenant":"../bob","payload":{"tenant_linux_user":"../bob"}}`
+	const noTenant = `{"action":"create_linux_user","payload":{"tenant_linux_user":"bob"}}`
+	const unknown = `{"action":"unknown","tenant":"alice","payload":{}}`
+	for i, tc := range []struct {
+		name, credential, key, body, signedBody string
+		age                                     time.Duration
+		want                                    int
+	}{
+		{"missing token", "", "independent-signing-key", valid, valid, 0, 401},
+		{"wrong token", "shared-toke", "independent-signing-key", valid, valid, 0, 401},
+		{"bad signature", token, token, valid, valid, 0, 401},
+		{"tampered tenant", token, "independent-signing-key", mismatch, valid, 0, 401},
+		{"stale", token, "independent-signing-key", valid, valid, -2 * time.Minute, 401},
+		{"future", token, "independent-signing-key", valid, valid, 2 * time.Minute, 401},
+		{"wrong tenant", token, "independent-signing-key", mismatch, mismatch, 0, 400},
+		{"traversal", token, "independent-signing-key", traversal, traversal, 0, 400},
+		{"missing tenant", token, "independent-signing-key", noTenant, noTenant, 0, 400},
+		{"unknown action", token, "independent-signing-key", unknown, unknown, 0, 403},
+		{"valid", token, "independent-signing-key", valid, valid, 0, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := fmt.Sprintf("%032x", i)
+			timestamp := strconv.FormatInt(time.Now().Add(tc.age).Unix(), 10)
+			send := func() *httptest.ResponseRecorder {
+				request := httptest.NewRequest(http.MethodPost, "/v1/execute", strings.NewReader(tc.body))
+				request.Header.Set("X-Agent-Token", tc.credential)
+				request.Header.Set("X-Agent-Timestamp", timestamp)
+				request.Header.Set("X-Agent-Request-ID", id)
+				derive := hmac.New(sha256.New, []byte(tc.key))
+				derive.Write([]byte("hostkit-agent-execute-v1"))
+				mac := hmac.New(sha256.New, derive.Sum(nil))
+				mac.Write([]byte(timestamp + "\n" + id + "\n" + tc.signedBody))
+				request.Header.Set("X-Agent-Signature", hex.EncodeToString(mac.Sum(nil)))
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, request)
+				return response
+			}
+			if response := send(); response.Code != tc.want {
+				t.Fatalf("status = %d, want %d, body = %s", response.Code, tc.want, response.Body)
+			}
+			if tc.want == 200 {
+				if response := send(); response.Code != http.StatusUnauthorized {
+					t.Fatalf("replay status = %d", response.Code)
+				}
+			}
+		})
 	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("request failed: %v", err)
+	if _, err := os.Stat(filepath.Join(root, "alice", ".hostkit", "user_created")); err != nil {
+		t.Fatal(err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("expected 401, got %d", resp.StatusCode)
-	}
-}
-
-func TestExecuteSuccess(t *testing.T) {
-	t.Parallel()
-	srv := New(actions.NewRegistry(), "secret")
-	ts := httptest.NewServer(srv.Handler())
-	t.Cleanup(ts.Close)
-
-	req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/execute", bytes.NewReader([]byte(`{"action":"create_linux_user","job_id":1,"payload":{"tenant_linux_user":"testuser"}}`)))
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	req.Header.Set("X-Agent-Token", "secret")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("request failed: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
+	if _, err := os.Stat(filepath.Join(root, "bob")); !os.IsNotExist(err) {
+		t.Fatalf("wrong tenant touched: %v", err)
 	}
 }

@@ -69,8 +69,9 @@ All mutating infrastructure actions must execute as async jobs through the agent
 
 ### 6.1 Authentication and Sessions
 
-- Login with username + password
-- Optional MFA enrollment and verification:
+- Login with username and password using Argon2id. Upgrade verified legacy password hashes during sign-in.
+- Require MFA for admins by default. Admins without an enrolled factor receive a short-lived TOTP enrollment session and must sign in again after enrollment.
+- Support both MFA methods. Enrollment is optional for clients:
   - TOTP (Google Authenticator compatible)
   - WebAuthn passkeys
 - Logout and session invalidation
@@ -92,6 +93,7 @@ All mutating infrastructure actions must execute as async jobs through the agent
   - Show DNS instructions and current verification checks
   - DNS check failures are warning-only and do not block activation
 - Manage email forwarding rules for owned domains
+- Customer hostnames use ASCII DNS labels, including Punycode, with at least two labels and a maximum length of 253 bytes. The API normalizes case and rejects wildcards and trailing dots.
 
 ### 6.3 Admin Features
 
@@ -112,7 +114,8 @@ All mutating infrastructure actions must execute as async jobs through the agent
 ## 7. Infrastructure Integration Requirements
 
 - Client compose updates must preserve valid YAML and only modify managed sections
-- Traefik routing labels must be generated deterministically
+- Traefik routing labels must be generated deterministically from hostnames validated by the API and revalidated by the agent
+- The agent allowlists MySQL database and account names and sends statements to the MySQL client on stdin
 - Operations must be idempotent (safe to retry)
 - Failed operations must return structured errors and avoid partial silent failure
 - Every mutating action creates:
@@ -140,7 +143,9 @@ All mutating infrastructure actions must execute as async jobs through the agent
 - CSRF protection for state-changing requests
 - Login rate limiting + lockout/backoff
 - Strict RBAC and tenant scoping on every endpoint
-- Privileged actions only via agent allowlist
+- Privileged actions only via agent allowlist, with tenant identity from the queued job, HMAC request signing, and replay protection
+- Agent filesystem operations are confined to the tenant root. MySQL names must match the client prefix and Mailcow addresses must match an asserted tenant domain.
+- Local Compose requires operator-supplied database, agent and seed-admin credentials.
 - SFTP password toggle must use explicit account/auth policy (not "empty password" behavior)
 
 ## 10. Data Model (Minimum)
@@ -214,3 +219,11 @@ All mutating infrastructure actions must execute as async jobs through the agent
 - Keep a backup of previous managed config before apply/reload for fast rollback
 - Use structured logs (JSON) for API and agent
 - Prefer small, explicit agent commands over general-purpose script execution
+
+Job credentials are encrypted using `HOSTKIT_SECRET_KEY` before they are queued.
+Configure the same 32-byte hex or base64 key across API instances. Explicit
+`HOSTKIT_DEV_MODE=1` allows an ephemeral key for local runs. Pending credentials
+encrypted with that key cannot be recovered after restart. Stop older API and
+worker instances before upgrading so startup can encrypt legacy queued secrets
+and scrub historical terminal rows. Job responses redact sensitive payload fields,
+and terminal transitions scrub them from the stored payload.

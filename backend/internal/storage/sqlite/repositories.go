@@ -38,6 +38,16 @@ func (r *userRepository) Update(ctx context.Context, user repository.User) (repo
 	return r.ByID(ctx, user.ID)
 }
 
+func (r *userRepository) UpdatePasswordHash(ctx context.Context, userID int64, previousHash, newHash string) (bool, error) {
+	result, err := r.db.ExecContext(ctx, `UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP
+ WHERE id = ? AND password_hash = ?`, newHash, userID, previousHash)
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count == 1, err
+}
+
 func (r *userRepository) ByID(ctx context.Context, id int64) (repository.User, error) {
 	row := r.db.QueryRowContext(ctx, `
 	SELECT id, tenant_id, role, username, password_hash, status, created_at, updated_at
@@ -222,6 +232,18 @@ func (r *authFactorRepository) ListByUserID(ctx context.Context, userID int64) (
 		out = append(out, factor)
 	}
 	return out, rows.Err()
+}
+
+func (r *authFactorRepository) EnableFirstTOTP(ctx context.Context, userID, factorID int64) (bool, error) {
+	result, err := r.db.ExecContext(ctx, `UPDATE auth_factors SET enabled = 1, updated_at = CURRENT_TIMESTAMP
+ WHERE id = ? AND user_id = ? AND type = 'totp'
+ AND NOT EXISTS (SELECT 1 FROM auth_factors WHERE user_id = ? AND enabled = 1 AND type IN ('totp', 'webauthn'))`,
+		factorID, userID, userID)
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count == 1, err
 }
 
 func (r *authFactorRepository) SetEnabled(ctx context.Context, id int64, enabled bool) error {
@@ -530,11 +552,11 @@ func (r *jobRepository) ClaimNextPending(ctx context.Context) (repository.Job, e
 	return job, nil
 }
 
-func (r *jobRepository) UpdateStatus(ctx context.Context, id int64, status repository.JobStatus, errMsg *string) error {
+func (r *jobRepository) Finish(ctx context.Context, id int64, status repository.JobStatus, payload string, errMsg *string) error {
 	_, err := r.db.ExecContext(ctx, `
 	UPDATE jobs
-	SET status = ?, error = ?, finished_at = CASE WHEN ? IN ('succeeded', 'failed') THEN CURRENT_TIMESTAMP ELSE finished_at END, updated_at = CURRENT_TIMESTAMP
-	WHERE id = ?`, status, nullableString(errMsg), status, id)
+	SET status = ?, payload = ?, error = ?, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+	WHERE id = ?`, status, payload, nullableString(errMsg), id)
 	return err
 }
 
@@ -1099,6 +1121,12 @@ func (r *managedDatabaseRepository) Create(ctx context.Context, item repository.
 	return r.ByID(ctx, id)
 }
 
+func (r *managedDatabaseRepository) TenantIDByName(ctx context.Context, name string) (int64, error) {
+	var tenantID int64
+	err := r.db.QueryRowContext(ctx, `SELECT tenant_id FROM managed_databases WHERE db_name=?`, name).Scan(&tenantID)
+	return tenantID, err
+}
+
 func (r *managedDatabaseRepository) ByID(ctx context.Context, id int64) (repository.ManagedDatabase, error) {
 	var item repository.ManagedDatabase
 	row := r.db.QueryRowContext(ctx, `SELECT id, tenant_id, db_name, size_limit_mb, status, created_at, updated_at FROM managed_databases WHERE id = ?`, id)
@@ -1150,6 +1178,12 @@ func (r *managedDatabaseUserRepository) Create(ctx context.Context, item reposit
 	}
 	id, _ := res.LastInsertId()
 	return r.ByID(ctx, id)
+}
+
+func (r *managedDatabaseUserRepository) TenantIDByName(ctx context.Context, name string) (int64, error) {
+	var tenantID int64
+	err := r.db.QueryRowContext(ctx, `SELECT tenant_id FROM managed_database_users WHERE username=?`, name).Scan(&tenantID)
+	return tenantID, err
 }
 
 func (r *managedDatabaseUserRepository) ByID(ctx context.Context, id int64) (repository.ManagedDatabaseUser, error) {
@@ -1489,7 +1523,14 @@ func (r *recoveryCodeRepository) ListUnusedByUserID(ctx context.Context, userID 
 }
 
 func (r *recoveryCodeRepository) MarkUsed(ctx context.Context, id int64) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE recovery_codes SET used = 1 WHERE id = ?`, id)
+	result, err := r.db.ExecContext(ctx, `UPDATE recovery_codes SET used = 1 WHERE id = ? AND used = 0`, id)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err == nil && count == 0 {
+		return sql.ErrNoRows
+	}
 	return err
 }
 

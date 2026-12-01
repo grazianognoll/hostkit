@@ -22,10 +22,21 @@ Login with username/password, optional TOTP.
 {"user": {"id": 1, "role": "admin", "username": "admin"}, "csrf_token": "..."}
 ```
 
-**Response (200, MFA required):**
+**Response (401, TOTP or recovery code required)**
+
 ```json
-{"mfa_required": true, "methods": ["totp"]}
+{"mfa_required": true, "methods": ["totp", "recovery_code"]}
 ```
+
+Passkey challenges return 200 with `mfa_required`, `methods: ["passkey"]`, `mfa_ticket`, and `passkey_options`.
+
+**Response (403, admin enrollment required)**
+
+```json
+{"error": "MFA enrollment required", "code": "mfa_enrollment_required", "csrf_token": "..."}
+```
+
+The response sets a session cookie valid for up to 10 minutes. Use it with the returned `X-CSRF-Token` for TOTP enrollment, TOTP verification, or logout. After confirming enrollment, make a fresh login request with the password and a TOTP code.
 
 ### POST /api/auth/login/passkey/finish
 Complete WebAuthn login assertion.
@@ -142,7 +153,7 @@ List recent jobs. Query: `?limit=50`.
 Get job by ID.
 
 ### POST /api/admin/jobs
-Enqueue job manually.
+Enqueue a job manually with the target `tenant_id`.
 ```json
 {"action": "rotate_sftp_password", "input": {"tenant_linux_user": "acme"}, "tenant_id": 1}
 ```
@@ -226,9 +237,11 @@ Agent health check (includes clients_root writability).
 List allowed actions.
 
 ### POST /v1/execute
-Execute an action.
+Execute a tenant-scoped action. The backend supplies the stored Linux username in `tenant`, or the stored client name for MySQL actions. Mailbox requests include the owned domain.
 ```json
-{"action": "create_linux_user", "job_id": 1, "payload": {"tenant_linux_user": "acme"}}
+{"action": "create_linux_user", "tenant": "acme", "job_id": 1, "payload": {"tenant_linux_user": "acme"}}
 ```
+
+Send `X-Agent-Token`, `X-Agent-Timestamp` (Unix seconds), `X-Agent-Request-ID` (16 random bytes encoded as hex), and `X-Agent-Signature` (hex HMAC-SHA256). Derive the request-signing key with HMAC-SHA256 over `hostkit-agent-execute-v1` using `AGENT_SIGNING_KEY` or the token as the key. Sign the timestamp and request ID, each followed by a newline, then the exact JSON request body. The agent accepts timestamps within 60 seconds and rejects reused request IDs during their validity window. Health and action listing are separate global endpoints.
 
 **Allowed actions:** `create_linux_user`, `scaffold_tenant_files`, `deploy_tenant_stack`, `rotate_sftp_password`, `set_sftp_password_auth`, `sync_authorized_keys`, `update_domain_routing`, `mailcow_add_domain`, `mailcow_delete_domain`, `mailcow_add_mailbox`, `mailcow_edit_mailbox`, `mailcow_delete_mailbox`, `mailcow_sync_aliases`.

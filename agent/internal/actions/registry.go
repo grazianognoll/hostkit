@@ -32,43 +32,55 @@ const (
 	ActionMailcowSyncAliases   = "mailcow_sync_aliases"
 )
 
+type actionScope uint8
+
+const (
+	scopeFilesystem actionScope = iota + 1
+	scopeDatabase
+	scopeMail
+)
+
 type Registry struct {
-	allowed []string
+	allowed map[string]actionScope
 }
 
 func NewRegistry() Registry {
-	allowed := []string{
-		ActionCreateLinuxUser,
-		ActionScaffoldTenantFiles,
-		ActionDeployTenantStack,
-		ActionRotateSFTPPassword,
-		ActionSetSFTPPasswordAuth,
-		ActionSyncAuthorizedKeys,
-		ActionUpdateDomainRouting,
-		ActionCollectResourceUsage,
-		ActionSetContainerLimits,
-		ActionCollectAccessStats,
-		ActionMysqlCreateDatabase,
-		ActionMysqlDropDatabase,
-		ActionMysqlCreateUser,
-		ActionMysqlDropUser,
-		ActionMysqlGrant,
-		ActionMysqlRevoke,
-		ActionMailcowAddDomain,
-		ActionMailcowDeleteDomain,
-		ActionMailcowAddMailbox,
-		ActionMailcowEditMailbox,
-		ActionMailcowDeleteMailbox,
-		ActionMailcowSyncAliases,
-	}
-	slices.Sort(allowed)
-	return Registry{allowed: allowed}
+	return Registry{allowed: map[string]actionScope{
+		ActionCreateLinuxUser:      scopeFilesystem,
+		ActionScaffoldTenantFiles:  scopeFilesystem,
+		ActionDeployTenantStack:    scopeFilesystem,
+		ActionRotateSFTPPassword:   scopeFilesystem,
+		ActionSetSFTPPasswordAuth:  scopeFilesystem,
+		ActionSyncAuthorizedKeys:   scopeFilesystem,
+		ActionUpdateDomainRouting:  scopeFilesystem,
+		ActionCollectResourceUsage: scopeFilesystem,
+		ActionSetContainerLimits:   scopeFilesystem,
+		ActionCollectAccessStats:   scopeFilesystem,
+		ActionMysqlCreateDatabase:  scopeDatabase,
+		ActionMysqlDropDatabase:    scopeDatabase,
+		ActionMysqlCreateUser:      scopeDatabase,
+		ActionMysqlDropUser:        scopeDatabase,
+		ActionMysqlGrant:           scopeDatabase,
+		ActionMysqlRevoke:          scopeDatabase,
+		ActionMailcowAddDomain:     scopeMail,
+		ActionMailcowDeleteDomain:  scopeMail,
+		ActionMailcowAddMailbox:    scopeMail,
+		ActionMailcowEditMailbox:   scopeMail,
+		ActionMailcowDeleteMailbox: scopeMail,
+		ActionMailcowSyncAliases:   scopeMail,
+	}}
 }
 
 func (r Registry) IsAllowed(action string) bool {
-	return slices.Contains(r.allowed, action)
+	_, ok := r.allowed[action]
+	return ok
 }
 
 func (r Registry) String() string {
-	return strings.Join(r.allowed, ",")
+	names := make([]string, 0, len(r.allowed))
+	for name := range r.allowed {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return strings.Join(names, ",")
 }

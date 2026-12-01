@@ -35,6 +35,7 @@ type Store interface {
 type UserRepository interface {
 	Create(context.Context, User) (User, error)
 	Update(context.Context, User) (User, error)
+	UpdatePasswordHash(ctx context.Context, userID int64, previousHash, newHash string) (bool, error)
 	ByID(context.Context, int64) (User, error)
 	ByUsername(context.Context, string) (User, error)
 	ListByTenantID(context.Context, int64) ([]User, error)
@@ -61,6 +62,7 @@ type AuthFactorRepository interface {
 	ByID(context.Context, int64) (AuthFactor, error)
 	ListByUserID(context.Context, int64) ([]AuthFactor, error)
 	SetEnabled(context.Context, int64, bool) error
+	EnableFirstTOTP(ctx context.Context, userID, factorID int64) (bool, error)
 }
 
 type SFTPSettingRepository interface {
@@ -101,7 +103,7 @@ type JobRepository interface {
 	Create(context.Context, Job) (Job, error)
 	ByID(context.Context, int64) (Job, error)
 	ClaimNextPending(context.Context) (Job, error)
-	UpdateStatus(context.Context, int64, JobStatus, *string) error
+	Finish(context.Context, int64, JobStatus, string, *string) error
 	MarkRetry(context.Context, int64, int, time.Duration, *string) error
 	ListRecent(context.Context, int) ([]Job, error)
 }
@@ -128,6 +130,7 @@ type AgentRepository interface {
 }
 
 type ManagedDatabaseRepository interface {
+	TenantIDByName(context.Context, string) (int64, error)
 	Create(context.Context, ManagedDatabase) (ManagedDatabase, error)
 	ByID(context.Context, int64) (ManagedDatabase, error)
 	ListByTenantID(context.Context, int64) ([]ManagedDatabase, error)
@@ -136,6 +139,7 @@ type ManagedDatabaseRepository interface {
 }
 
 type ManagedDatabaseUserRepository interface {
+	TenantIDByName(context.Context, string) (int64, error)
 	Create(context.Context, ManagedDatabaseUser) (ManagedDatabaseUser, error)
 	ByID(context.Context, int64) (ManagedDatabaseUser, error)
 	ListByTenantID(context.Context, int64) ([]ManagedDatabaseUser, error)
