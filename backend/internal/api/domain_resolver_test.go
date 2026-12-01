@@ -10,13 +10,25 @@ import (
 )
 
 func TestDirectWebsiteDNSFollowsAliasesAndRetriesTruncatedTXT(t *testing.T) {
-	udp, err := net.ListenPacket("udp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	var udp net.PacketConn
+	var tcp net.Listener
+	var err error
+	// UDP and TCP port spaces are independent, so an ephemeral UDP port can
+	// already be taken on TCP. Retry until both bind the same address.
+	for attempt := 0; attempt < 20; attempt++ {
+		udp, err = net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tcp, err = net.Listen("tcp4", udp.LocalAddr().String())
+		if err == nil {
+			break
+		}
+		_ = udp.Close()
+		udp = nil
 	}
-	tcp, err := net.Listen("tcp4", udp.LocalAddr().String())
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || udp == nil || tcp == nil {
+		t.Fatalf("listen dns test sockets: %v", err)
 	}
 	handler := dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
 		msg := new(dns.Msg).SetReply(req)

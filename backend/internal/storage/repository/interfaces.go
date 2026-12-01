@@ -35,6 +35,7 @@ type Store interface {
 	DatabaseOperation(context.Context, string, int64, int64) (DatabaseOperation, error)
 	SetDatabaseOperation(context.Context, string, int64, int64, DatabaseOperation) error
 	ManagedDatabases() ManagedDatabaseRepository
+	PostgresCleanup() CleanupRepository
 	ManagedDatabaseUsers() ManagedDatabaseUserRepository
 	ManagedDatabaseGrants() ManagedDatabaseGrantRepository
 	ResourceUsages() ResourceUsageRepository

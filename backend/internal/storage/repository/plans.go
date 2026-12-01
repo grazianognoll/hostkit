@@ -71,14 +71,15 @@ func (limits Limits) Get(name string) int {
 }
 
 type Plan struct {
-	ID         int64  `json:"id"`
-	Name       string `json:"name"`
-	Slug       string `json:"slug"`
-	Active     bool   `json:"active"`
-	PriceCents int64  `json:"price_cents"`
-	Currency   string `json:"currency"`
-	Interval   string `json:"interval"`
-	Limits     Limits `json:"limits"`
+	StripePriceID string `json:"stripe_price_id"`
+	ID            int64  `json:"id"`
+	Name          string `json:"name"`
+	Slug          string `json:"slug"`
+	Active        bool   `json:"active"`
+	PriceCents    int64  `json:"price_cents"`
+	Currency      string `json:"currency"`
+	Interval      string `json:"interval"`
+	Limits        Limits `json:"limits"`
 }
 
 type TenantPlan struct {
@@ -90,6 +91,8 @@ type TenantPlan struct {
 type PlanRepository interface {
 	List(context.Context) ([]Plan, error)
 	ByID(context.Context, int64) (Plan, error)
+	ByStripePrice(context.Context, string) (Plan, error)
+	ReserveStripeSync(context.Context, int64, string) (string, error)
 	Save(context.Context, Plan) (Plan, error)
 	Delete(context.Context, int64) (bool, error)
 	ForTenant(context.Context, int64) (TenantPlan, error)
@@ -106,7 +109,7 @@ type SQLPlans struct {
 	Postgres bool
 }
 
-const planFields = "name,slug,active,price_cents,currency,billing_interval"
+const planFields = "name,slug,active,price_cents,currency,billing_interval,stripe_price_id"
 
 var limitFields = func() []string {
 	fields := make([]string, 0, len(limitDefinitions))
@@ -121,7 +124,7 @@ func readPlan(scanner interface{ Scan(...any) error }, overrides bool) (TenantPl
 	p := &result.Plan
 	values := make([]int64, len(limitFields))
 	nullable := make([]sql.NullInt64, len(limitFields))
-	dest := []any{&p.ID, &p.Name, &p.Slug, &p.Active, &p.PriceCents, &p.Currency, &p.Interval}
+	dest := []any{&p.ID, &p.Name, &p.Slug, &p.Active, &p.PriceCents, &p.Currency, &p.Interval, &p.StripePriceID}
 	for i := range values {
 		dest = append(dest, &values[i])
 	}
@@ -184,7 +187,7 @@ func (r SQLPlans) ByID(ctx context.Context, id int64) (Plan, error) {
 
 func (r SQLPlans) Save(ctx context.Context, p Plan) (Plan, error) {
 	fields := append(strings.Split(planFields, ","), limitFields...)
-	args := []any{p.Name, p.Slug, p.Active, p.PriceCents, p.Currency, p.Interval}
+	args := []any{p.Name, p.Slug, p.Active, p.PriceCents, p.Currency, p.Interval, p.StripePriceID}
 	for _, name := range limitFields {
 		args = append(args, p.Limits[name])
 	}
@@ -205,7 +208,7 @@ func (r SQLPlans) Save(ctx context.Context, p Plan) (Plan, error) {
 }
 
 func (r SQLPlans) Delete(ctx context.Context, id int64) (bool, error) {
-	result, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, `DELETE FROM plans WHERE id=$1 AND id<>1 AND NOT EXISTS (SELECT 1 FROM tenant_plans WHERE plan_id=plans.id)`, id)
+	result, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, `DELETE FROM plans WHERE id=$1 AND id<>1 AND stripe_price_id='' AND NOT EXISTS (SELECT 1 FROM tenant_plans WHERE plan_id=plans.id)`, id)
 	if err != nil {
 		return false, err
 	}
@@ -320,4 +323,15 @@ func PlanMailboxQuotas(boxes []MailcowMailbox, domainQuota, mailboxQuota int) ma
 		remaining -= quota
 	}
 	return result
+}
+
+func (r SQLPlans) ByStripePrice(ctx context.Context, price string) (Plan, error) {
+	item, err := readPlan(DatabaseConn(ctx, r.DB).QueryRowContext(ctx, "SELECT id,"+planFields+","+strings.Join(limitFields, ",")+" FROM plans WHERE stripe_price_id=$1 AND stripe_price_id<>''", price), false)
+	return item.Plan, err
+}
+
+func (r SQLPlans) ReserveStripeSync(ctx context.Context, id int64, key string) (string, error) {
+	var reserved string
+	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `UPDATE plans SET stripe_sync_key=COALESCE(stripe_sync_key,$2) WHERE id=$1 RETURNING stripe_sync_key`, id, key).Scan(&reserved)
+	return reserved, err
 }

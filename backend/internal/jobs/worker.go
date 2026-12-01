@@ -228,11 +228,26 @@ func (w *Worker) process(ctx context.Context, job repository.Job, payload JobPay
 		}
 	}
 	var serviceStatus string
+	var billingSuspension bool
 	if payload.Action == "set_tenant_suspension" {
 		if tenant.ServiceStatusJobID > job.ID {
 			return nil, w.finish(ctx, job, repository.JobFailed, "tenant service status job superseded")
 		}
-		input, serviceStatus, err = w.suspensionInput(callCtx, tenant, job.ID, input)
+		var request suspensionRequest
+		if err := json.Unmarshal(input, &request); err != nil {
+			return w.handleFailure(ctx, job, "invalid suspension request")
+		}
+		if request.Reason == "billing" {
+			state, err := w.store.Billing().StripeState(callCtx, tenant.ID)
+			if err != nil {
+				return w.handleFailure(ctx, job, "load tenant billing state failed")
+			}
+			if state.PendingJob != job.ID || state.DesiredServiceStatus(tenant, time.Now().Unix()) != request.Status {
+				return nil, w.finish(ctx, job, repository.JobCanceled, "billing transition no longer applies")
+			}
+			billingSuspension = true
+		}
+		input, serviceStatus, err = w.suspensionInput(callCtx, tenant, job.ID, request)
 		if err != nil {
 			return w.handleFailure(ctx, job, err.Error())
 		}
@@ -261,7 +276,7 @@ func (w *Worker) process(ctx context.Context, job repository.Job, payload JobPay
 	// the lease was reclaimed, none of the panel confirmations can commit.
 	var confirmationErr error
 	err = w.store.WithDatabaseTransaction(ctx, tenant.ID, func(ctx context.Context) error {
-		confirmationErr = w.confirmOperation(ctx, tenant, job, payload, input, serviceStatus, result.Output)
+		confirmationErr = w.confirmOperation(ctx, tenant, job, payload, input, serviceStatus, billingSuspension, result.Output)
 		if confirmationErr != nil {
 			return confirmationErr
 		}
@@ -276,7 +291,7 @@ func (w *Worker) process(ctx context.Context, job repository.Job, payload JobPay
 	return &jobNotification{"job.succeeded", output}, nil
 }
 
-func (w *Worker) confirmOperation(ctx context.Context, tenant repository.Tenant, job repository.Job, payload JobPayload, input json.RawMessage, serviceStatus, output string) error {
+func (w *Worker) confirmOperation(ctx context.Context, tenant repository.Tenant, job repository.Job, payload JobPayload, input json.RawMessage, serviceStatus string, billingSuspension bool, output string) error {
 	switch payload.Action {
 	case "site_deploy", "site_start", "site_stop", "site_delete", "deploy_tenant_stack", "update_domain_routing":
 		return w.confirmSiteOperation(ctx, tenant.ID, payload)
@@ -303,6 +318,11 @@ func (w *Worker) confirmOperation(ctx context.Context, tenant repository.Tenant,
 	case "set_tenant_suspension":
 		if err := w.store.Tenants().ConfirmServiceStatus(ctx, tenant.ID, job.ID, serviceStatus); err != nil {
 			return err
+		}
+		if billingSuspension || payload.ReconcileDriftID != 0 {
+			if err := w.confirmBillingSuspension(ctx, tenant, job, serviceStatus, billingSuspension); err != nil {
+				return err
+			}
 		}
 		if serviceStatus == "active" && tenant.Status == "suspended" {
 			return w.enqueueDeferredPlan(ctx, tenant, job.ActorID)

@@ -90,19 +90,54 @@ func main() {
 		slog.Error("HOSTKIT_DOMAIN_PROOF_GRACE must be a duration of at least one second")
 		os.Exit(1)
 	}
+	cleanupMaxOpens, err := strconv.Atoi(envOrDefault("HOSTKIT_PG_CLEANUP_MAX_OPENS", "3"))
+	if err != nil || cleanupMaxOpens < 1 {
+		slog.Error("HOSTKIT_PG_CLEANUP_MAX_OPENS must be a positive integer")
+		os.Exit(1)
+	}
+	cleanupPeriod, err := time.ParseDuration(envOrDefault("HOSTKIT_PG_CLEANUP_PERIOD", "24h"))
+	if err != nil || cleanupPeriod < time.Second {
+		slog.Error("HOSTKIT_PG_CLEANUP_PERIOD must be at least one second")
+		os.Exit(1)
+	}
+	var stripeBilling *billing.Stripe
+	switch envOrDefault("BILLING_PROVIDER", "none") {
+	case "none":
+	case "stripe":
+		stripeGrace, err := time.ParseDuration(envOrDefault("STRIPE_GRACE_PERIOD", "168h"))
+		if err != nil || stripeGrace < time.Second {
+			slog.Error("STRIPE_GRACE_PERIOD must be a duration of at least one second")
+			os.Exit(1)
+		}
+		stripeBilling, err = billing.NewStripe(billing.StripeConfig{
+			SecretKey: os.Getenv("STRIPE_SECRET_KEY"), WebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET"),
+			PublishableKey: os.Getenv("STRIPE_PUBLISHABLE_KEY"), SuccessURL: os.Getenv("STRIPE_SUCCESS_URL"),
+			CancelURL: os.Getenv("STRIPE_CANCEL_URL"), Grace: stripeGrace,
+		})
+		if err != nil {
+			slog.Error("Stripe billing configuration failed", "error", err)
+			os.Exit(1)
+		}
+	default:
+		slog.Error("BILLING_PROVIDER must be none or stripe")
+		os.Exit(1)
+	}
 	srv := api.NewServer(store, api.Config{
-		JobSecrets:             secrets,
-		TrustedProxyCIDRs:      os.Getenv("TRUSTED_PROXY_CIDRS"),
-		BackupsEnabled:         backupsEnabled,
-		BillingDeliveryEnabled: os.Getenv("BILLING_WEBHOOK_URL") != "",
-		AgentClient:            agentClient,
-		SessionTTL:             24 * time.Hour,
-		DomainProofGrace:       grace,
-		CookieSecure:           os.Getenv("COOKIE_INSECURE") == "",
-		TOTPIssuer:             envOrDefault("TOTP_ISSUER", "HostKit"),
-		WebAuthnRPID:           rpID,
-		WebAuthnOrigin:         envOrDefault("WEBAUTHN_ORIGIN", "http://localhost:3000"),
-		WebAuthnDisplayName:    envOrDefault("WEBAUTHN_DISPLAY_NAME", "HostKit"),
+		PostgresCleanupMaxOpens: cleanupMaxOpens,
+		PostgresCleanupPeriod:   cleanupPeriod,
+		Stripe:                  stripeBilling,
+		JobSecrets:              secrets,
+		TrustedProxyCIDRs:       os.Getenv("TRUSTED_PROXY_CIDRS"),
+		BackupsEnabled:          backupsEnabled,
+		BillingDeliveryEnabled:  os.Getenv("BILLING_WEBHOOK_URL") != "",
+		AgentClient:             agentClient,
+		SessionTTL:              24 * time.Hour,
+		DomainProofGrace:        grace,
+		CookieSecure:            os.Getenv("COOKIE_INSECURE") == "",
+		TOTPIssuer:              envOrDefault("TOTP_ISSUER", "HostKit"),
+		WebAuthnRPID:            rpID,
+		WebAuthnOrigin:          envOrDefault("WEBAUTHN_ORIGIN", "http://localhost:3000"),
+		WebAuthnDisplayName:     envOrDefault("WEBAUTHN_DISPLAY_NAME", "HostKit"),
 	})
 	srv.SetDBPinger(db)
 	if err := srv.ConfigureDomainDNS(envOrDefault("HOSTKIT_DNS_RESOLVERS", "1.1.1.1,8.8.8.8"), os.Getenv("HOSTKIT_PUBLIC_IPS")); err != nil {
@@ -165,6 +200,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go srv.RunBillingUsage(ctx)
+	go srv.RunStripeBilling(ctx)
 	if billingWebhook != nil {
 		go billing.Run(ctx, store.Billing(), billingWebhook.SendJSON)
 	}
@@ -184,6 +220,8 @@ func main() {
 		os.Exit(1)
 	}
 	worker.ConfigureQuotaResume(resumePercent)
+	srv.ConfigurePostgresCleanup(worker)
+	go worker.RunPostgresCleanupExpiry(ctx)
 	if reconcileInterval > 0 {
 		go worker.RunReconciler(ctx, reconcileInterval)
 	}

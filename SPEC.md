@@ -18,13 +18,14 @@ The panel provides self-service tools for clients and management/provisioning to
 - Client self-service for SFTP password/auth mode, SSH keys, domains, email forwarding
 - Admin provisioning of new client accounts and feature toggles
 - Admin-managed plans and tenant overrides, daily usage snapshots and signed billing events
+- Optional Stripe Checkout and Customer Portal with subscription plan assignment and billing-specific suspension
 - Self-hosted email forwarding management
 - Audit logs with 30-day retention
 - Job-based execution for infrastructure mutations
 
 ### Out of Scope (v1)
 
-- Payments, invoice generation, and subscription enforcement
+- HostKit-generated invoices and metered payments
 - Domain ownership blocking, approval and periodic DNS revalidation
 - Multi-user client accounts (exactly one panel user per client in v1)
 
@@ -121,7 +122,7 @@ All mutating infrastructure actions must execute as async jobs through the agent
 - Client compose updates must preserve valid YAML and only modify managed sections
 - Traefik routing labels must be generated deterministically from hostnames validated by the API and revalidated by the agent
 - The agent allowlists MySQL database and account names and sends statements to the MySQL client on stdin
-- Customer MySQL and PostgreSQL use a private Docker network, separate administration credentials, and tenant-prefixed identities. The tenant database count cap spans both engines and is enforced atomically. Provisioning status follows agent confirmation. MySQL supports opt-in TLS remote allowlists and usage-based privilege restrictions. PostgreSQL enforces size limits by revoking tenant CONNECT, disconnecting existing tenant sessions, and setting the database read-only by default until recovery.
+- Customer MySQL and PostgreSQL use a private Docker network, separate administration credentials, and tenant-prefixed identities. The tenant database count cap spans both engines and is enforced atomically. Provisioning status follows agent confirmation. MySQL supports opt-in TLS remote allowlists and usage-based privilege restrictions. PostgreSQL enforces size limits by revoking tenant CONNECT, disconnecting existing tenant sessions, and setting the database read-only by default until recovery. An admin or the owning customer can open an audited cleanup window for agent-mediated table listing, truncation, dropping, and vacuuming while customer connections remain blocked.
 - Expose public process liveness and sanitized backend readiness. Serve metrics on separate listeners and protect the operations console with admin authentication and MFA.
 - Operations must be idempotent (safe to retry)
 - Failed operations must return structured errors and avoid partial silent failure

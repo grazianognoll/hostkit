@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AppShell } from "../../components/layout/app-shell";
 import { TableEmpty } from "../../components/ui/table-status";
 import { useCsrf } from "../../hooks/use-csrf";
+import { CleanupPanel } from "./cleanup-panel";
 
 const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
 const paths = { database: "databases", user: "database-users", grant: "database-grants" };
@@ -163,15 +164,15 @@ export default function DatabasesPage() {
             {resources.database.map((db) => <tr key={db.ID}>
               <td><code>{db.DBName}</code></td><td>{engineLabel[db.Engine]}</td>
               <td>{(db.UsageBytes / 1048576).toFixed(1)} / {db.SizeLimitMB} MiB</td>
-              <td><State resource={db} />
-                {db.Engine === "postgres" && db.Status === "over_quota" && (
-                  <p className="status-text">Database connections are blocked by the size limit. Contact support for cleanup or a higher plan limit.</p>
-                )}
-              </td><td>{actions("database", db, "Drop")}</td>
+              <td><State resource={db} /></td><td>{actions("database", db, "Drop")}</td>
             </tr>)}
           </tbody>
         </table>
       </div>
+
+      {resources.database.filter((db) => db.Engine === "postgres" && db.Status === "over_quota").map((db) =>
+        <CleanupPanel key={db.ID} api={API} database={db} csrf={csrf} onChange={load} />
+      )}
 
       <div className="ui-card">
         <h2>Database Users</h2>

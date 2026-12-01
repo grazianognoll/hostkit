@@ -162,3 +162,7 @@ func (s *Store) ChangePassword(ctx context.Context, userID int64, previousHash, 
 func (s *Store) WithCredentialSession(ctx context.Context, userID int64, passwordHash, token string, fn func(context.Context) error) error {
 	return repository.WithCredentialSession(ctx, s.db, userID, passwordHash, token, fn)
 }
+
+func (s *Store) PostgresCleanup() repository.CleanupRepository {
+	return repository.SQLCleanup{DB: s.db}
+}
