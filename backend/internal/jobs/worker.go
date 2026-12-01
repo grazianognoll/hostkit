@@ -8,7 +8,10 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"strings"
 	"time"
@@ -21,42 +24,48 @@ import (
 const agentCallTimeout = 3 * time.Minute
 
 type Worker struct {
-	store        repository.Store
-	defaultAgent *agentclient.Client
-	logger       *slog.Logger
-	secrets      *secretbox.Box
+	store              repository.Store
+	defaultAgent       *agentclient.Client
+	logger             *slog.Logger
+	secrets            *secretbox.Box
+	quotaResumePercent int
 }
 
 type routeConfirmation struct{ id, revision int64 }
 
 type JobPayload struct {
-	routing       []routeConfirmation
-	Database      *DatabaseTarget `json:"managed_database,omitempty"`
-	Action        string          `json:"action"`
-	Input         json.RawMessage `json:"input"`
-	SealedSecrets bool            `json:"encrypted_fields,omitempty"`
+	routing          []routeConfirmation
+	ReconcileDriftID int64           `json:"reconcile_drift_id,omitempty"`
+	Database         *DatabaseTarget `json:"managed_database,omitempty"`
+	Action           string          `json:"action"`
+	Input            json.RawMessage `json:"input"`
+	SealedSecrets    bool            `json:"encrypted_fields,omitempty"`
 }
 
 func NewWorker(store repository.Store, defaultAgent *agentclient.Client, logger *slog.Logger, secrets *secretbox.Box) *Worker {
 	return &Worker{
-		store:        store,
-		defaultAgent: defaultAgent,
-		logger:       logger,
-		secrets:      secrets,
+		store:              store,
+		defaultAgent:       defaultAgent,
+		logger:             logger,
+		secrets:            secrets,
+		quotaResumePercent: 90,
 	}
 }
+
+// ConfigureQuotaResume sets the same hysteresis for queued repairs and the usage loop.
+func (w *Worker) ConfigureQuotaResume(percent int) { w.quotaResumePercent = percent }
 
 func (w *Worker) Start(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
+		if err := w.ProcessOnce(ctx); err != nil && err != sql.ErrNoRows && ctx.Err() == nil {
+			w.logger.Error("job worker error", "error", err)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := w.ProcessOnce(ctx); err != nil && err != sql.ErrNoRows {
-				w.logger.Error("job worker error", "error", err)
-			}
 		}
 	}
 }
@@ -66,9 +75,18 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	ctx, stop := w.heartbeat(ctx, job)
+	defer stop()
 	var payload JobPayload
 	if err := json.Unmarshal([]byte(job.Payload), &payload); err != nil {
 		return w.finish(ctx, job, repository.JobFailed, "invalid job payload")
+	}
+	if job.Attempts > min(job.MaxAttempts, ActionMaxAttempts(payload.Action)) {
+		detail := "worker lease expired on the final attempt"
+		if job.Error != nil {
+			detail = *job.Error
+		}
+		return w.finish(ctx, job, repository.JobDead, detail)
 	}
 
 	switch payload.Action {
@@ -104,10 +122,31 @@ func (w *Worker) process(ctx context.Context, job repository.Job, payload JobPay
 	if err != nil {
 		return w.handleFailure(ctx, job, err.Error())
 	}
+	if err := w.validateRepair(callCtx, tenant, payload); err != nil {
+		if err == errRepairSuperseded {
+			return nil, w.finish(ctx, job, repository.JobCanceled, err.Error())
+		}
+		return w.handleFailure(ctx, job, err.Error())
+	}
+
 	client, err := agentclient.ForTenant(callCtx, w.store, w.defaultAgent, tenant)
 	if err != nil {
 		return w.handleFailure(ctx, job, err.Error())
 	}
+	if payload.Action == TenantInventoryAction {
+		if err := w.reconcileTenant(callCtx, job, tenant, client); err != nil {
+			return w.handleFailure(ctx, job, "tenant inventory failed")
+		}
+		return nil, nil
+	}
+
+	if payload.Action == DatabaseQuotaRepairAction {
+		if err := w.repairDatabaseQuota(callCtx, tenant, client, payload); err != nil {
+			return w.handleFailure(ctx, job, "database quota repair failed")
+		}
+		return nil, w.finish(ctx, job, repository.JobSucceeded, "database quota checked")
+	}
+
 	input, sensitive, err := payload.openSecrets(w.secrets, job.TenantID)
 	if err != nil {
 		return nil, w.finish(ctx, job, repository.JobFailed, "unable to decrypt job payload")
@@ -144,28 +183,41 @@ func (w *Worker) process(ctx context.Context, job repository.Job, payload JobPay
 	if err != nil {
 		return w.handleFailure(ctx, job, err.Error())
 	}
-	if payload.Database != nil && result.Status != "ok" {
-		return w.handleFailure(ctx, job, "agent did not confirm the database operation")
+	if result.Status != "ok" {
+		return w.handleFailure(ctx, job, "agent did not confirm the operation")
 	}
+	output := result.Output
+	if sensitive {
+		output = redacted
+	}
+	outputRaw, _ := json.Marshal(map[string]string{"result": output})
+
+	// Commit panel confirmations and the fenced terminal state together. If
+	// the lease was reclaimed, none of the panel confirmations can commit.
+	var confirmationErr error
+	err = w.store.WithDatabaseTransaction(ctx, tenant.ID, func(ctx context.Context) error {
+		confirmationErr = w.confirmOperation(ctx, tenant, job, payload, input, serviceStatus, result.Output)
+		if confirmationErr != nil {
+			return confirmationErr
+		}
+		return w.finish(ctx, job, repository.JobSucceeded, string(outputRaw))
+	})
+	if confirmationErr != nil {
+		return w.handleFailure(ctx, job, confirmationErr.Error())
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &jobNotification{"job.succeeded", output}, nil
+}
+
+func (w *Worker) confirmOperation(ctx context.Context, tenant repository.Tenant, job repository.Job, payload JobPayload, input json.RawMessage, serviceStatus, output string) error {
 	switch payload.Action {
 	case "site_deploy", "site_start", "site_stop", "site_delete", "deploy_tenant_stack", "update_domain_routing":
-		if result.Status != "ok" {
-			return w.handleFailure(ctx, job, "agent did not confirm the site operation")
-		}
-		if err := w.confirmSiteOperation(ctx, tenant.ID, payload); err != nil {
-			return w.handleFailure(ctx, job, err.Error())
-		}
-	}
-	switch payload.Action {
+		return w.confirmSiteOperation(ctx, tenant.ID, payload)
 	case "mailcow_add_domain", "mailcow_delete_domain", "mailcow_sync_aliases", "mailcow_delete_mailbox":
-		if result.Status != "ok" {
-			return w.handleFailure(ctx, job, "agent did not confirm the mail operation")
-		}
-		if err := w.confirmMailOperation(ctx, tenant.ID, payload, result.Output); err != nil {
-			return w.handleFailure(ctx, job, err.Error())
-		}
-	}
-	if payload.Action == "collect_resource_usage" {
+		return w.confirmMailOperation(ctx, tenant.ID, payload, output)
+	case "collect_resource_usage":
 		var measured struct {
 			DiskBytes      *int64 `json:"disk_bytes"`
 			ContainerCount int    `json:"container_count"`
@@ -173,36 +225,21 @@ func (w *Worker) process(ctx context.Context, job repository.Job, payload JobPay
 		var requested struct {
 			DiskLimitMB int64 `json:"disk_limit_mb"`
 		}
-		if result.Status != "ok" || json.Unmarshal([]byte(result.Output), &measured) != nil ||
+		if json.Unmarshal([]byte(output), &measured) != nil ||
 			measured.DiskBytes == nil || *measured.DiskBytes < 0 || measured.ContainerCount < 0 ||
 			json.Unmarshal(input, &requested) != nil {
-			return w.handleFailure(ctx, job, "invalid agent resource usage")
+			return fmt.Errorf("invalid agent resource usage")
 		}
-		if _, err := w.store.ResourceUsages().Create(ctx, repository.ResourceUsage{
+		_, err := w.store.ResourceUsages().Create(ctx, repository.ResourceUsage{
 			TenantID: tenant.ID, DiskBytes: *measured.DiskBytes, DiskLimitBytes: requested.DiskLimitMB * 1024 * 1024,
 			ContainerCount: measured.ContainerCount, MeasuredAt: time.Now().UTC(),
-		}); err != nil {
-			return w.handleFailure(ctx, job, err.Error())
-		}
+		})
+		return err
+	case "set_tenant_suspension":
+		return w.store.Tenants().ConfirmServiceStatus(ctx, tenant.ID, job.ID, serviceStatus)
+	default:
+		return nil
 	}
-	if serviceStatus != "" {
-		if result.Status != "ok" {
-			return w.handleFailure(ctx, job, "agent did not confirm tenant service status")
-		}
-		if err := w.store.Tenants().ConfirmServiceStatus(ctx, tenant.ID, job.ID, serviceStatus); err != nil {
-			return w.handleFailure(ctx, job, err.Error())
-		}
-	}
-	if sensitive {
-		result.Output = redacted
-	}
-
-	outputRaw, _ := json.Marshal(map[string]string{"result": result.Output})
-	output := string(outputRaw)
-	if err := w.finish(ctx, job, repository.JobSucceeded, output); err != nil {
-		return nil, err
-	}
-	return &jobNotification{"job.succeeded", result.Output}, nil
 }
 
 func allowedDuringSuspension(tenant repository.Tenant, action string) bool {
@@ -218,29 +255,93 @@ func allowedDuringSuspension(tenant repository.Tenant, action string) bool {
 	}
 }
 
+func jobAction(job repository.Job) string {
+	var payload JobPayload
+	_ = json.Unmarshal([]byte(job.Payload), &payload)
+	return payload.Action
+}
+
 func (w *Worker) handleFailure(ctx context.Context, job repository.Job, errMsg string) (*jobNotification, error) {
-	nextAttempt := job.Attempts + 1
-	maxAttempts := job.MaxAttempts
-	if maxAttempts < 1 {
-		maxAttempts = 3
-	}
-	if nextAttempt >= maxAttempts {
-		if err := w.finish(ctx, job, repository.JobFailed, errMsg); err != nil {
+	if job.Attempts >= min(job.MaxAttempts, ActionMaxAttempts(jobAction(job))) {
+		if err := w.finish(ctx, job, repository.JobDead, errMsg); err != nil {
 			return nil, err
 		}
 		return &jobNotification{"job.failed", errMsg}, nil
 	}
-	delay := time.Duration(nextAttempt*5) * time.Second
-	return nil, w.store.Jobs().MarkRetry(ctx, job.ID, nextAttempt, delay, &errMsg)
+	return nil, w.store.Jobs().MarkRetry(ctx, job.ID, job.Attempts, retryDelay(job.Attempts), &errMsg)
+}
+
+func retryDelay(attempt int) time.Duration {
+	ceiling := min(5*time.Minute, 5*time.Second<<min(max(attempt-1, 0), 6))
+	return ceiling/2 + rand.N(ceiling/2)
+}
+
+func (w *Worker) heartbeat(ctx context.Context, job repository.Job) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(repository.WithJobOwner(ctx, job))
+	go func() {
+		ticker := time.NewTicker(repository.JobLease / 5)
+		defer ticker.Stop()
+		expires := *job.LeaseUntil
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				now := time.Now()
+				renewCtx, stop := context.WithTimeout(ctx, repository.JobLease/10)
+				err := w.store.Jobs().Heartbeat(renewCtx, job)
+				stop()
+				switch {
+				case err == nil:
+					expires = now.Add(repository.JobLease)
+				case err == repository.ErrJobChanged || !time.Now().Before(expires):
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return ctx, cancel
 }
 
 func (w *Worker) finish(ctx context.Context, job repository.Job, status repository.JobStatus, detail string) error {
 	payload, _, _ := redactPayload(job.Payload)
 	var metadata JobPayload
-	if json.Unmarshal([]byte(job.Payload), &metadata) == nil && metadata.Database != nil {
-		return w.finishDatabase(ctx, job, *metadata.Database, metadata.Action, status, detail, payload)
+	_ = json.Unmarshal([]byte(job.Payload), &metadata)
+	finish := func(ctx context.Context) error {
+		var err error
+		if metadata.Database != nil {
+			err = w.finishDatabase(ctx, job, *metadata.Database, metadata.Action, status, detail, payload)
+		} else {
+			err = w.store.Jobs().Finish(ctx, job.ID, status, payload, &detail)
+		}
+		if err != nil {
+			return err
+		}
+		finished, err := w.store.Jobs().ByID(ctx, job.ID)
+		if err != nil {
+			return err
+		}
+		_, err = w.store.AuditLogs().Create(ctx, repository.AuditLog{
+			ActorID: job.ActorID, ActorRole: "worker", TenantID: job.TenantID,
+			Action: "jobs.outcome", Target: fmt.Sprintf("job:%d", job.ID),
+			Result: string(finished.Status), Metadata: "{}",
+		})
+		return err
 	}
-	return w.store.Jobs().Finish(ctx, job.ID, status, payload, &detail)
+	if job.TenantID != nil {
+		err := w.store.WithDatabaseTransaction(ctx, *job.TenantID, finish)
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if _, lookupErr := w.store.Tenants().ByID(ctx, *job.TenantID); !errors.Is(lookupErr, sql.ErrNoRows) {
+			return errors.Join(err, lookupErr)
+		}
+		metadata.Database = nil
+		status = repository.JobFailed
+		detail = "job tenant no longer exists"
+	}
+	return finish(ctx)
 }
 
 func (w *Worker) fireWebhooks(ctx context.Context, job repository.Job, event, detail string) {
@@ -301,4 +402,32 @@ func eventMatches(events, event string) bool {
 		}
 	}
 	return false
+}
+
+// ManualJobAction permits overrides only for operations whose retry does not
+// bypass the resource-specific state machine or replay destructive changes.
+func ManualJobAction(action string) bool {
+	switch action {
+	case "collect_resource_usage", "collect_access_stats", "site_status", "set_disk_quota":
+		return true
+	default:
+		return false
+	}
+}
+
+// ActionMaxAttempts allows automatic replay only for inspected operations
+// that converge on the same result or read tenant state.
+func ActionMaxAttempts(action string) int {
+	switch action {
+	case "collect_resource_usage", "collect_access_stats", "site_status", TenantInventoryAction, DatabaseQuotaRepairAction:
+		return 5
+	case "create_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys",
+		"set_disk_quota", "set_tenant_suspension", "site_start", "site_stop", "site_deploy",
+		"mysql_create_database", "mysql_drop_database", "mysql_create_user", "mysql_drop_user", "mysql_grant", "mysql_revoke",
+		"postgres_create_database", "postgres_drop_database", "postgres_create_user", "postgres_drop_user", "postgres_grant", "postgres_revoke",
+		"mailcow_add_domain", "mailcow_edit_mailbox", "mailcow_delete_mailbox":
+		return 3
+	default:
+		return 1
+	}
 }

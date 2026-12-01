@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -33,6 +34,18 @@ func main() {
 		slog.Error("backup tools unavailable", "error", err)
 		os.Exit(1)
 	}
+
+	metricsListener, err := net.Listen("tcp", envOrDefault("METRICS_ADDR", "127.0.0.1:9091"))
+	if err != nil {
+		slog.Error("metrics listener failed", "error", err)
+		os.Exit(1)
+	}
+	metricsServer := &http.Server{Handler: srv.MetricsHandler(os.Getenv("METRICS_TOKEN")), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second}
+	go func() {
+		if err := metricsServer.Serve(metricsListener); err != nil {
+			slog.Error("metrics listener stopped", "error", err)
+		}
+	}()
 
 	slog.Info("hostkit-agent listening", "addr", addr)
 	if err := http.ListenAndServe(addr, srv.Handler()); err != nil {

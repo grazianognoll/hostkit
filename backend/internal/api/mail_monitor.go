@@ -143,21 +143,34 @@ func (s *Server) handleMailUsage(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
 	client, tenant, err := s.tenantMailAgent(ctx, domain.TenantID)
-	var usage struct {
-		Username string `json:"username"`
-		Bytes    *int64 `json:"bytes"`
-	}
+	var bytes int64
 	if err == nil {
-		err = callMailAgent(ctx, client, tenant.SystemID, "mailcow_usage", map[string]string{
-			"domain": domain.DomainName, "mailbox": box.LocalPart + "@" + domain.DomainName,
-		}, &usage)
-	}
-	if err == nil && (usage.Username != box.LocalPart+"@"+domain.DomainName || usage.Bytes == nil || *usage.Bytes < 0) {
-		err = fmt.Errorf("invalid mailbox usage response")
+		bytes, err = readMailboxUsage(ctx, client, tenant, domain, box)
 	}
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Mailcow usage unavailable: " + err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]int64{"bytes": *usage.Bytes})
+	writeJSON(w, http.StatusOK, map[string]int64{"bytes": bytes})
+}
+
+func readMailboxUsage(ctx context.Context, client *agentclient.Client, tenant repository.Tenant, domain repository.MailcowDomain, box repository.MailcowMailbox) (int64, error) {
+	if tenant.ID != domain.TenantID || tenant.ID != box.TenantID || domain.ID != box.MailcowDomainID {
+		return 0, fmt.Errorf("mailbox is outside the tenant reservation")
+	}
+	address := box.LocalPart + "@" + domain.DomainName
+	var usage struct {
+		Username string `json:"username"`
+		Bytes    *int64 `json:"bytes"`
+	}
+	err := callMailAgent(ctx, client, tenant.SystemID, "mailcow_usage", map[string]string{
+		"domain": domain.DomainName, "domain_id": strconv.FormatInt(domain.ID, 10), "mailbox": address,
+	}, &usage)
+	if err != nil {
+		return 0, err
+	}
+	if usage.Username != address || usage.Bytes == nil || *usage.Bytes < 0 {
+		return 0, fmt.Errorf("invalid mailbox usage response")
+	}
+	return *usage.Bytes, nil
 }

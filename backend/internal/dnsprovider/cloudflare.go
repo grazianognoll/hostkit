@@ -127,6 +127,28 @@ func (c *Cloudflare) recordPath(ctx context.Context, zone string) (string, error
 	return "/zones/" + url.PathEscape(id) + "/dns_records", nil
 }
 
+// CheckAccess checks the configured token, or the permissions for a selected
+// zone when a zone name is supplied.
+func (c *Cloudflare) CheckAccess(ctx context.Context, zone string) error {
+	if zone != "" {
+		path, err := c.recordPath(ctx, zone)
+		if err != nil {
+			return err
+		}
+		_, err = c.call(ctx, http.MethodGet, path+"?per_page=5", nil)
+		return err
+	}
+	result, err := c.call(ctx, http.MethodGet, "/user/tokens/verify", nil)
+	if err != nil {
+		return err
+	}
+	var token struct{ Status string }
+	if json.Unmarshal(result.Result, &token) != nil || token.Status != "active" {
+		return fmt.Errorf("Cloudflare token is inactive")
+	}
+	return nil
+}
+
 func (c *Cloudflare) ListRecords(ctx context.Context, zone string) ([]Record, error) {
 	path, err := c.recordPath(ctx, zone)
 	if err != nil {

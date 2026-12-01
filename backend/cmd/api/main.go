@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -11,8 +12,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/emanuele/hostkit/backend"
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/alerting"
 	"github.com/emanuele/hostkit/backend/internal/api"
+	"github.com/emanuele/hostkit/backend/internal/dnsprovider"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage"
@@ -73,18 +77,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Validate agent reachability at startup (warn, don't block)
 	agentClient := agentclient.New(agentURL, os.Getenv("AGENT_SHARED_TOKEN"))
-	if resp, err := http.Get(agentURL + "/healthz"); err != nil {
-		slog.Warn("agent not reachable at startup", "url", agentURL, "error", err)
-	} else {
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			slog.Warn("agent health check returned non-200", "url", agentURL, "status", resp.StatusCode)
-		} else {
-			slog.Info("agent reachable", "url", agentURL)
-		}
-	}
 
 	srv := api.NewServer(store, api.Config{
 		JobSecrets:          secrets,
@@ -103,13 +96,49 @@ func main() {
 		os.Exit(1)
 	}
 
+	mailConfigured := os.Getenv("HOSTKIT_MAIL_HOST") != "" || os.Getenv("MAILCOW_URL") != "" || os.Getenv("MAILCOW_API_URL") != ""
+	var dnsCheck func(context.Context) error
+	zone, token := os.Getenv("HOSTKIT_DNS_HEALTH_ZONE"), os.Getenv("HOSTKIT_CLOUDFLARE_TOKEN")
+	if zone != "" || token != "" {
+		provider := dnsprovider.NewCloudflare(token)
+		dnsCheck = func(ctx context.Context) error { return provider.CheckAccess(ctx, zone) }
+	}
+	srv.ConfigureReadiness(func(ctx context.Context) error { return backend.CheckSchema(ctx, db, dbDriver) }, agentClient.Ping, dnsCheck, mailConfigured)
+	cooldown, err := time.ParseDuration(envOrDefault("ALERT_COOLDOWN", "1h"))
+	if err != nil || cooldown < time.Minute {
+		slog.Error("ALERT_COOLDOWN must be a duration of at least one minute")
+		os.Exit(1)
+	}
+	var send func(context.Context, alerting.Event) error
+	if endpoint := os.Getenv("ALERT_WEBHOOK_URL"); endpoint != "" {
+		webhook, err := alerting.NewWebhook(endpoint, os.Getenv("ALERT_WEBHOOK_SECRET"), os.Getenv("ALERT_ALLOW_PRIVATE") == "1")
+		if err != nil {
+			slog.Error("alert webhook configuration failed", "error", err)
+			os.Exit(1)
+		}
+		send = webhook.Send
+	}
+	srv.ConfigureOperations(store.Operations(), alerting.New(cooldown, send))
+	srv.ConfigureDiskMonitoring(os.Getenv("HOSTKIT_MONITOR_DISK_PATH"))
+	metricsListener, err := net.Listen("tcp", envOrDefault("METRICS_ADDR", "127.0.0.1:9090"))
+	if err != nil {
+		slog.Error("metrics listener failed", "error", err)
+		os.Exit(1)
+	}
+	metricsSrv := &http.Server{Handler: srv.MetricsHandler(os.Getenv("METRICS_TOKEN")), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second}
+	go func() {
+		if err := metricsSrv.Serve(metricsListener); err != nil && err != http.ErrServerClosed {
+			slog.Error("metrics listener stopped", "error", err)
+		}
+	}()
+
 	worker := jobs.NewWorker(store, agentClient, slog.Default(), secrets)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go worker.Start(ctx, 2*time.Second)
-	go worker.RunBackupWorker(ctx, backupsEnabled)
-	if backupsEnabled {
-		go worker.RunBackupScheduler(ctx)
+	reconcileInterval, err := time.ParseDuration(envOrDefault("HOSTKIT_RECONCILE_INTERVAL", "30m"))
+	if err != nil || reconcileInterval < 0 || (reconcileInterval > 0 && reconcileInterval < time.Minute) {
+		slog.Error("HOSTKIT_RECONCILE_INTERVAL must be 0 or a duration of at least one minute")
+		os.Exit(1)
 	}
 	quotaInterval, err := time.ParseDuration(envOrDefault("HOSTKIT_DB_USAGE_INTERVAL", "5m"))
 	if err != nil || quotaInterval < 0 {
@@ -121,11 +150,25 @@ func main() {
 		slog.Error("HOSTKIT_DB_QUOTA_RESUME_PERCENT must be between 1 and 99")
 		os.Exit(1)
 	}
+	worker.ConfigureQuotaResume(resumePercent)
+	if reconcileInterval > 0 {
+		go worker.RunReconciler(ctx, reconcileInterval)
+	}
+
+	go worker.Start(ctx, 2*time.Second)
+	go worker.RunBackupWorker(ctx, backupsEnabled)
+	if backupsEnabled {
+		go worker.RunBackupScheduler(ctx)
+	}
+
 	if quotaInterval > 0 {
 		go worker.RunDatabaseUsage(ctx, quotaInterval, resumePercent)
 	}
 	go srv.RunDomainChecks(ctx)
-	go srv.RunMailChecks(ctx)
+	if mailConfigured {
+		go srv.RunMailChecks(ctx)
+	}
+	go srv.RunOperations(ctx)
 
 	// --- Agent health monitor (every 30s) ---
 	go func() {
@@ -142,28 +185,23 @@ func main() {
 				}
 				for _, a := range agents {
 					hctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-					req, reqErr := http.NewRequestWithContext(hctx, http.MethodGet, a.URL+"/healthz", nil)
-					if reqErr != nil {
-						cancel()
-						continue
-					}
-					resp, err := http.DefaultClient.Do(req)
-					if err != nil {
-						if a.Status == "active" {
-							slog.Warn("agent unreachable", "agent", a.Name, "url", a.URL, "error", err)
-						}
-						cancel()
-						continue
-					}
-					resp.Body.Close()
+					err := agentclient.New(a.URL, a.Token).Ping(hctx)
 					cancel()
-					if resp.StatusCode == http.StatusOK {
+					if err == nil {
 						_ = store.Agents().TouchLastSeen(ctx, a.ID)
+					} else if a.Status == "active" {
+						slog.Warn("registered agent unreachable", "agent_id", a.ID)
 					}
 				}
 			}
 		}
 	}()
+
+	auditRetention, err := strconv.Atoi(envOrDefault("HOSTKIT_AUDIT_RETENTION_DAYS", "365"))
+	if err != nil || auditRetention < 1 {
+		slog.Error("HOSTKIT_AUDIT_RETENTION_DAYS must be a positive integer")
+		os.Exit(1)
+	}
 
 	// --- Daily maintenance goroutine ---
 	go func() {
@@ -175,7 +213,7 @@ func main() {
 				return
 			case <-ticker.C:
 				// Audit log retention
-				deleted, err := store.AuditLogs().DeleteOlderThanDays(ctx, 30)
+				deleted, err := store.AuditLogs().DeleteOlderThanDays(ctx, auditRetention)
 				if err != nil {
 					slog.Error("audit log cleanup", "error", err)
 				} else if deleted > 0 {
@@ -207,6 +245,7 @@ func main() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		slog.Info("shutting down HTTP server")
+		_ = metricsSrv.Shutdown(shutdownCtx)
 		_ = httpSrv.Shutdown(shutdownCtx)
 	}()
 

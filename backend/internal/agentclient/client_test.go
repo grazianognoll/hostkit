@@ -103,3 +103,29 @@ func TestExecuteWebRestoreRecoveryError(t *testing.T) {
 		}
 	}
 }
+
+func TestPingSignsFixedBody(t *testing.T) {
+	const token = "agent-token"
+	t.Setenv("AGENT_SIGNING_KEY", token)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/ping" || r.Method != http.MethodPost || r.Header.Get("X-Agent-Token") != token {
+			t.Error("unexpected ping request")
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil || string(body) != "hostkit-agent-ping-v1" {
+			t.Errorf("unexpected ping body: %q", body)
+		}
+		derive := hmac.New(sha256.New, []byte(token))
+		derive.Write([]byte("hostkit-agent-execute-v1"))
+		mac := hmac.New(sha256.New, derive.Sum(nil))
+		mac.Write([]byte(r.Header.Get("X-Agent-Timestamp") + "\n" + r.Header.Get("X-Agent-Request-ID") + "\n" + string(body)))
+		if r.Header.Get("X-Agent-Signature") != hex.EncodeToString(mac.Sum(nil)) {
+			t.Error("invalid signature")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	if err := New(srv.URL, token).Ping(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}

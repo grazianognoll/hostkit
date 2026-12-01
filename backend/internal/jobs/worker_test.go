@@ -130,7 +130,7 @@ func TestWorkerRetriesOnFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load final job: %v", err)
 	}
-	if finalJob.Status != repository.JobFailed {
+	if finalJob.Status != repository.JobDead {
 		t.Fatalf("expected failed after retries, got %s", finalJob.Status)
 	}
 }
@@ -160,6 +160,11 @@ func seedJobsSchema(t *testing.T, db *sql.DB) {
 			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
+		`CREATE TABLE audit_logs (
+			id INTEGER PRIMARY KEY, actor_id INTEGER, actor_role TEXT, tenant_id INTEGER,
+			action TEXT, target TEXT, result TEXT, metadata TEXT, ip TEXT, user_agent TEXT,
+			request_id TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		)`,
 		`CREATE TABLE jobs (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			type TEXT NOT NULL,
@@ -170,6 +175,9 @@ func seedJobsSchema(t *testing.T, db *sql.DB) {
 			payload TEXT NOT NULL DEFAULT '{}',
 			status TEXT NOT NULL DEFAULT 'pending',
 			next_run_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            lease_until DATETIME,
+            worker_id TEXT,
+            idempotency_key TEXT UNIQUE,
 			started_at DATETIME,
 			finished_at DATETIME,
 			error TEXT,
@@ -263,7 +271,7 @@ func TestWorkerSecretLifecycle(t *testing.T) {
 		status repository.JobStatus
 	}{
 		{"success", repository.JobSucceeded},
-		{"permanent failure after retry", repository.JobFailed},
+		{"permanent failure after retry", repository.JobDead},
 		{"wrong tenant ciphertext", repository.JobFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -314,10 +322,10 @@ func TestWorkerSecretLifecycle(t *testing.T) {
 				if err := json.Unmarshal(request.Payload, &input); err != nil || input.Password != secret {
 					t.Error("agent did not receive original password")
 				}
-				if tc.status == repository.JobFailed {
+				if tc.status == repository.JobDead {
 					w.WriteHeader(http.StatusBadRequest)
 				}
-				_ = json.NewEncoder(w).Encode(map[string]string{"output": secret, "error": secret})
+				_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "output": secret, "error": secret})
 			}))
 			defer agent.Close()
 			worker := NewWorker(store, agentclient.New(agent.URL, "token"), slog.Default(), key)

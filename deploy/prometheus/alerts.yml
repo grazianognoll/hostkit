@@ -1,0 +1,65 @@
+groups:
+  - name: hostkit
+    rules:
+      - alert: AgentDown
+        expr: (up{job="hostkit-agent"} == 0) or (hostkit_agent_reachable == 0) or (hostkit_registered_agent_reachable == 0)
+        for: 2m
+        annotations:
+          summary: HostKit agent is unreachable
+      - alert: HostKitMonitoringStale
+        expr: (up{job="hostkit-backend"} == 0) or absent(hostkit_operations_snapshot_timestamp_seconds{group="core"}) or (time() - hostkit_operations_snapshot_timestamp_seconds{group="core"} > 120) or (time() - hostkit_operations_snapshot_timestamp_seconds{group="tenants"} > 900)
+        for: 2m
+        annotations:
+          summary: HostKit monitoring has stopped updating
+      - alert: QueueBacklog
+        expr: sum by (instance) (hostkit_job_queue_depth{state="pending"}) > 100
+        for: 5m
+        annotations:
+          summary: More than 100 jobs queued
+      - alert: OldestQueuedJob
+        expr: hostkit_job_oldest_queued_seconds > 900
+        annotations:
+          summary: A job has been queued for over 15 minutes
+      - alert: JobFailureRate
+        expr: (sum by (instance) (hostkit_job_terminal_last_hour{state=~"failed|dead"}) / sum by (instance) (hostkit_job_terminal_last_hour) > 0.1) and (sum by (instance) (hostkit_job_terminal_last_hour) >= 5)
+        annotations:
+          summary: More than 10 percent of jobs failed in the last hour
+      - alert: DeadLetters
+        expr: hostkit_job_dead_letters > 0
+        annotations:
+          summary: Jobs are in the dead-letter queue
+      - alert: BackupMissing
+        expr: time() - (hostkit_backup_last_success_timestamp_seconds + (hostkit_backup_last_success_timestamp_seconds == bool 0) * hostkit_backup_monitoring_since_timestamp_seconds) > hostkit_backup_expected_interval_seconds + 7200
+        annotations:
+          summary: No successful backup within the tenant schedule plus two hours
+      - alert: BackupFailures
+        expr: hostkit_backup_failures_last_day > 0
+        annotations:
+          summary: One or more backups failed in the last 24 hours
+      - alert: CertificateExpiring
+        expr: hostkit_cert_expiry_timestamp_seconds - time() < 14 * 24 * 3600
+        annotations:
+          summary: A website certificate expires within 14 days or has expired
+      - alert: CertificateProbeFailing
+        expr: hostkit_cert_probe_success == 0
+        for: 15m
+        annotations:
+          summary: A verified domain is failing its TLS certificate probe
+      - alert: TenantOverQuota
+        expr: hostkit_tenants_over_quota > 0
+        annotations:
+          summary: Tenants are over a monitored quota
+      - alert: MailHealthFailing
+        expr: hostkit_mail_healthy == 0
+        for: 2m
+        annotations:
+          summary: The configured mail backend is unhealthy
+      - alert: ReconcilerDriftOpen
+        expr: time() - hostkit_drift_oldest_detected_timestamp_seconds > 3600
+        annotations:
+          summary: A reconciliation drift has remained open for over an hour
+      - alert: DiskPressure
+        expr: (hostkit_disk_available_ratio < 0.1) or ((node_filesystem_avail_bytes{job="node",fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{job="node"} < 0.1) and on (instance,device,mountpoint) (node_filesystem_readonly == 0))
+        for: 10m
+        annotations:
+          summary: A writable host filesystem has less than 10 percent free space

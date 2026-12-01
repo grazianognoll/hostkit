@@ -43,7 +43,7 @@ Status legend:
 - [x] Define agent allowlist action contract (no generic shell)
 - [x] Implement API->agent authenticated request channel
 - [x] Implement async job queue model and worker
-- [x] Add job states: `pending`, `running`, `succeeded`, `failed`
+- [x] Add job states: `pending`, `running`, `succeeded`, `failed`, `dead`, `canceled`
 - [x] Add retry strategy for safe idempotent failures
 - [x] Expose job status endpoints in backend
 - [x] Build Next.js job status UI
@@ -109,7 +109,7 @@ Status legend:
 
 ## Milestone 7 - Hardening and Release
 
-- [x] Add 30-day audit log retention cleanup job
+- [x] Add configurable audit retention with a 365-day default
 - [x] Add structured logging standard (API + agent)
 - [x] Add health checks and readiness endpoints
 - [x] Run security hardening checklist (auth, sessions, agent, file writes)
@@ -175,3 +175,13 @@ Status legend:
 - [x] Persist hardened per-site Compose resource limits and recreate services through Compose.
 - [x] Apply XFS and ext4 disk quotas and show home usage versus the tenant's limit in the panel.
 - [ ] Verify SFTP, Compose recreation, and disk quota enforcement on a configured Linux host.
+
+### Operations core
+
+- [x] Add worker leases, backoff, dead-letter state, job keys, and admin job controls.
+- [x] Add tenant inventory, drift history, and corrective jobs for validated repair classes.
+- [x] Serialize site, domain, database and mail admission checks with panel writes.
+- [x] Audit mutation requests and job outcomes, with filters and append-only record enforcement.
+- [x] Add metrics, readiness, alert rules and webhook notifications, and an admin health and audit page.
+- [ ] Verify monitoring against the production agent, Mailcow, DNS provider, and webhook destination.
+- [ ] Verify privileged inventory probes and corrective jobs on a configured Linux host.

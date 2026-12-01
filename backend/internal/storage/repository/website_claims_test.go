@@ -161,27 +161,28 @@ func checkWebsiteClaims(t *testing.T, db *sql.DB, store repository.Store, pg boo
 		return job
 	}
 	first, second, independent := queue(owner.ID), queue(owner.ID), queue(other.ID)
-	claimJob := func(want int64) {
+	claimJob := func(want int64) repository.Job {
 		t.Helper()
 		job, err := store.Jobs().ClaimNextPending(ctx)
 		if err != nil || job.ID != want {
 			t.Fatalf("claimed job %d (%v), want %d", job.ID, err, want)
 		}
+		return job
 	}
 	claimJob(first.ID)
 	claimJob(independent.ID)
 	if _, err := store.Jobs().ClaimNextPending(ctx); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("a second job ran concurrently for same tenant: %v", err)
 	}
-	lease := `UPDATE jobs SET started_at=datetime('now','-11 minutes') WHERE id=?`
+	lease := `UPDATE jobs SET lease_until=datetime('now','-11 minutes') WHERE id=?`
 	if pg {
-		lease = `UPDATE jobs SET started_at=NOW()-INTERVAL '11 minutes' WHERE id=$1`
+		lease = `UPDATE jobs SET lease_until=NOW()-INTERVAL '11 minutes' WHERE id=$1`
 	}
 	if _, err := db.Exec(lease, first.ID); err != nil {
 		t.Fatal(err)
 	}
-	claimJob(first.ID)
-	if err := store.Jobs().Finish(ctx, first.ID, repository.JobSucceeded, "{}", nil); err != nil {
+	recovered := claimJob(first.ID)
+	if err := store.Jobs().Finish(repository.WithJobOwner(ctx, recovered), first.ID, repository.JobSucceeded, "{}", nil); err != nil {
 		t.Fatal(err)
 	}
 	claimJob(second.ID)

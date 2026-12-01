@@ -89,7 +89,7 @@ func (s *Server) handleDatabaseResource(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid database request"})
 		return
 	}
-	limit := s.getTenantLimit(ctx, tenant.ID, "max_databases", 5)
+	var limit int
 	var job repository.Job
 	var item any
 	err = s.store.WithDatabaseTransaction(ctx, tenant.ID, func(ctx context.Context) error {
@@ -98,7 +98,12 @@ func (s *Server) handleDatabaseResource(w http.ResponseWriter, r *http.Request, 
 		var err error
 		switch r.Method {
 		case http.MethodPost:
-			target.ID, action, item, err = s.createDatabaseResource(ctx, tenant, kind, req, limit)
+			limits, loadErr := s.loadPlanLimits(ctx, tenant.ID)
+			if loadErr != nil {
+				return loadErr
+			}
+			limit = limits.get("max_databases", 5)
+			target.ID, action, item, err = s.createDatabaseResource(ctx, tenant, kind, req, limits)
 		case http.MethodPut:
 			if kind != "user" {
 				return databaseRequestError{"remote access settings apply to database users", http.StatusMethodNotAllowed}
@@ -152,7 +157,7 @@ func (s *Server) handleDatabaseResource(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, http.StatusAccepted, map[string]any{kind: item, "job_id": job.ID})
 }
 
-func (s *Server) createDatabaseResource(ctx context.Context, tenant repository.Tenant, kind string, req databaseRequest, limit int) (int64, string, any, error) {
+func (s *Server) createDatabaseResource(ctx context.Context, tenant repository.Tenant, kind string, req databaseRequest, limits planLimits) (int64, string, any, error) {
 	if kind == "grant" {
 		db, err := s.store.ManagedDatabases().ByID(ctx, req.DatabaseID)
 		if err != nil || db.TenantID != tenant.ID {
@@ -211,11 +216,19 @@ func (s *Server) createDatabaseResource(ctx context.Context, tenant repository.T
 		if err != nil {
 			return 0, "", nil, databaseRequestError{err.Error(), http.StatusBadRequest}
 		}
+		existing, err := s.store.ManagedDatabaseUsers().ListByTenantID(ctx, tenant.ID)
+		if err != nil {
+			return 0, "", nil, err
+		}
+		if limit := limits.get("max_database_users", 10); len(existing) >= limit {
+			return 0, "", nil, databaseRequestError{fmt.Sprintf("database user limit reached (%d)", limit), http.StatusForbidden}
+		}
 		item, err := s.store.ManagedDatabaseUsers().Create(ctx, repository.ManagedDatabaseUser{
 			TenantID: tenant.ID, Username: name, Engine: engine, Status: "provisioning", RemoteCIDRs: strings.Join(cidrs, " "),
 		})
 		return item.ID, engine + "_create_user", item, err
 	}
+	limit := limits.get("max_databases", 5)
 	if limit <= 0 {
 		return 0, "", nil, repository.ErrDatabaseLimit
 	}
@@ -245,7 +258,7 @@ func (s *Server) nextDatabaseAction(ctx context.Context, tenantID int64, target 
 		}
 		job, err := s.store.Jobs().ByID(ctx, op.LastJobID)
 		var payload jobs.JobPayload
-		if err != nil || job.TenantID == nil || *job.TenantID != tenantID || job.Status != repository.JobFailed ||
+		if err != nil || job.TenantID == nil || *job.TenantID != tenantID || (job.Status != repository.JobFailed && job.Status != repository.JobDead) ||
 			json.Unmarshal([]byte(job.Payload), &payload) != nil || payload.Database == nil || *payload.Database != target {
 			return "", fmt.Errorf("failed operation unavailable")
 		}

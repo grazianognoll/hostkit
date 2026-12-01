@@ -4,9 +4,11 @@ import { useState, useEffect, useRef } from "react";
 
 const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
 
+const terminalJobStatuses = new Set(["succeeded", "failed", "dead", "canceled"]);
+
 export function useJobStatus({ scope = "admin", maxAttempts = 15 } = {}) {
   const [jobId, setJobId] = useState(null);
-  const [jobStatus, setJobStatus] = useState(null); // null | "pending" | "running" | "succeeded" | "failed"
+  const [jobStatus, setJobStatus] = useState(null);
   const [jobError, setJobError] = useState(null);
   const intervalRef = useRef(null);
 
@@ -29,8 +31,8 @@ export function useJobStatus({ scope = "admin", maxAttempts = 15 } = {}) {
         if (cancelled) return;
         const status = data.Status || data.status;
         setJobStatus(status);
-        if (status === "succeeded" || status === "failed") {
-          if (status === "failed") {
+        if (terminalJobStatuses.has(status)) {
+          if (status === "failed" || status === "dead") {
             setJobError(data.Error || data.error || "Job failed");
           }
           clearInterval(intervalRef.current);
@@ -62,11 +64,12 @@ export function useJobStatus({ scope = "admin", maxAttempts = 15 } = {}) {
   function jobLabel() {
     if (!jobId) return null;
     if (jobStatus === "succeeded") return `Job #${jobId} completed`;
-    if (jobStatus === "failed") return `Job #${jobId} failed: ${jobError || "unknown error"}`;
+    if (jobStatus === "canceled") return `Job #${jobId} canceled`;
+    if (jobStatus === "failed" || jobStatus === "dead") return `Job #${jobId} failed: ${jobError || "unknown error"}`;
     if (jobStatus === "running") return `Job #${jobId} running...`;
     if (jobStatus === "pending") return `Job #${jobId} pending...`;
     return `Job #${jobId}`;
   }
 
-  return { trackJob, jobId, jobStatus, jobError, jobLabel };
+  return { trackJob, jobId, jobStatus, jobError, jobLabel, isTerminal: terminalJobStatuses.has(jobStatus) };
 }

@@ -49,7 +49,7 @@ func BackfillSecrets(ctx context.Context, db *sql.DB, driver string, box *secret
 		if valid && job.SealedSecrets {
 			continue
 		}
-		terminal := status == repository.JobSucceeded || status == repository.JobFailed
+		terminal := status == repository.JobSucceeded || status == repository.JobFailed || status == repository.JobDead || status == repository.JobCanceled
 		if terminal || !valid {
 			scrubbed, sensitive, changed := redactPayload(payload)
 			if sensitive && (changed || detail.Valid) {

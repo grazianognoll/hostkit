@@ -44,13 +44,6 @@ func (s *Server) createMailDomain(w http.ResponseWriter, r *http.Request, tenant
 	item := repository.MailcowDomain{
 		TenantID: tenantID, DomainName: hostname,
 		DNSProvider: req.DNSProvider, OwnershipOverride: override,
-		MaxMailboxes: clampMailLimit(req.MaxMailboxes, s.getTenantLimit(r.Context(), tenantID, "mailcow_mailboxes", 10)),
-		MaxAliases:   clampMailLimit(req.MaxAliases, s.getTenantLimit(r.Context(), tenantID, "mailcow_aliases", 50)),
-		QuotaMB:      clampMailLimit(req.QuotaMB, s.getTenantLimit(r.Context(), tenantID, "mailcow_quota_mb", 1024)),
-	}
-	if item.MaxMailboxes <= 0 || item.MaxAliases < 0 || item.QuotaMB <= 0 || s.mailboxLimit(r.Context(), item) <= 0 {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "mail disabled by tenant limits"})
-		return
 	}
 	if err := s.setMailDNSSettings(&item, req.DNSProvider, req.DNSToken); err != nil {
 		writeJSON(w, err.code, map[string]string{"error": err.message})
@@ -68,6 +61,7 @@ func (s *Server) createMailDomain(w http.ResponseWriter, r *http.Request, tenant
 			return
 		}
 	}
+	setAuditTenant(r.Context(), &tenantID)
 	var job repository.Job
 	conflict := errors.New("mail domain already reserved")
 	err = s.store.WithDatabaseTransaction(r.Context(), tenantID, func(ctx context.Context) error {
@@ -80,6 +74,16 @@ func (s *Server) createMailDomain(w http.ResponseWriter, r *http.Request, tenant
 			// Allow a pending provision to be retried with its original settings.
 			item = existing
 		case errors.Is(err, sql.ErrNoRows):
+			limits, loadErr := s.loadPlanLimits(ctx, tenantID)
+			if loadErr != nil {
+				return loadErr
+			}
+			item.MaxMailboxes = clampMailLimit(req.MaxMailboxes, limits.get("mailcow_mailboxes", 10))
+			item.MaxAliases = clampMailLimit(req.MaxAliases, limits.get("mailcow_aliases", 50))
+			item.QuotaMB = clampMailLimit(req.QuotaMB, limits.get("mailcow_quota_mb", 1024))
+			if item.MaxMailboxes <= 0 || item.MaxAliases < 0 || item.QuotaMB <= 0 || limits.get("mailcow_mailbox_quota_mb", 256) <= 0 {
+				return mailRequestError{http.StatusForbidden, "mail disabled by tenant limits"}
+			}
 			item, err = repo.Create(ctx, item)
 			if err != nil {
 				return err
@@ -113,8 +117,7 @@ func (s *Server) createMailDomain(w http.ResponseWriter, r *http.Request, tenant
 		writeJSON(w, http.StatusConflict, map[string]string{"error": conflict.Error()})
 		return
 	}
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not queue mail domain"})
+	if writeQuotaError(w, err, "could not queue mail domain") {
 		return
 	}
 	action := "me.mailcow.domain.create"
@@ -147,17 +150,15 @@ func mailTokenAAD(domain repository.MailcowDomain) []byte {
 	return []byte(fmt.Sprintf("mail-dns-token:%d:%s", domain.TenantID, domain.DomainName))
 }
 
-func (s *Server) mailboxLimit(ctx context.Context, domain repository.MailcowDomain) int {
-	return min(domain.QuotaMB, s.getTenantLimit(ctx, domain.TenantID, "mailcow_quota_mb", 1024),
-		s.getTenantLimit(ctx, domain.TenantID, "mailcow_mailbox_quota_mb", 256))
-}
-
-func (s *Server) mailboxQuota(ctx context.Context, domain repository.MailcowDomain, excludeID int64, requested int) (int, error) {
+func (s *Server) mailboxQuota(ctx context.Context, domain repository.MailcowDomain, excludeID int64, requested int, limits planLimits) (int, error) {
 	boxes, err := s.store.MailcowMailboxes().ListByDomainID(ctx, domain.ID)
 	if err != nil {
 		return 0, err
 	}
-	remaining := min(domain.QuotaMB, s.getTenantLimit(ctx, domain.TenantID, "mailcow_quota_mb", 1024))
+	remaining := min(domain.QuotaMB, limits.get("mailcow_quota_mb", 1024))
+	if remaining <= 0 {
+		return 0, nil
+	}
 	for _, box := range boxes {
 		if box.ID != excludeID {
 			remaining -= max(0, box.QuotaMB)
@@ -166,7 +167,7 @@ func (s *Server) mailboxQuota(ctx context.Context, domain repository.MailcowDoma
 			}
 		}
 	}
-	return clampMailLimit(requested, min(remaining, s.mailboxLimit(ctx, domain))), nil
+	return clampMailLimit(requested, min(remaining, limits.get("mailcow_mailbox_quota_mb", 256))), nil
 }
 
 func (s *Server) setMailDNSSettings(domain *repository.MailcowDomain, provider, token string) *mailRequestError {

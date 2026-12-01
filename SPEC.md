@@ -122,6 +122,7 @@ All mutating infrastructure actions must execute as async jobs through the agent
 - Traefik routing labels must be generated deterministically from hostnames validated by the API and revalidated by the agent
 - The agent allowlists MySQL database and account names and sends statements to the MySQL client on stdin
 - Customer MySQL and PostgreSQL use a private Docker network, separate administration credentials, and tenant-prefixed identities. The tenant database count cap spans both engines and is enforced atomically. Provisioning status follows agent confirmation. MySQL supports opt-in TLS remote allowlists and usage-based privilege restrictions. PostgreSQL enforces size limits by revoking tenant CONNECT, disconnecting existing tenant sessions, and setting the database read-only by default until recovery.
+- Expose public process liveness and sanitized backend readiness. Serve metrics on separate listeners and protect the operations console with admin authentication and MFA.
 - Operations must be idempotent (safe to retry)
 - Failed operations must return structured errors and avoid partial silent failure
 - Every mutating action creates:
@@ -160,8 +161,9 @@ All mutating infrastructure actions must execute as async jobs through the agent
 - `domains` (site_id, hostname, dns_status, active)
 - `feature_toggles` (tenant_id, feature_name, enabled, limit_value optional)
 - `email_forward_rules` (tenant_id/domain_id, source, destination, enabled)
-- `jobs` (type, actor, tenant_id, payload, status, started_at, finished_at, error)
-- `audit_logs` (actor_id, actor_role, tenant_id, action, target, result, metadata, created_at)
+- `jobs` (type, actor, tenant_id, payload, status, attempts, retry timing, worker lease, idempotency key, error)
+- `audit_logs` (actor_id, actor_role, tenant_id, action, target, result, redacted metadata, created_at, IP, user agent, request ID)
+- `tenant_drift` (tenant_id, kind, resource, expected, actual, detected_at, resolved_at)
 
 ## 11. API Requirements (Minimum Surface)
 

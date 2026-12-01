@@ -27,8 +27,10 @@ func (s *Store) Domains() repository.DomainRepository           { return &domain
 func (s *Store) EmailForwardRules() repository.EmailForwardRuleRepository {
 	return &emailForwardRuleRepo{db: s.db}
 }
-func (s *Store) Jobs() repository.JobRepository           { return &jobRepo{db: s.db} }
-func (s *Store) AuditLogs() repository.AuditLogRepository { return &auditLogRepo{db: s.db} }
+func (s *Store) Jobs() repository.JobRepository { return repository.SQLJobs{DB: s.db, Postgres: true} }
+func (s *Store) AuditLogs() repository.AuditLogRepository {
+	return repository.SQLAudit{DB: s.db, Postgres: true}
+}
 func (s *Store) FeatureToggles() repository.FeatureToggleRepository {
 	return &featureToggleRepo{db: s.db}
 }
@@ -70,8 +72,6 @@ type sshKeyRepo struct{ db *sql.DB }
 type siteRepo struct{ db *sql.DB }
 type domainRepo struct{ db *sql.DB }
 type emailForwardRuleRepo struct{ db *sql.DB }
-type jobRepo struct{ db *sql.DB }
-type auditLogRepo struct{ db *sql.DB }
 type featureToggleRepo struct{ db *sql.DB }
 type mailcowDomainRepo struct{ db *sql.DB }
 type mailcowMailboxRepo struct{ db *sql.DB }
@@ -98,4 +98,10 @@ func (s *Store) SetDatabaseOperation(ctx context.Context, kind string, tenantID,
 
 func (s *Store) Backups() repository.BackupRepository {
 	return repository.SQLBackups{DB: s.db}
+}
+
+func (s *Store) Drift() repository.DriftRepository { return repository.SQLDrift{DB: s.db} }
+
+func (s *Store) Operations() repository.OperationsRepository {
+	return repository.SQLOperations{DB: s.db, Postgres: true}
 }

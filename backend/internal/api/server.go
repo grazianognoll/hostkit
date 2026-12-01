@@ -60,12 +60,15 @@ type Config struct {
 }
 
 type Server struct {
-	store      repository.Store
-	cfg        Config
-	dbPinger   DBPinger
-	domainDNS  domainDNS
-	apiLimiter *auth.APIRateLimiter
-	mailHealth atomic.Pointer[mailHealth]
+	store           repository.Store
+	cfg             Config
+	dbPinger        DBPinger
+	domainDNS       domainDNS
+	apiLimiter      *auth.APIRateLimiter
+	mailHealth      atomic.Pointer[mailHealth]
+	readiness       readinessConfig
+	operations      *operationsMonitor
+	monitorDiskPath string
 
 	limiter  *auth.LoginLimiter
 	webauthn *webauthnlib.WebAuthn
@@ -170,8 +173,10 @@ func NewServer(store repository.Store, cfg Config) *Server {
 }
 
 func (s *Server) Handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", s.handleHealth)
+	mux := &routeMux{ServeMux: http.NewServeMux(), patterns: make(map[string]struct{})}
+	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("GET /readyz", s.handleReadiness)
+	mux.Handle("/api/admin/health", s.withBrowserOrigin(s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminHealth), repository.RoleAdmin)), http.MethodGet))
 	mux.Handle("/api/auth/login", s.withAuthBrowserOrigin(http.HandlerFunc(s.handleLogin)))
 	mux.Handle("/api/auth/login/passkey/finish", s.withAuthBrowserOrigin(http.HandlerFunc(s.handlePasskeyLoginFinish)))
 	mux.Handle("/api/auth/logout", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleLogout)))))
@@ -194,12 +199,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/admin/domains/verification", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminDomainVerification), repository.RoleAdmin))))
 	mux.Handle("/api/admin/ping", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminPing), repository.RoleAdmin)))
 	mux.Handle("/api/admin/jobs", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminJobs), repository.RoleAdmin))))
-	mux.Handle("/api/admin/jobs/", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminJobByID), repository.RoleAdmin)))
+	mux.Handle("/api/admin/jobs/", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminJobByID), repository.RoleAdmin))), http.MethodGet, http.MethodPost))
 	mux.Handle("/api/admin/tenants", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenants), repository.RoleAdmin))))
+	mux.Handle("/api/admin/tenants/{tenant}/reconcile", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminReconcile), repository.RoleAdmin))), http.MethodGet, http.MethodPost))
 	mux.Handle("/api/admin/tenants/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantFeatures), repository.RoleAdmin))))
 	mux.Handle("/api/admin/impersonation/start", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminImpersonationStart), repository.RoleAdmin))))
 	mux.Handle("/api/admin/impersonation/stop", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminImpersonationStop), repository.RoleAdmin, repository.RoleClient))))
-	mux.Handle("/api/admin/audit-logs", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminAuditLogs), repository.RoleAdmin)))
+	mux.Handle("/api/admin/audit-logs", s.withBrowserOrigin(s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminAuditLogs), repository.RoleAdmin)), http.MethodGet))
 	mux.Handle("/api/admin/password-reset", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminPasswordReset), repository.RoleAdmin))))
 	mux.Handle("/api/admin/tenants/status", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantStatus), repository.RoleAdmin))))
 	mux.HandleFunc("/api/auth/reset-password", s.handleResetPassword)
@@ -231,17 +237,15 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/auth/mfa/totp/verify", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleTOTPVerify)))))
 	mux.Handle("/api/auth/mfa/passkey/register/begin", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyRegisterBegin))))
 	mux.Handle("/api/auth/mfa/passkey/register/finish", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyRegisterFinish))))
-	return mux
+	handler := s.auditMutations(mux)
+	if s.operations != nil {
+		return s.operations.instrument(mux, handler)
+	}
+	return handler
 }
 
-func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	if s.dbPinger != nil {
-		if err := s.dbPinger.PingContext(r.Context()); err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "unhealthy", "db": "unreachable"})
-			return
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "db": "ok"})
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 // DBPinger allows optional DB health check injection.
@@ -700,17 +704,6 @@ func (s *Server) handleMeSites(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": items})
 	case http.MethodPost:
-		// Enforce site limit
-		existingSites, err := s.store.Sites().ListByTenantID(r.Context(), *p.User.TenantID)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load sites failed"})
-			return
-		}
-		maxSites := min(256, s.getTenantLimit(r.Context(), *p.User.TenantID, "max_sites", 10))
-		if len(existingSites) >= maxSites {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": fmt.Sprintf("site limit reached (%d)", maxSites)})
-			return
-		}
 		var req struct {
 			Name string `json:"name"`
 			Path string `json:"path"`
@@ -729,26 +722,39 @@ func (s *Server) handleMeSites(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		if s.cfg.AgentClient != nil {
-			usage, err := s.measureTenantUsage(r.Context(), *p.User.TenantID)
+		tenantID := *p.User.TenantID
+		var item repository.Site
+		err := s.store.WithDatabaseTransaction(r.Context(), tenantID, func(ctx context.Context) error {
+			existing, err := s.store.Sites().ListByTenantID(ctx, tenantID)
 			if err != nil {
-				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant disk usage unavailable"})
-				return
+				return err
 			}
-			if usage.DiskBytes >= usage.DiskLimitBytes {
-				writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant disk limit reached"})
-				return
+			limits, err := s.loadPlanLimits(ctx, tenantID)
+			if err != nil {
+				return err
 			}
-		}
-		item, err := s.store.Sites().Create(r.Context(), repository.Site{
-			TenantID:       *p.User.TenantID,
-			Name:           name,
-			Runtime:        req.Runtime,
-			RuntimeVersion: req.Version,
-			Path:           strings.TrimSpace(req.Path),
+			if limit := min(256, limits.get("max_sites", 10)); len(existing) >= limit {
+				return mailRequestError{http.StatusForbidden, fmt.Sprintf("site limit reached (%d)", limit)}
+			}
+			tenant, err := s.store.Tenants().ByID(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			if s.cfg.AgentClient != nil || tenant.AgentID != nil {
+				usage, err := s.measureTenantUsage(ctx, tenantID)
+				if err != nil {
+					return mailRequestError{http.StatusServiceUnavailable, "tenant disk usage unavailable"}
+				}
+				if usage.DiskBytes >= usage.DiskLimitBytes {
+					return mailRequestError{http.StatusForbidden, "tenant disk limit reached"}
+				}
+			}
+			item, err = s.store.Sites().Create(ctx, repository.Site{
+				TenantID: tenantID, Name: name, Runtime: req.Runtime, RuntimeVersion: req.Version, Path: strings.TrimSpace(req.Path),
+			})
+			return err
 		})
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create site failed"})
+		if writeQuotaError(w, err, "create site failed") {
 			return
 		}
 		_ = s.audit(r.Context(), &p.User, "me.sites.create", fmt.Sprintf("site:%d", item.ID), "success", "{}")
@@ -798,17 +804,6 @@ func (s *Server) handleMeSiteDomains(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": visible})
 	case http.MethodPost:
-		// Enforce domain limit per tenant
-		allDomains, collectErr := repository.ActiveTenantDomains(r.Context(), s.store, *p.User.TenantID)
-		if collectErr != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "count domains failed"})
-			return
-		}
-		maxDomains := s.getTenantLimit(r.Context(), *p.User.TenantID, "max_domains", 20)
-		if len(allDomains) >= maxDomains {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": fmt.Sprintf("domain limit reached (%d)", maxDomains)})
-			return
-		}
 		var req struct {
 			Hostname string `json:"hostname"`
 		}
@@ -825,16 +820,38 @@ func (s *Server) handleMeSiteDomains(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "hostname is too long for the verification record"})
 			return
 		}
-		item, err := s.store.Domains().Create(r.Context(), repository.Domain{
-			SiteID: siteID, Hostname: hostname, DNSStatus: "unchecked", Active: true, VerificationToken: newDomainToken(),
-			ClaimExpiresAt: time.Now().Add(domainClaimTTL).Unix(),
+		tenantID := *p.User.TenantID
+		var item repository.Domain
+		err = s.store.WithDatabaseTransaction(r.Context(), tenantID, func(ctx context.Context) error {
+			site, err := s.store.Sites().ByID(ctx, siteID)
+			if errors.Is(err, sql.ErrNoRows) || (err == nil && site.TenantID != tenantID) {
+				return mailRequestError{http.StatusNotFound, "site not found"}
+			}
+			if err != nil {
+				return err
+			}
+			domains, err := repository.ActiveTenantDomains(ctx, s.store, tenantID)
+			if err != nil {
+				return err
+			}
+			limits, err := s.loadPlanLimits(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			if limit := limits.get("max_domains", 20); len(domains) >= limit {
+				return mailRequestError{http.StatusForbidden, fmt.Sprintf("domain limit reached (%d)", limit)}
+			}
+			item, err = s.store.Domains().Create(ctx, repository.Domain{
+				SiteID: siteID, Hostname: hostname, DNSStatus: "unchecked", Active: true, VerificationToken: newDomainToken(),
+				ClaimExpiresAt: time.Now().Add(domainClaimTTL).Unix(),
+			})
+			return err
 		})
 		if errors.Is(err, repository.ErrDomainClaimConflict) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "site already has a claim for this hostname"})
 			return
 		}
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create domain failed"})
+		if writeQuotaError(w, err, "create domain failed") {
 			return
 		}
 		_ = s.audit(r.Context(), &p.User, "me.domains.create", fmt.Sprintf("domain:%d", item.ID), "success", "{}")
@@ -916,10 +933,6 @@ func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Req
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		if err := s.validateForwardingOwnership(r.Context(), *p.User.TenantID, req.DomainID); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
 		if err := validateForwardSource(req.Source); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -932,20 +945,28 @@ func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Req
 		if req.Enabled != nil {
 			enabled = *req.Enabled
 		}
-		item, err := s.store.EmailForwardRules().Create(r.Context(), repository.EmailForwardRule{
-			TenantID:    *p.User.TenantID,
-			DomainID:    req.DomainID,
-			Source:      normalizeForwardSource(req.Source),
-			Destination: normalizeDestinations(req.Destination),
-			Enabled:     enabled,
+		var item repository.EmailForwardRule
+		var job repository.Job
+		err := s.store.WithDatabaseTransaction(r.Context(), *p.User.TenantID, func(ctx context.Context) error {
+			if err := s.validateForwardingOwnership(ctx, *p.User.TenantID, req.DomainID); err != nil {
+				return mailRequestError{http.StatusBadRequest, err.Error()}
+			}
+			candidate := repository.EmailForwardRule{
+				TenantID: *p.User.TenantID, DomainID: req.DomainID, Source: normalizeForwardSource(req.Source),
+				Destination: normalizeDestinations(req.Destination), Enabled: enabled,
+			}
+			if err := s.checkAliasLimit(ctx, candidate); err != nil {
+				return err
+			}
+			var err error
+			item, err = s.store.EmailForwardRules().Create(ctx, candidate)
+			if err != nil {
+				return err
+			}
+			job, err = s.enqueueMailForwardingRefresh(ctx, p.User, *p.User.TenantID)
+			return err
 		})
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create forwarding rule failed"})
-			return
-		}
-		job, err := s.enqueueMailForwardingRefresh(r.Context(), p.User, *p.User.TenantID)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue forwarding sync failed"})
+		if writeQuotaError(w, err, "create forwarding rule failed") {
 			return
 		}
 		_ = s.audit(r.Context(), &p.User, "me.email_forwarding.create", fmt.Sprintf("rule:%d", item.ID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
@@ -962,51 +983,46 @@ func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Req
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		item, err := s.store.EmailForwardRules().ByID(r.Context(), req.RuleID)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "rule not found"})
-				return
+		var item repository.EmailForwardRule
+		var job repository.Job
+		err := s.store.WithDatabaseTransaction(r.Context(), *p.User.TenantID, func(ctx context.Context) error {
+			var err error
+			item, err = s.forwardingRuleForTenant(ctx, *p.User.TenantID, req.RuleID)
+			if err != nil {
+				return err
 			}
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load rule failed"})
-			return
-		}
-		if item.TenantID != *p.User.TenantID {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
-			return
-		}
-		if req.DomainID != nil {
-			if err := s.validateForwardingOwnership(r.Context(), *p.User.TenantID, req.DomainID); err != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-				return
+			if req.DomainID != nil {
+				if err := s.validateForwardingOwnership(ctx, *p.User.TenantID, req.DomainID); err != nil {
+					return mailRequestError{http.StatusBadRequest, err.Error()}
+				}
+				item.DomainID = req.DomainID
 			}
-			item.DomainID = req.DomainID
-		}
-		if req.Source != "" {
-			if err := validateForwardSource(req.Source); err != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-				return
+			if req.Source != "" {
+				if err := validateForwardSource(req.Source); err != nil {
+					return mailRequestError{http.StatusBadRequest, err.Error()}
+				}
+				item.Source = normalizeForwardSource(req.Source)
 			}
-			item.Source = normalizeForwardSource(req.Source)
-		}
-		if req.Destination != "" {
-			if err := validateForwardDestination(req.Destination); err != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-				return
+			if req.Destination != "" {
+				if err := validateForwardDestination(req.Destination); err != nil {
+					return mailRequestError{http.StatusBadRequest, err.Error()}
+				}
+				item.Destination = normalizeDestinations(req.Destination)
 			}
-			item.Destination = normalizeDestinations(req.Destination)
-		}
-		if req.Enabled != nil {
-			item.Enabled = *req.Enabled
-		}
-		item, err = s.store.EmailForwardRules().Update(r.Context(), item)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update rule failed"})
-			return
-		}
-		job, err := s.enqueueMailForwardingRefresh(r.Context(), p.User, *p.User.TenantID)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue forwarding sync failed"})
+			if req.Enabled != nil {
+				item.Enabled = *req.Enabled
+			}
+			if err := s.checkAliasLimit(ctx, item); err != nil {
+				return err
+			}
+			item, err = s.store.EmailForwardRules().Update(ctx, item)
+			if err != nil {
+				return err
+			}
+			job, err = s.enqueueMailForwardingRefresh(ctx, p.User, *p.User.TenantID)
+			return err
+		})
+		if writeQuotaError(w, err, "update forwarding rule failed") {
 			return
 		}
 		_ = s.audit(r.Context(), &p.User, "me.email_forwarding.update", fmt.Sprintf("rule:%d", item.ID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
@@ -1018,26 +1034,19 @@ func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Req
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "rule_id query parameter is required"})
 			return
 		}
-		item, err := s.store.EmailForwardRules().ByID(r.Context(), ruleID)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "rule not found"})
-				return
+		var job repository.Job
+		err = s.store.WithDatabaseTransaction(r.Context(), *p.User.TenantID, func(ctx context.Context) error {
+			if _, err := s.forwardingRuleForTenant(ctx, *p.User.TenantID, ruleID); err != nil {
+				return err
 			}
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load rule failed"})
-			return
-		}
-		if item.TenantID != *p.User.TenantID {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
-			return
-		}
-		if err := s.store.EmailForwardRules().DeleteByID(r.Context(), ruleID); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "delete rule failed"})
-			return
-		}
-		job, err := s.enqueueMailForwardingRefresh(r.Context(), p.User, *p.User.TenantID)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue forwarding sync failed"})
+			if err := s.store.EmailForwardRules().DeleteByID(ctx, ruleID); err != nil {
+				return err
+			}
+			var err error
+			job, err = s.enqueueMailForwardingRefresh(ctx, p.User, *p.User.TenantID)
+			return err
+		})
+		if writeQuotaError(w, err, "delete forwarding rule failed") {
 			return
 		}
 		_ = s.audit(r.Context(), &p.User, "me.email_forwarding.delete", fmt.Sprintf("rule:%d", ruleID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
@@ -1120,6 +1129,10 @@ func (s *Server) handleAdminJobs(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "a positive tenant_id is required"})
 			return
 		}
+		if req.Action == jobs.TenantInventoryAction || req.Action == jobs.DatabaseQuotaRepairAction {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "use the tenant reconcile endpoint"})
+			return
+		}
 		if req.Action == "set_tenant_suspension" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "use the tenant status endpoint"})
 			return
@@ -1142,7 +1155,29 @@ func (s *Server) handleAdminJobs(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "use the dedicated mail endpoints"})
 			return
 		}
-		item, err := s.enqueueAgentActionJob(r.Context(), p.User, req.Action, req.TenantID, payloadAny, req.MaxAttempts)
+		ctx := r.Context()
+		tenant, err := s.store.Tenants().ByID(ctx, *req.TenantID)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load tenant failed"})
+			return
+		}
+		setAuditTenant(ctx, &tenant.ID)
+		if key := r.Header.Get("Idempotency-Key"); key != "" {
+			if !validIdempotencyKey.MatchString(key) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid idempotency key"})
+				return
+			}
+			ctx = jobIdempotencyContext(ctx, p.User.ID, tenant.ID, req.Action, key)
+		}
+		if req.MaxAttempts < 0 || req.MaxAttempts > 20 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "max_attempts must be between 0 and 20"})
+			return
+		}
+		item, err := s.enqueueAgentActionJob(ctx, p.User, req.Action, &tenant.ID, payloadAny, req.MaxAttempts)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create job failed"})
 			return
@@ -1156,14 +1191,17 @@ func (s *Server) handleAdminJobs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminJobByID(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+	jobID, operation, err := adminJobPath(r.URL.Path)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	raw := strings.TrimPrefix(r.URL.Path, "/api/admin/jobs/")
-	jobID, err := strconv.ParseInt(strings.Trim(raw, "/"), 10, 64)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid job id"})
+	if operation != "" && r.Method == http.MethodPost {
+		s.changeAdminJob(w, r, jobID, operation)
+		return
+	}
+	if operation != "" || r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 		return
 	}
 	item, err := s.store.Jobs().ByID(r.Context(), jobID)
@@ -1240,6 +1278,7 @@ func (s *Server) handleAdminTenants(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue job failed"})
 			return
 		}
+		setAuditTenant(r.Context(), &tenant.ID)
 		_ = s.audit(r.Context(), &p.User, "admin.tenant.create", fmt.Sprintf("tenant:%d", tenant.ID), "success", fmt.Sprintf(`{"job_id":%d,"user_id":%d}`, job.ID, user.ID))
 		writeJSON(w, http.StatusAccepted, map[string]any{
 			"tenant": tenant,
@@ -1291,30 +1330,35 @@ func (s *Server) handleAdminTenantFeatures(w http.ResponseWriter, r *http.Reques
 		}
 		var results []repository.FeatureToggle
 		diskChanged, containerChanged := false, false
-		for _, f := range req.Features {
-			name := strings.TrimSpace(f.FeatureName)
-			if name == "" {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "feature_name is required"})
-				return
+		err := s.store.WithDatabaseTransaction(r.Context(), tenantID, func(ctx context.Context) error {
+			for _, f := range req.Features {
+				name := strings.TrimSpace(f.FeatureName)
+				if name == "" {
+					return mailRequestError{http.StatusBadRequest, "feature_name is required"}
+				}
+				item, err := s.store.FeatureToggles().Upsert(ctx, repository.FeatureToggle{
+					TenantID:    tenantID,
+					FeatureName: name,
+					Enabled:     f.Enabled,
+					LimitValue:  f.LimitValue,
+				})
+				if err != nil {
+					return err
+				}
+				results = append(results, item)
+				switch name {
+				case "max_disk_mb":
+					diskChanged = true
+				case "max_cpu_cores", "max_memory_mb", "max_pids":
+					containerChanged = true
+				}
 			}
-			item, err := s.store.FeatureToggles().Upsert(r.Context(), repository.FeatureToggle{
-				TenantID:    tenantID,
-				FeatureName: name,
-				Enabled:     f.Enabled,
-				LimitValue:  f.LimitValue,
-			})
-			if err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "upsert feature failed"})
-				return
-			}
-			results = append(results, item)
-			switch name {
-			case "max_disk_mb":
-				diskChanged = true
-			case "max_cpu_cores", "max_memory_mb", "max_pids":
-				containerChanged = true
-			}
+			return nil
+		})
+		if writeQuotaError(w, err, "upsert feature failed") {
+			return
 		}
+		setAuditTenant(r.Context(), &tenantID)
 		_ = s.audit(r.Context(), &p.User, "admin.features.update", fmt.Sprintf("tenant:%d", tenantID), "success", fmt.Sprintf(`{"count":%d}`, len(req.Features)))
 		response := map[string]any{"features": results}
 		for _, change := range []struct {
@@ -1387,6 +1431,7 @@ func (s *Server) handleAdminImpersonationStart(w http.ResponseWriter, r *http.Re
 		return
 	}
 	s.setSessionCookie(w, sessionToken, session.ExpiresAt)
+	setAuditTenant(r.Context(), target.TenantID)
 	_ = s.audit(r.Context(), &p.User, "admin.impersonation.start", fmt.Sprintf("user:%d", target.ID), "success", fmt.Sprintf(`{"impersonator_id":%d}`, p.User.ID))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"csrf_token":    csrfToken,
@@ -1418,14 +1463,12 @@ func (s *Server) handleAdminAuditLogs(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 		return
 	}
-	limit := 100
-	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err == nil && parsed > 0 && parsed <= 500 {
-			limit = parsed
-		}
+	filter, err := parseAuditFilter(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
 	}
-	logs, err := s.store.AuditLogs().ListRecent(r.Context(), limit)
+	logs, err := s.store.AuditLogs().List(r.Context(), filter)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list audit logs failed"})
 		return
@@ -1640,6 +1683,7 @@ func (s *Server) handleAdminPasswordReset(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create reset token failed"})
 		return
 	}
+	setAuditTenant(r.Context(), target.TenantID)
 	_ = s.audit(r.Context(), &p.User, "admin.password_reset.create", fmt.Sprintf("user:%d", target.ID), "success", fmt.Sprintf(`{"token_id":%d}`, resetToken.ID))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"reset_token": token,
@@ -1687,6 +1731,7 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load user failed"})
 		return
 	}
+	setAuditUser(r.Context(), user)
 	hash, err := auth.HashPassword(req.NewPassword)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "hash password failed"})
@@ -1727,6 +1772,7 @@ func (s *Server) handleAdminTenantStatus(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
 		return
 	}
+	setAuditTenant(r.Context(), &tenant.ID)
 	job, err := s.enqueueAgentActionJob(r.Context(), p.User, "set_tenant_suspension", &tenant.ID, map[string]any{"status": req.Status})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue tenant status failed"})
@@ -1943,6 +1989,7 @@ func (s *Server) handleAdminTenantAssignAgent(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update tenant failed"})
 		return
 	}
+	setAuditTenant(r.Context(), &tenant.ID)
 	_ = s.audit(r.Context(), &p.User, "admin.tenant.assign_agent", fmt.Sprintf("tenant:%d", tenant.ID), "success",
 		fmt.Sprintf(`{"agent_id":%v}`, req.AgentID))
 	writeJSON(w, http.StatusOK, map[string]any{"tenant": tenant})
@@ -2685,7 +2732,11 @@ func (s *Server) withBrowserOrigin(next http.Handler, methods ...string) http.Ha
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			if r.Method == http.MethodOptions && slices.Contains(methods, r.Header.Get("Access-Control-Request-Method")) {
 				w.Header().Set("Access-Control-Allow-Methods", strings.Join(methods, ", "))
-				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, "+csrfHeaderName)
+				headers := "Content-Type, " + csrfHeaderName
+				if r.Pattern == "/api/admin/tenants/{tenant}/reconcile" {
+					headers += ", Idempotency-Key"
+				}
+				w.Header().Set("Access-Control-Allow-Headers", headers)
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
@@ -2716,6 +2767,7 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "session user not found"})
 			return
 		}
+		setAuditUser(r.Context(), user)
 		if strings.HasPrefix(session.TokenID, enrollmentSessionPrefix) {
 			switch r.URL.Path {
 			case "/api/auth/mfa/totp/enroll", "/api/auth/mfa/totp/verify", "/api/auth/logout":
@@ -2810,18 +2862,20 @@ func (s *Server) clearSessionCookie(w http.ResponseWriter) {
 }
 
 func (s *Server) audit(ctx context.Context, user *repository.User, action, target, result, metadata string) error {
-	if user == nil {
-		return nil
+	entry := repository.AuditLog{
+		ActorRole: "anonymous", Action: action, Target: target, Result: result,
+		Metadata: jobs.RedactAuditDetails(metadata),
 	}
-	_, err := s.store.AuditLogs().Create(ctx, repository.AuditLog{
-		ActorID:   user.ID,
-		ActorRole: user.Role,
-		TenantID:  user.TenantID,
-		Action:    action,
-		Target:    target,
-		Result:    result,
-		Metadata:  metadata,
-	})
+	if user != nil {
+		entry.ActorID, entry.ActorRole, entry.TenantID = user.ID, user.Role, user.TenantID
+	}
+	if info, ok := ctx.Value(requestAuditKey{}).(*requestAudit); ok {
+		entry.IP, entry.UserAgent, entry.RequestID = info.ip, info.agent, info.id
+		if info.tenant != nil {
+			entry.TenantID = info.tenant
+		}
+	}
+	_, err := s.store.AuditLogs().Create(ctx, entry)
 	if err != nil {
 		slog.Error("audit log write failed", "action", action, "target", target, "error", err)
 	}
@@ -2863,6 +2917,7 @@ func (s *Server) createSessionAndRespond(w http.ResponseWriter, r *http.Request,
 	}
 
 	s.setSessionCookie(w, sessionToken, session.ExpiresAt)
+	setAuditUser(r.Context(), user)
 	_ = s.audit(r.Context(), &user, "auth.login", "user:"+user.Username, "success", auditMetadata)
 	if tokenPrefix == enrollmentSessionPrefix {
 		writeJSON(w, http.StatusForbidden, map[string]string{
@@ -2897,18 +2952,23 @@ func (s *Server) enqueueAgentJob(ctx context.Context, user repository.User, tena
 	if err != nil {
 		return repository.Job{}, err
 	}
-	retries := 3
+	attempts := jobs.ActionMaxAttempts(payload.Action)
 	if len(maxAttempts) > 0 && maxAttempts[0] > 0 {
-		retries = maxAttempts[0]
+		attempts = min(attempts, maxAttempts[0])
+	}
+	var key *string
+	if value, ok := ctx.Value(idempotencyKeyContext{}).(string); ok {
+		key = &value
 	}
 	return s.store.Jobs().Create(ctx, repository.Job{
-		Type:        "agent_action",
-		Attempts:    0,
-		MaxAttempts: retries,
-		ActorID:     user.ID,
-		TenantID:    tenantID,
-		Payload:     string(payloadRaw),
-		Status:      repository.JobPending,
+		IdempotencyKey: key,
+		Type:           "agent_action",
+		Attempts:       0,
+		MaxAttempts:    attempts,
+		ActorID:        user.ID,
+		TenantID:       tenantID,
+		Payload:        string(payloadRaw),
+		Status:         repository.JobPending,
 	})
 }
 
@@ -2976,6 +3036,17 @@ func (s *Server) enqueueMailcowAliasSync(ctx context.Context, user repository.Us
 		return s.enqueueAgentActionJob(ctx, user, "mailcow_sync_aliases", &tenantID, map[string]any{"domain": "none"})
 	}
 	return lastJob, nil
+}
+
+func (s *Server) forwardingRuleForTenant(ctx context.Context, tenantID, id int64) (repository.EmailForwardRule, error) {
+	rule, err := s.store.EmailForwardRules().ByID(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return rule, mailRequestError{http.StatusNotFound, "rule not found"}
+	}
+	if err == nil && rule.TenantID != tenantID {
+		return rule, mailRequestError{http.StatusForbidden, "forbidden"}
+	}
+	return rule, err
 }
 
 func (s *Server) validateForwardingOwnership(ctx context.Context, tenantID int64, domainID *int64) error {
@@ -3214,19 +3285,6 @@ func (s *Server) tenantHasFeature(ctx context.Context, tenantID int64, feature s
 		}
 	}
 	return false
-}
-
-func (s *Server) getTenantLimit(ctx context.Context, tenantID int64, feature string, defaultVal int) int {
-	toggles, err := s.store.FeatureToggles().ListByTenantID(ctx, tenantID)
-	if err != nil {
-		return defaultVal
-	}
-	for _, t := range toggles {
-		if t.FeatureName == feature && t.Enabled && t.LimitValue != nil {
-			return int(*t.LimitValue)
-		}
-	}
-	return defaultVal
 }
 
 func canAccessTenant(user repository.User, tenantID int64) bool {

@@ -111,3 +111,36 @@ func (c *Client) MailboxUsage(ctx context.Context, address string) (MailboxUsage
 	}
 	return MailboxUsage{Username: result.Username, Bytes: bytes}, nil
 }
+
+type MailboxState struct {
+	Exists bool
+	Active bool
+	Quota  int64
+}
+
+func (c *Client) MailboxState(ctx context.Context, address string) (MailboxState, error) {
+	var raw map[string]json.RawMessage
+	if err := c.get(ctx, "/get/mailbox/"+url.PathEscape(address), &raw); err != nil {
+		return MailboxState{}, err
+	}
+	if raw == nil {
+		return MailboxState{}, fmt.Errorf("invalid Mailcow mailbox response")
+	}
+	if len(raw) == 0 || string(raw["username"]) == "null" {
+		return MailboxState{}, nil
+	}
+
+	var username string
+	if json.Unmarshal(raw["username"], &username) != nil || username != address {
+		return MailboxState{}, fmt.Errorf("unexpected Mailcow mailbox")
+	}
+	var quota int64
+	if json.Unmarshal([]byte(strings.Trim(string(raw["quota"]), `"`)), &quota) != nil || quota < 0 || string(raw["quota"]) == "null" {
+		return MailboxState{}, fmt.Errorf("invalid Mailcow mailbox quota")
+	}
+	active := strings.Trim(string(raw["active"]), `"`)
+	if active != "1" && active != "0" && active != "true" && active != "false" {
+		return MailboxState{}, fmt.Errorf("invalid Mailcow mailbox active flag")
+	}
+	return MailboxState{Exists: true, Active: active == "1" || active == "true", Quota: quota}, nil
+}

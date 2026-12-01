@@ -19,6 +19,8 @@ type Store interface {
 	EmailForwardRules() EmailForwardRuleRepository
 	Jobs() JobRepository
 	AuditLogs() AuditLogRepository
+	Drift() DriftRepository
+	Operations() OperationsRepository
 	FeatureToggles() FeatureToggleRepository
 	MailcowDomains() MailcowDomainRepository
 	MailcowMailboxes() MailcowMailboxRepository
@@ -124,6 +126,8 @@ type JobRepository interface {
 	ByID(context.Context, int64) (Job, error)
 	ClaimNextPending(context.Context) (Job, error)
 	ClaimBackup(context.Context) (Job, error)
+	Heartbeat(context.Context, Job) error
+	ChangeJob(context.Context, Job, JobStatus, string) error
 	Finish(context.Context, int64, JobStatus, string, *string) error
 	MarkRetry(context.Context, int64, int, time.Duration, *string) error
 	ListRecent(context.Context, int) ([]Job, error)
@@ -132,6 +136,7 @@ type JobRepository interface {
 type AuditLogRepository interface {
 	Create(context.Context, AuditLog) (AuditLog, error)
 	ListRecent(context.Context, int) ([]AuditLog, error)
+	List(context.Context, AuditFilter) ([]AuditLog, error)
 	DeleteOlderThanDays(context.Context, int) (int64, error)
 }
 

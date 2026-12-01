@@ -90,12 +90,19 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 		if !domain.MailcowActive {
 			return mailRequestError{http.StatusConflict, "mail domain provisioning is pending"}
 		}
+		var limits planLimits
+		if r.Method != http.MethodDelete {
+			limits, err = s.loadPlanLimits(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+		}
 		if r.Method == http.MethodPost {
 			existing, err := boxes.ListByDomainID(ctx, domain.ID)
 			if err != nil {
 				return err
 			}
-			if len(existing) >= min(domain.MaxMailboxes, s.getTenantLimit(ctx, tenantID, "mailcow_mailboxes", 10)) {
+			if len(existing) >= min(domain.MaxMailboxes, limits.get("mailcow_mailboxes", 10)) {
 				return mailRequestError{http.StatusConflict, "mailbox count limit reached"}
 			}
 			for _, box := range existing {
@@ -110,7 +117,7 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 			if req.QuotaMB != nil {
 				requested = *req.QuotaMB
 			}
-			item.QuotaMB, err = s.mailboxQuota(ctx, domain, item.ID, requested)
+			item.QuotaMB, err = s.mailboxQuota(ctx, domain, item.ID, requested, limits)
 			if err != nil {
 				return err
 			}

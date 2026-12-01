@@ -67,21 +67,9 @@ func (c *Client) Execute(ctx context.Context, req ExecuteRequest) (ExecuteRespon
 		return ExecuteResponse{}, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("X-Agent-Token", c.sharedToken)
-
-	var nonce [16]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
+	if err := c.sign(httpReq, body); err != nil {
 		return ExecuteResponse{}, err
 	}
-	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
-	requestID := hex.EncodeToString(nonce[:])
-	// Sign the exact JSON bytes transmitted, including action, tenant and payload.
-	mac := hmac.New(sha256.New, c.signingKey)
-	fmt.Fprintf(mac, "%s\n%s\n", timestamp, requestID)
-	mac.Write(body)
-	httpReq.Header.Set("X-Agent-Timestamp", timestamp)
-	httpReq.Header.Set("X-Agent-Request-ID", requestID)
-	httpReq.Header.Set("X-Agent-Signature", hex.EncodeToString(mac.Sum(nil)))
 
 	client := *c.httpClient
 	if req.Action == "backup_run" || req.Action == "backup_restore" {
@@ -115,4 +103,44 @@ func (c *Client) Execute(ctx context.Context, req ExecuteRequest) (ExecuteRespon
 		return ExecuteResponse{}, fmt.Errorf("invalid agent response")
 	}
 	return parsed, nil
+}
+
+func (c *Client) sign(httpReq *http.Request, body []byte) error {
+	httpReq.Header.Set("X-Agent-Token", c.sharedToken)
+
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return err
+	}
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	requestID := hex.EncodeToString(nonce[:])
+	// Sign the exact JSON bytes transmitted, including action, tenant and payload.
+	mac := hmac.New(sha256.New, c.signingKey)
+	fmt.Fprintf(mac, "%s\n%s\n", timestamp, requestID)
+	mac.Write(body)
+	httpReq.Header.Set("X-Agent-Timestamp", timestamp)
+	httpReq.Header.Set("X-Agent-Request-ID", requestID)
+	httpReq.Header.Set("X-Agent-Signature", hex.EncodeToString(mac.Sum(nil)))
+
+	return nil
+}
+
+func (c *Client) Ping(ctx context.Context) error {
+	body := []byte("hostkit-agent-ping-v1")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/ping", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	if err := c.sign(req, body); err != nil {
+		return err
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("agent ping returned %d", resp.StatusCode)
+	}
+	return nil
 }

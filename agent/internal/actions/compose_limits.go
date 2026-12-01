@@ -18,6 +18,7 @@ type containerInput struct {
 	Sites         []siteDeployment `json:"sites"`
 	SiteID        int64            `json:"site_id"`
 	HasPanelSites bool             `json:"has_panel_sites"`
+	Retry         bool             `json:"retry"`
 	KeepLower     bool             `json:"keep_lower_limits"`
 }
 

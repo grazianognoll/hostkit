@@ -84,22 +84,32 @@ func (r *domainRepository) PendingChecks(ctx context.Context, cutoff int64) ([]r
 	return result, nil
 }
 func (r *siteRepository) ConfirmDeployment(ctx context.Context, tenantID, siteID int64, status string) error {
-	return r.db.QueryRowContext(ctx, `UPDATE sites SET deployment_status=?, updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND id=? RETURNING id`, status, tenantID, siteID).Scan(&siteID)
+	return repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `UPDATE sites SET deployment_status=?, updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND id=? RETURNING id`, status, tenantID, siteID).Scan(&siteID)
 }
 func (r *siteRepository) DeleteConfirmed(ctx context.Context, tenantID, siteID int64) error {
+	apply := func(conn repository.DatabaseConnection) error {
+		if _, err := conn.ExecContext(ctx, `UPDATE email_forward_rules SET domain_id=NULL WHERE domain_id IN (
+        SELECT d.id FROM domains d JOIN sites s ON s.id=d.site_id WHERE s.id=? AND s.tenant_id=?)`, siteID, tenantID); err != nil {
+			return err
+		}
+		if _, err := conn.ExecContext(ctx, `DELETE FROM domains WHERE site_id IN (SELECT id FROM sites WHERE id=? AND tenant_id=?)`, siteID, tenantID); err != nil {
+			return err
+		}
+		if _, err := conn.ExecContext(ctx, `DELETE FROM sites WHERE id=? AND tenant_id=?`, siteID, tenantID); err != nil {
+			return err
+		}
+		return nil
+	}
+	conn := repository.DatabaseConn(ctx, r.db)
+	if conn != r.db {
+		return apply(conn)
+	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `UPDATE email_forward_rules SET domain_id=NULL WHERE domain_id IN (
-        SELECT d.id FROM domains d JOIN sites s ON s.id=d.site_id WHERE s.id=? AND s.tenant_id=?)`, siteID, tenantID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM domains WHERE site_id IN (SELECT id FROM sites WHERE id=? AND tenant_id=?)`, siteID, tenantID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sites WHERE id=? AND tenant_id=?`, siteID, tenantID); err != nil {
+	if err := apply(tx); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -112,20 +122,30 @@ func (r *domainRepository) VerifiedApex(ctx context.Context, siteID int64, apex 
 }
 func (r *domainRepository) ConfirmRouting(ctx context.Context, id, revision int64) error {
 	// The revision guards against a DNS or routing edit racing with the agent.
+	apply := func(conn repository.DatabaseConnection) error {
+		if _, err := conn.ExecContext(ctx, `UPDATE email_forward_rules SET domain_id=NULL WHERE domain_id IN (SELECT id FROM domains WHERE id=? AND routing_revision=? AND NOT active)`, id, revision); err != nil {
+			return err
+		}
+		if _, err := conn.ExecContext(ctx, `DELETE FROM domains WHERE id=? AND routing_revision=? AND NOT active`, id, revision); err != nil {
+			return err
+		}
+		if _, err := conn.ExecContext(ctx, `UPDATE domains SET routing_applied=routing_revision, verified=CASE WHEN verification_status='revoking' THEN FALSE ELSE verified END,
+        verification_status=CASE WHEN verification_status='revoking' THEN 'failed' ELSE verification_status END
+        WHERE id=? AND routing_revision=? AND active`, id, revision); err != nil {
+			return err
+		}
+		return nil
+	}
+	conn := repository.DatabaseConn(ctx, r.db)
+	if conn != r.db {
+		return apply(conn)
+	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `UPDATE email_forward_rules SET domain_id=NULL WHERE domain_id IN (SELECT id FROM domains WHERE id=? AND routing_revision=? AND NOT active)`, id, revision); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM domains WHERE id=? AND routing_revision=? AND NOT active`, id, revision); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE domains SET routing_applied=routing_revision, verified=CASE WHEN verification_status='revoking' THEN FALSE ELSE verified END,
-        verification_status=CASE WHEN verification_status='revoking' THEN 'failed' ELSE verification_status END
-        WHERE id=? AND routing_revision=? AND active`, id, revision); err != nil {
+	if err := apply(tx); err != nil {
 		return err
 	}
 	return tx.Commit()

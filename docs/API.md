@@ -193,10 +193,27 @@ List recent jobs. Query: `?limit=50`.
 Get job by ID.
 
 ### POST /api/admin/jobs
-Enqueue a job manually with the target `tenant_id`.
+Enqueue an agent action for the tenant selected by `tenant_id`. Host identity is loaded from storage. An optional `max_attempts` lowers that action's budget. An optional `Idempotency-Key` of 1–128 letters, digits, dots, underscores, colons, or hyphens returns the existing job for the same actor, tenant, and action.
 ```json
-{"action": "rotate_sftp_password", "input": {"tenant_linux_user": "acme"}, "tenant_id": 1}
+{"action":"collect_resource_usage","input":{},"tenant_id":1}
 ```
+
+### POST /api/admin/jobs/{id}/retry
+
+Retry an eligible standalone job from `dead`. Returns 204 after requeuing. Jobs whose secrets were scrubbed and resource lifecycle jobs require their dedicated workflow.
+
+### POST /api/admin/jobs/{id}/cancel
+
+Cancel an eligible standalone job in `pending`. Returns 204 after cancellation. Running jobs must finish or expire.
+
+### POST /api/admin/tenants/{id}/reconcile
+
+Queue a signed tenant inventory and drift comparison. Returns 202 with `job_id`. Accepts the same optional `Idempotency-Key` header.
+
+### GET /api/admin/tenants/{id}/reconcile
+
+List open and resolved drift, newest first. Optional `before_id` and `limit` parameters paginate the results. Each item has `kind`, `resource`, `expected`, `actual`, `detected_at`, and `resolved_at`.
+
 
 ### POST /api/admin/impersonation/start
 Start impersonating a client user. Body: `{"target_user_id": 1}`.
@@ -206,7 +223,8 @@ Returns new csrf_token. Creates audit marker.
 End impersonation session. Clears cookie. Creates audit marker.
 
 ### GET /api/admin/audit-logs
-List recent audit logs. Query: `?limit=100`.
+
+Get audit entries newest first. Filters are `tenant_id`, `actor_id`, exact `action`, RFC 3339 `since` and `until`, and exclusive `before_id`. `limit` defaults to 100 and allows up to 500. Mutating API responses include an `X-Request-ID` header for correlation with audit entries.
 
 ### GET /api/admin/mailcow/status
 Return the last Mailcow API, version, container and TCP checks from the default agent.
@@ -306,3 +324,9 @@ Send `X-Agent-Token`, `X-Agent-Timestamp` (Unix seconds), `X-Agent-Request-ID` (
 - `GET /api/admin/backups` returns the per-tenant health and repository sizes. Add `tenant_id` for the same run and snapshot views available to a customer.
 - `POST /api/me/backups` or `POST /api/admin/backups?tenant_id=123` with `{"action":"backup"}` queues a manual backup. Mutations require CSRF. A successful enqueue returns HTTP 202 with `job_id`. Ongoing backup or restore work returns HTTP 409. Manual backup rate limiting returns HTTP 429.
 - For restore, post `{"action":"restore","restore":{...}}`. The restore object requires `kind` (`web`, `mysql`, `postgres` or `mail`), `resource_id`, `target`, the full `snapshot` ID, `mode` and `confirm:true`. Modes are `export` for every kind, `replace` for web, and `import` for databases and mail. Database import requires the same-engine `destination_id`. A mail request can specify `mailbox_id` to select one current mailbox. Poll run history for the outcome. [Tenant backups](BACKUP.md)
+
+### Operations monitoring
+
+- `GET /healthz` reports process liveness. Backend `GET /readyz` reports dependency readiness with HTTP 200 or 503 and sanitized check states.
+- `GET /api/admin/health` returns readiness, a sampled queue summary, dead letters, open drift and recent alerts. Optional `dead_before` and `drift_before` use the returned `next_dead` and `next_drift` as pagination cursors. The endpoint requires an admin session.
+- Metrics are served at `GET /metrics` on a separate listener. See [Operations core](OPERATIONS.md) for configuration and alerting.
