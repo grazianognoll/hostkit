@@ -81,6 +81,7 @@ func TestPostgres16Smoke(t *testing.T) {
 	const database = tenant + "_smoke"
 	const username = tenant + "_app"
 	const secondUser = tenant + "_second"
+	const reader = tenant + "_reader"
 	const password = "smoke-'\\-password"
 	e := NewExecutor(NewRegistry(), t.TempDir(), nil)
 	run := func(action string, input map[string]any) string {
@@ -101,6 +102,8 @@ func TestPostgres16Smoke(t *testing.T) {
 	run("create_user", user)
 	t.Cleanup(func() { run("drop_user", user) })
 	t.Cleanup(func() { run("drop_user", map[string]any{"username": secondUser}) })
+	run("create_user", map[string]any{"username": reader, "password": password})
+	t.Cleanup(func() { run("drop_user", map[string]any{"username": reader}) })
 	run("create_database", db)
 	t.Cleanup(func() { run("drop_database", db) })
 	app := func(role string) (*pgx.Conn, error) {
@@ -122,13 +125,66 @@ func TestPostgres16Smoke(t *testing.T) {
 		conn.Close(t.Context())
 		t.Fatal("PUBLIC could connect to the customer database")
 	}
+	readerGrant := map[string]any{"db_name": database, "username": reader, "privilege": "SELECT"}
+	run("grant", readerGrant)
 	run("grant", grant)
 	conn, err := app(username)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.Exec(t.Context(), "CREATE TABLE public.smoke (value text); INSERT INTO public.smoke VALUES ('example')"); err != nil {
+	if _, err := conn.Exec(t.Context(), "CREATE TABLE public.smoke (value text); CREATE SEQUENCE public.\"weird:sequence\"; INSERT INTO public.smoke VALUES ('example')"); err != nil {
 		t.Fatal(err)
+	}
+	readConn, err := app(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readConn.Close(t.Context())
+	var value string
+	if err := readConn.QueryRow(t.Context(), "SELECT value FROM public.smoke").Scan(&value); err != nil || value != "example" {
+		t.Fatalf("future table read = %q, %v", value, err)
+	}
+	assertObjects := func(tableACL, sequenceACL string) {
+		t.Helper()
+		admin, err := pgxHost{}.connect(t.Context(), database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer admin.close(t.Context())
+		objects, err := admin.(pgxSession).objectACL(t.Context(), database, tenant+"_", 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		table := database + ":" + reader + ":table:smoke"
+		sequence := database + ":" + reader + `:sequence:"weird:sequence"`
+		if objects[table] != tableACL || objects[sequence] != sequenceACL {
+			t.Fatalf("object privileges = %q, %q, want %q, %q", objects[table], objects[sequence], tableACL, sequenceACL)
+		}
+	}
+	assertObjects("SELECT", "SELECT")
+	if _, err := conn.Exec(t.Context(), `REVOKE SELECT ON public.smoke FROM "`+reader+`"; GRANT UPDATE ON public.smoke TO "`+reader+`"`); err != nil {
+		t.Fatal(err)
+	}
+	assertObjects("UPDATE", "SELECT")
+	run("repair_object_grants", readerGrant)
+	assertObjects("SELECT,UPDATE", "SELECT")
+	if _, err := conn.Exec(t.Context(), `REVOKE UPDATE ON public.smoke FROM "`+reader+`"`); err != nil {
+		t.Fatal(err)
+	}
+	assertObjects("SELECT", "SELECT")
+	run("revoke", readerGrant)
+	assertObjects("-", "-")
+	if _, err := conn.Exec(t.Context(), "CREATE TABLE public.after_revoke (value text)"); err != nil {
+		t.Fatal(err)
+	}
+	probe, err := pgxHost{}.connect(t.Context(), database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.close(t.Context())
+	objects, err := probe.(pgxSession).objectACL(t.Context(), database, tenant+"_", 100)
+	if err != nil || objects[database+":"+reader+":table:after_revoke"] != "-" {
+		t.Fatalf("revoked defaults remained: %v, %v", objects, err)
 	}
 	run("database_usage", db)
 	run("create_user", map[string]any{"username": secondUser, "password": password})
@@ -252,5 +308,53 @@ func TestPostgresQuotaScopeAndSuspensionSQL(t *testing.T) {
 	}
 	if sql := strings.Join(host.statements, "\n"); !strings.Contains(sql, " LOGIN") || strings.Contains(sql, "CONNECT ON DATABASE") || strings.Contains(sql, "RESET") {
 		t.Fatalf("unsuspension must preserve quota ACLs: %s", sql)
+	}
+}
+
+func TestPostgresObjectRepairSQL(t *testing.T) {
+	const tenant = "t0000000000000001"
+	const database = tenant + "_database"
+	const username = tenant + "_reader"
+	e := NewExecutor(NewRegistry(), t.TempDir(), nil)
+	host := &fakePostgres{blocked: true}
+	e.postgres = host
+	run := func(db, user, privilege string) error {
+		raw, err := json.Marshal(map[string]string{"db_name": db, "username": user, "privilege": privilege})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = e.Execute(ActionPostgresRepair, tenant, raw)
+		return err
+	}
+	for _, input := range [][3]string{
+		{"t0000000000000002_database", username, "SELECT"},
+		{database, "t0000000000000002_reader", "SELECT"},
+		{database, username + `"; DROP ROLE x; --`, "SELECT"},
+		{database, username, "SELECT; COMMIT"},
+	} {
+		if err := run(input[0], input[1], input[2]); err == nil {
+			t.Fatalf("accepted %v", input)
+		}
+	}
+	if len(host.statements) != 0 {
+		t.Fatal("invalid repair reached PostgreSQL")
+	}
+	if err := run(database, username, "SELECT"); err != nil {
+		t.Fatal(err)
+	}
+	sql := strings.Join(host.statements, "\n")
+	for _, fragment := range []string{
+		`GRANT SELECT ON ALL TABLES IN SCHEMA public TO "` + username + `"`,
+		`GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO "` + username + `"`,
+		`ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public GRANT SELECT ON TABLES`,
+	} {
+		if !strings.Contains(sql, fragment) {
+			t.Fatalf("missing %q in %s", fragment, sql)
+		}
+	}
+	for _, fragment := range []string{"GRANT CONNECT", "GRANT CREATE", "ALTER ROLE", "REVOKE"} {
+		if strings.Contains(sql, fragment) {
+			t.Fatalf("repair contained %q", fragment)
+		}
 	}
 }

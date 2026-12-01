@@ -184,7 +184,7 @@ func (e *Executor) postgresAction(ctx context.Context, action, tenant string, pa
 		"INSERT": "INSERT", "UPDATE": "UPDATE", "DELETE": "DELETE",
 	}
 	privilege := privileges[req.Privilege]
-	if action == "postgres_grant" && privilege == "" {
+	if (action == "postgres_grant" || action == ActionPostgresRepair) && privilege == "" {
 		return "", fmt.Errorf("invalid PostgreSQL privilege")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -202,8 +202,7 @@ func (e *Executor) postgresAction(ctx context.Context, action, tenant string, pa
 }
 
 func (e *Executor) applyPostgresAction(ctx context.Context, admin postgresSession, action, db, user, dbName, username, password, privilege, tenant string, blocked bool) error {
-	digest := sha256.Sum256([]byte(dbName))
-	ownerName := "hk_owner_" + hex.EncodeToString(digest[:24])
+	ownerName := postgresOwnerName(dbName)
 	owner := pgx.Identifier{ownerName}.Sanitize()
 	switch action {
 	case "postgres_create_database":
@@ -252,7 +251,7 @@ func (e *Executor) applyPostgresAction(ctx context.Context, admin postgresSessio
 		return admin.exec(ctx, "ALTER ROLE "+user+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION CONNECTION LIMIT 20 PASSWORD '"+verifier+"'")
 	case "postgres_drop_user":
 		return admin.exec(ctx, "DROP ROLE IF EXISTS "+user)
-	case "postgres_grant", "postgres_revoke":
+	case "postgres_grant", "postgres_revoke", ActionPostgresRepair:
 		if action == "postgres_grant" {
 			if !blocked {
 				var err error
@@ -275,11 +274,15 @@ func (e *Executor) applyPostgresAction(ctx context.Context, admin postgresSessio
 		if err := conn.exec(ctx, "SET default_transaction_read_only = off"); err != nil {
 			return err
 		}
+		objects := postgresObjectGrantSQL(ownerName, tenant, username, user, privilege, action)
 		if action == "postgres_revoke" {
-			if err := conn.exec(ctx, "BEGIN; REVOKE ALL ON DATABASE "+db+" FROM "+user+"; REVOKE ALL ON SCHEMA public FROM "+user+"; REVOKE ALL ON ALL TABLES IN SCHEMA public FROM "+user+"; COMMIT"); err != nil {
+			if err := conn.exec(ctx, "BEGIN; REVOKE ALL ON DATABASE "+db+" FROM "+user+"; REVOKE ALL ON SCHEMA public FROM "+user+"; "+objects+"COMMIT"); err != nil {
 				return err
 			}
 			return admin.exec(ctx, "SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity WHERE datname=$1 AND usename=$2", dbName, username)
+		}
+		if action == ActionPostgresRepair {
+			return conn.exec(ctx, "BEGIN; "+objects+"COMMIT")
 		}
 		create := ""
 		if privilege == "SELECT, INSERT, UPDATE, DELETE" {
@@ -289,7 +292,7 @@ func (e *Executor) applyPostgresAction(ctx context.Context, admin postgresSessio
 		if !blocked {
 			connect = "GRANT CONNECT ON DATABASE " + db + " TO " + user + "; "
 		}
-		return conn.exec(ctx, "BEGIN; "+connect+"GRANT USAGE ON SCHEMA public TO "+user+"; "+create+"GRANT "+privilege+" ON ALL TABLES IN SCHEMA public TO "+user+"; COMMIT")
+		return conn.exec(ctx, "BEGIN; "+connect+"GRANT USAGE ON SCHEMA public TO "+user+"; "+create+objects+"COMMIT")
 	default:
 		return fmt.Errorf("unsupported customer PostgreSQL operation")
 	}
@@ -301,4 +304,9 @@ func ensurePostgresRole(ctx context.Context, admin postgresSession, name, quoted
 		return err
 	}
 	return admin.exec(ctx, "CREATE ROLE "+quoted+" NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION")
+}
+
+func postgresOwnerName(db string) string {
+	digest := sha256.Sum256([]byte(db))
+	return "hk_owner_" + hex.EncodeToString(digest[:24])
 }

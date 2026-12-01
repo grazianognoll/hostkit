@@ -153,6 +153,16 @@ func (w *Worker) process(ctx context.Context, job repository.Job, payload JobPay
 		return nil, w.finish(ctx, job, repository.JobSucceeded, "database quota checked")
 	}
 
+	if payload.Action == postgresObjectRepairAction {
+		if err := w.repairPostgresObjects(callCtx, tenant, client, payload); err != nil {
+			if errors.Is(err, errRepairSuperseded) {
+				return nil, w.finish(ctx, job, repository.JobCanceled, err.Error())
+			}
+			return w.handleFailure(ctx, job, "PostgreSQL object grant repair failed")
+		}
+		return nil, w.finish(ctx, job, repository.JobSucceeded, "PostgreSQL object grants reapplied")
+	}
+
 	switch payload.Action {
 	case PlanDatabaseQuotaAction:
 		if tenant.Status == "suspended" {
@@ -469,7 +479,7 @@ func ManualJobAction(action string) bool {
 // that converge on the same result or read tenant state.
 func ActionMaxAttempts(action string) int {
 	switch action {
-	case "collect_resource_usage", "collect_access_stats", "site_status", TenantInventoryAction, DatabaseQuotaRepairAction, PlanDatabaseQuotaAction, PlanMailQuotaAction:
+	case "collect_resource_usage", "collect_access_stats", "site_status", TenantInventoryAction, DatabaseQuotaRepairAction, postgresObjectRepairAction, PlanDatabaseQuotaAction, PlanMailQuotaAction:
 		return 5
 	case "create_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys",
 		"set_disk_quota", "set_container_limits", "set_tenant_suspension", "site_start", "site_stop", "site_deploy",

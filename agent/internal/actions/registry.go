@@ -31,6 +31,7 @@ const (
 	ActionMysqlDropUser        = "mysql_drop_user"
 	ActionMysqlGrant           = "mysql_grant"
 	ActionMysqlRevoke          = "mysql_revoke"
+	ActionPostgresRepair       = "postgres_repair_object_grants"
 
 	ActionMailcowHealth         = "mailcow_health"
 	ActionMailcowDKIM           = "mailcow_dkim"
@@ -95,6 +96,7 @@ func NewRegistry() Registry {
 		"postgres_create_user":     scopeDatabase,
 		"postgres_drop_user":       scopeDatabase,
 		"postgres_set_password":    scopeDatabase,
+		ActionPostgresRepair:       scopeDatabase,
 		"postgres_grant":           scopeDatabase,
 		"postgres_revoke":          scopeDatabase,
 

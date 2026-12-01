@@ -34,10 +34,11 @@ type inventoryMailDomain struct {
 }
 
 type inventoryTarget struct {
-	Sections    map[string]map[string]string
-	Mail        []inventoryMailDomain
-	ActiveSites map[string]int64
-	PostgresDBs map[string]int64
+	Sections             map[string]map[string]string
+	Mail                 []inventoryMailDomain
+	ActiveSites          map[string]int64
+	PostgresDBs          map[string]int64
+	PostgresObjectGrants map[string]postgresObjectGrant
 }
 
 func EnqueueReconcile(ctx context.Context, store repository.Store, tenant repository.Tenant, actor int64, key string) (repository.Job, error) {
@@ -117,7 +118,12 @@ func (w *Worker) reconcileTenant(ctx context.Context, job repository.Job, tenant
 	if err != nil {
 		return err
 	}
-	input, err := json.Marshal(map[string]any{"tenant_linux_user": tenant.SystemID, "unix_uid": tenant.UnixUID, "domains": snapshot.Mail})
+	databases := make([]string, 0, len(snapshot.PostgresDBs))
+	for resource := range snapshot.PostgresDBs {
+		databases = append(databases, strings.TrimPrefix(resource, "quota:"))
+	}
+	slices.Sort(databases)
+	input, err := json.Marshal(map[string]any{"tenant_linux_user": tenant.SystemID, "unix_uid": tenant.UnixUID, "domains": snapshot.Mail, "postgres_databases": databases})
 	if err != nil {
 		return err
 	}
@@ -146,6 +152,9 @@ func (w *Worker) reconcileTenant(ctx context.Context, job repository.Job, tenant
 			// Mail scope in the result was derived from the previous snapshot.
 			delete(actual.Sections, "mail")
 		}
+		if !maps.Equal(desired.PostgresDBs, snapshot.PostgresDBs) || !maps.Equal(desired.PostgresObjectGrants, snapshot.PostgresObjectGrants) {
+			delete(actual.Sections, postgresObjectInventory)
+		}
 		if err := w.recordDrift(ctx, job, current, desired, actual); err != nil {
 			return err
 		}
@@ -173,6 +182,7 @@ func (w *Worker) desiredInventory(ctx context.Context, tenant repository.Tenant)
 	var d inventoryTarget
 	d.ActiveSites = make(map[string]int64)
 	d.PostgresDBs = make(map[string]int64)
+	d.PostgresObjectGrants = make(map[string]postgresObjectGrant)
 	d.Sections = map[string]map[string]string{
 		"unix":       {"account": "present", "primary_group": "present", "group:hostkit-sftp": "present"},
 		"suspension": {"services": tenant.Status},
@@ -306,6 +316,9 @@ func (w *Worker) desiredDatabases(ctx context.Context, tenant repository.Tenant,
 					schema = "CREATE,USAGE"
 				}
 				sections["postgres_schema"][resource] = schema
+				if target.PostgresObjectGrants != nil {
+					target.PostgresObjectGrants[resource] = postgresObjectGrant{ID: grant.ID, Privilege: grant.Privilege}
+				}
 			}
 		}
 	}
@@ -420,6 +433,19 @@ func diffInventory(tenantID int64, desired inventoryTarget, actual tenantInvento
 			}
 		}
 	}
+	for resource, found := range actual.Sections[postgresObjectInventory] {
+		key, kind, ok := postgresObjectGrantKey(resource)
+		if !ok {
+			continue
+		}
+		want := postgresObjectPrivileges(desired.PostgresObjectGrants[key].Privilege, kind)
+		if found == "-" {
+			found = "absent"
+		}
+		if want != found {
+			add(postgresObjectInventory, resource, want, found)
+		}
+	}
 	for resource, problem := range actual.Errors {
 		add("probe", resource, "available", problem)
 	}
@@ -465,7 +491,14 @@ func (w *Worker) recordDrift(ctx context.Context, job repository.Job, tenant rep
 			return err
 		}
 	}
-	for _, d := range drifts {
+	queuedObjectRepairs := make(map[int64]bool)
+	for _, key := range slices.SortedFunc(maps.Keys(drifts), func(a, b driftKey) int {
+		if kindOrder := strings.Compare(a.kind, b.kind); kindOrder != 0 {
+			return kindOrder
+		}
+		return strings.Compare(a.resource, b.resource)
+	}) {
+		d := drifts[key]
 		if d.ID == 0 {
 			d, err = w.store.Drift().Create(ctx, d)
 			if err != nil {
@@ -476,8 +509,15 @@ func (w *Worker) recordDrift(ctx context.Context, job repository.Job, tenant rep
 		if action == "" {
 			continue
 		}
-		key := fmt.Sprintf("drift:%d:%d", tenant.ID, d.ID)
-		if _, err := enqueueReconcileAction(ctx, w.store, tenant.ID, job.ActorID, action, input, key, d.ID); err != nil {
+		if action == postgresObjectRepairAction {
+			grantID := input["grant_id"].(int64)
+			if queuedObjectRepairs[grantID] {
+				continue
+			}
+			queuedObjectRepairs[grantID] = true
+		}
+		keyString := fmt.Sprintf("drift:%d:%d", tenant.ID, d.ID)
+		if _, err := enqueueReconcileAction(ctx, w.store, tenant.ID, job.ActorID, action, input, keyString, d.ID); err != nil {
 			return err
 		}
 	}
@@ -550,6 +590,8 @@ func correctiveAction(tenant repository.Tenant, desired inventoryTarget, actual 
 			input["database_id"] = id
 			return DatabaseQuotaRepairAction, input
 		}
+	case postgresObjectInventory:
+		return postgresObjectRepair(desired, d)
 	case "suspension":
 		if belongs && actual.Sections["containers"] != nil && !unexpectedHostResource(all) {
 			// Restoring replays the agent's saved pre-suspension state.
