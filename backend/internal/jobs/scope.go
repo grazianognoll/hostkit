@@ -14,6 +14,9 @@ import (
 
 // scopeJob resolves tenant identity from storage, never from the job's input.
 func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobPayload) (repository.Tenant, string, error) {
+	if strings.HasPrefix(payload.Action, "backup_") {
+		return repository.Tenant{}, "", fmt.Errorf("backup action requires a dedicated job")
+	}
 	if job.TenantID == nil {
 		return repository.Tenant{}, "", fmt.Errorf("agent job requires a tenant")
 	}

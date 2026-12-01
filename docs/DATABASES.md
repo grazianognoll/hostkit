@@ -53,4 +53,4 @@ Customers need operator help because their applications and cleanup clients cann
 
 The PostgreSQL 16 integration smoke test is gated by `HOSTKIT_TEST_CUSTOMER_PG=1`. Run `go test ./internal/actions -run TestPostgres16Smoke` from `agent/`, with the agent PostgreSQL connection variables pointing to a disposable PostgreSQL 16 instance initialized with the `hostkit_agent` administrator. The test exercises session termination, CONNECT denial, blocked grants, and restored writes.
 
-Managed backups and restore remain pending.
+[Tenant backups](BACKUP.md) covers logical MySQL and PostgreSQL dumps, exports, and live imports using destination-scoped credentials.

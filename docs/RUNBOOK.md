@@ -56,35 +56,14 @@ curl http://localhost:8080/healthz
 curl http://localhost:8081/healthz
 ```
 
-## Backup
+## Backup and restore
 
-### SQLite Database
-```bash
-sqlite3 hostkit.db ".backup backup-$(date +%Y%m%d).db"
-```
-
-### Managed Config Files
-Tenant files live under `$CLIENTS_ROOT/<linux_user>/`:
-```bash
-tar czf clients-backup-$(date +%Y%m%d).tar.gz $CLIENTS_ROOT/
-```
-
-## Restore
-
-```bash
-# Stop services first
-cp backup-20260318.db hostkit.db
-tar xzf clients-backup-20260318.tar.gz -C /
-# Restart services
-```
+See [Tenant backups](BACKUP.md) for restic targets, restore workflows, key escrow, and consistent panel database backups.
 
 ## Troubleshooting
 
 ### Job stuck in "running"
-Jobs that crash mid-execution may remain in `running` state.
-```sql
-UPDATE jobs SET status = 'pending', attempts = 0, next_run_at = CURRENT_TIMESTAMP WHERE status = 'running' AND started_at < datetime('now', '-10 minutes');
-```
+The worker can reclaim regular jobs after ten minutes and backup jobs after 125 minutes. An interrupted backup restore is reported as failed on reclaim so an operator can verify the destination before retrying.
 
 ### Agent returns 401
 Verify the bearer token and signing key match between services. Check that both clocks are synchronized within the 60-second signature window. Deploy compatible backend and agent versions together.

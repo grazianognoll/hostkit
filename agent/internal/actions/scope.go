@@ -30,9 +30,9 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 	}
 
 	lock := &e.operations[crc32.ChecksumIEEE([]byte(tenant))%uint32(len(e.operations))]
-	if action == ActionSiteStatus {
+	if action == ActionSiteStatus || action == ActionBackupList {
 		if !lock.TryLock() {
-			return "", fmt.Errorf("tenant site operation in progress")
+			return "", fmt.Errorf("tenant operation in progress")
 		}
 	} else {
 		lock.Lock()
@@ -55,6 +55,8 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		}
 	}
 	switch scope {
+	case scopeBackup:
+		return e.executeBackup(ctx, action, tenant, payload)
 	case scopeFilesystem:
 		var input struct {
 			LinuxUser string `json:"tenant_linux_user"`
@@ -117,7 +119,7 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 
 func allowedDuringSuspension(action string) bool {
 	switch action {
-	case ActionMailcowUsage, "postgres_database_usage", "postgres_apply_quota", ActionSiteStatus, ActionSetDiskQuota, ActionCollectResourceUsage, ActionCollectAccessStats, ActionMysqlDropDatabase, ActionMysqlDropUser, "postgres_drop_database", "postgres_drop_user", ActionMailcowDeleteMailbox, ActionMailcowDeleteDomain:
+	case ActionBackupRun, ActionBackupList, ActionBackupRestore, ActionMailcowUsage, "postgres_database_usage", "postgres_apply_quota", ActionSiteStatus, ActionSetDiskQuota, ActionCollectResourceUsage, ActionCollectAccessStats, ActionMysqlDropDatabase, ActionMysqlDropUser, "postgres_drop_database", "postgres_drop_user", ActionMailcowDeleteMailbox, ActionMailcowDeleteDomain:
 		return true
 	default:
 		return false

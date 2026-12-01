@@ -42,6 +42,7 @@ const (
 )
 
 type Config struct {
+	BackupsEnabled  bool
 	AgentClient     *agentclient.Client
 	JobSecrets      *secretbox.Box
 	SessionTTL      time.Duration
@@ -206,7 +207,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/admin/mailcow/status", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminMailcowStatus), repository.RoleAdmin)))
 	mux.Handle("/api/me/webhooks", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeWebhooks), repository.RoleClient))))
 	mux.Handle("/api/me/resource-usage", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeResourceUsage), repository.RoleClient)))
-	mux.Handle("/api/admin/backups", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminBackups), repository.RoleAdmin)))
+	mux.Handle("/api/admin/backups", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleBackups), repository.RoleAdmin))))
+	mux.Handle("/api/me/backups", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleBackups), repository.RoleClient))))
 	mux.Handle("/api/me/security-score", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeSecurityScore), repository.RoleAdmin, repository.RoleClient)))
 	mux.Handle("/api/admin/security-report", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminSecurityReport), repository.RoleAdmin)))
 	mux.Handle("/api/admin/dashboard", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminDashboard), repository.RoleAdmin)))
@@ -1130,6 +1132,10 @@ func (s *Server) handleAdminJobs(w http.ResponseWriter, r *http.Request) {
 		decoder.UseNumber()
 		if err := decoder.Decode(&payloadAny); err != nil || payloadAny == nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "input must be a JSON object"})
+			return
+		}
+		if strings.HasPrefix(req.Action, "backup_") {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "use the dedicated backups endpoint"})
 			return
 		}
 		if strings.HasPrefix(req.Action, "mailcow_") {
@@ -2178,13 +2184,11 @@ func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Backup info
-	backups, _ := s.store.BackupLogs().ListRecent(ctx, 1)
-	var lastBackup any
-	if len(backups) > 0 {
-		lastBackup = map[string]any{
-			"path": backups[0].Path, "size_bytes": backups[0].SizeBytes,
-			"status": backups[0].Status, "created_at": backups[0].CreatedAt,
+	backupHealth, backupErr := s.backupHealth(ctx, tenants)
+	backupAlerts := map[string]int{"failed": 0, "missing": 0}
+	for _, item := range backupHealth {
+		if item.Status == "failed" || item.Status == "missing" {
+			backupAlerts[item.Status]++
 		}
 	}
 
@@ -2199,9 +2203,9 @@ func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request) {
 		},
 		"health": map[string]any{
 			"database": dbOk, "mail": s.currentMailHealth(),
+			"backups_enabled": s.cfg.BackupsEnabled, "backup_alerts": backupAlerts, "backup_health_available": backupErr == nil,
 		},
-		"last_backup": lastBackup,
-		"security":    s.computeDashboardSecurity(ctx, tenants),
+		"security": s.computeDashboardSecurity(ctx, tenants),
 	})
 }
 
@@ -2440,21 +2444,6 @@ func (s *Server) handleMeResourceUsage(w http.ResponseWriter, r *http.Request) {
 			"measured_at":      usage.MeasuredAt,
 		},
 	})
-}
-
-// --- P2: Admin backups ---
-
-func (s *Server) handleAdminBackups(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
-		return
-	}
-	logs, err := s.store.BackupLogs().ListRecent(r.Context(), 20)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list backups failed"})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"backups": logs})
 }
 
 func (s *Server) handleAdminMailcowStatus(w http.ResponseWriter, r *http.Request) {

@@ -71,14 +71,11 @@ export default function AdminDashboardPage() {
                   </td>
                 </tr>
               )}
-              {data.last_backup ? (
-                <tr>
-                  <td><strong>Last Backup</strong></td>
-                  <td>{new Date(data.last_backup.created_at).toLocaleString()} — <span className="ui-badge">{data.last_backup.status}</span></td>
-                </tr>
-              ) : (
-                <tr><td><strong>Last Backup</strong></td><td><span className="ui-badge ui-badge--danger">None</span></td></tr>
-              )}
+              <tr>
+                <td><strong>Tenant backups</strong></td>
+                <td>{!h.backups_enabled ? "Disabled" : !h.backup_health_available ? "Unavailable" :
+                  `${h.backup_alerts.failed} failed · ${h.backup_alerts.missing} missing`}</td>
+              </tr>
             </tbody>
           </table>
         </div>

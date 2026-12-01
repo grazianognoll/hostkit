@@ -34,6 +34,7 @@ type Store interface {
 	ResourceUsages() ResourceUsageRepository
 	Webhooks() WebhookRepository
 	BackupLogs() BackupLogRepository
+	Backups() BackupRepository
 }
 
 type UserRepository interface {
@@ -122,6 +123,7 @@ type JobRepository interface {
 	Create(context.Context, Job) (Job, error)
 	ByID(context.Context, int64) (Job, error)
 	ClaimNextPending(context.Context) (Job, error)
+	ClaimBackup(context.Context) (Job, error)
 	Finish(context.Context, int64, JobStatus, string, *string) error
 	MarkRetry(context.Context, int64, int, time.Duration, *string) error
 	ListRecent(context.Context, int) ([]Job, error)

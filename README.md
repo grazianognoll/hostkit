@@ -36,6 +36,10 @@ The Linux agent deploys tenant SFTP webroots as static, PHP or Node.js sites. Cu
 
 See [Email hosting](docs/EMAIL.md) for the separate Mailcow deployment, tenant domain verification, DNS publishing, quotas and health checks.
 
+## Tenant backups
+
+HostKit can back up managed websites, customer databases and Mailcow domains to separate encrypted restic repositories on local storage and S3-compatible storage. Live web restores recreate active site containers and roll back the webroot if recreation fails. See the [backup and restore guide](docs/BACKUP.md) for installation, retention, restore permissions and key escrow.
+
 ## Passwords and administrator MFA
 
 Administrators must use MFA by default. On first sign-in, an administrator without a factor is sent to **TOTP Setup**. After confirming a code in an authenticator app, sign in again with the password and a TOTP code. Administrators with an existing TOTP factor or passkey continue using it. Existing administrator sessions require a fresh sign-in after this upgrade. Client accounts can still choose whether to enroll.

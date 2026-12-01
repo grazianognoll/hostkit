@@ -299,3 +299,10 @@ Execute a tenant-scoped action. The backend supplies the stored Linux username i
 Send `X-Agent-Token`, `X-Agent-Timestamp` (Unix seconds), `X-Agent-Request-ID` (16 random bytes encoded as hex), and `X-Agent-Signature` (hex HMAC-SHA256). Derive the request-signing key with HMAC-SHA256 over `hostkit-agent-execute-v1` using `AGENT_SIGNING_KEY` or the token as the key. Sign the timestamp and request ID, each followed by a newline, then the exact JSON request body. The agent accepts timestamps within 60 seconds and rejects reused request IDs during their validity window. Health and action listing are separate global endpoints.
 
 **Allowed actions:** `create_linux_user`, `scaffold_tenant_files`, `deploy_tenant_stack`, `rotate_sftp_password`, `set_sftp_password_auth`, `sync_authorized_keys`, `update_domain_routing`. Use the dedicated mail endpoints for Mailcow operations.
+
+## Tenant backups
+
+- `GET /api/me/backups` returns the signed-in customer's run history and current restore resources. Add `target=local` or `target=s3` to list restic snapshots for that repository.
+- `GET /api/admin/backups` returns the per-tenant health and repository sizes. Add `tenant_id` for the same run and snapshot views available to a customer.
+- `POST /api/me/backups` or `POST /api/admin/backups?tenant_id=123` with `{"action":"backup"}` queues a manual backup. Mutations require CSRF. A successful enqueue returns HTTP 202 with `job_id`. Ongoing backup or restore work returns HTTP 409. Manual backup rate limiting returns HTTP 429.
+- For restore, post `{"action":"restore","restore":{...}}`. The restore object requires `kind` (`web`, `mysql`, `postgres` or `mail`), `resource_id`, `target`, the full `snapshot` ID, `mode` and `confirm:true`. Modes are `export` for every kind, `replace` for web, and `import` for databases and mail. Database import requires the same-engine `destination_id`. A mail request can specify `mailbox_id` to select one current mailbox. Poll run history for the outcome. [Tenant backups](BACKUP.md)

@@ -49,6 +49,7 @@ const (
 	scopeFilesystem actionScope = iota + 1
 	scopeDatabase
 	scopeMail
+	scopeBackup
 )
 
 type Registry struct {
@@ -57,6 +58,9 @@ type Registry struct {
 
 func NewRegistry() Registry {
 	return Registry{allowed: map[string]actionScope{
+		ActionBackupRun:            scopeBackup,
+		ActionBackupList:           scopeBackup,
+		ActionBackupRestore:        scopeBackup,
 		ActionSetTenantSuspension:  scopeFilesystem,
 		ActionDeleteLinuxUser:      scopeFilesystem,
 		ActionCreateLinuxUser:      scopeFilesystem,

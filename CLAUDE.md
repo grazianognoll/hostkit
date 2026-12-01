@@ -85,7 +85,8 @@ Root `go.work` links `./backend` and `./agent` as a Go multi-module workspace. B
 | `MYSQL_HOST` | agent | MySQL host for managed databases (default `mysql`) |
 | `MYSQL_PORT` | agent | MySQL port (default `3306`) |
 | `MYSQL_ROOT_PASSWORD` | agent | MySQL root password for admin operations |
-| `BACKUP_DIR` | backend | Directory for automated backups (default `/var/backups/hostkit`) |
+| `HOSTKIT_BACKUPS_ENABLED` | backend | Set to `1` to enable tenant backup jobs |
+| `BACKUP_ROOT` | agent | Optional absolute local restic repository parent. See [Tenant backups](docs/BACKUP.md) for S3 and restore settings. |
 
 ## Key References
 
