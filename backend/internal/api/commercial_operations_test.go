@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/agenttest"
 	"github.com/emanuele/hostkit/backend/internal/alerting"
 	"github.com/emanuele/hostkit/backend/internal/billing"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
@@ -243,7 +244,7 @@ func testDailyUsageAndOutbox(t *testing.T, db *sql.DB, store repository.Store, t
 	t.Helper()
 	ctx := t.Context()
 	var probes atomic.Int32
-	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	agent := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req agentclient.ExecuteRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Tenant != tenant.SystemID {
 			t.Errorf("unexpected tenant probe %+v %v", req, err)

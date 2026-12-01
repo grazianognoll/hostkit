@@ -2,10 +2,13 @@ package server
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -124,12 +127,12 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 	}
 	var req executeRequest
 	if err := json.Unmarshal(body, &req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		s.writeSigned(w, r, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
 	if !s.registry.IsAllowed(req.Action) {
 		s.metrics.rejections.WithLabelValues("scope").Inc()
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "action not allowed"})
+		s.writeSigned(w, r, http.StatusForbidden, map[string]string{"error": "action not allowed"})
 		return
 	}
 
@@ -139,7 +142,7 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		}
 		if json.Unmarshal(req.Payload, &input) != nil || input.JobID <= 0 || input.JobID != req.JobID {
 			s.metrics.rejections.WithLabelValues("scope").Inc()
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid suspension job ID"})
+			s.writeSigned(w, r, http.StatusBadRequest, map[string]string{"error": "invalid suspension job ID"})
 			return
 		}
 	}
@@ -162,11 +165,11 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &recovery) {
 			detail["code"] = "web_restore_recovery"
 		}
-		writeJSON(w, http.StatusBadRequest, detail)
+		s.writeSigned(w, r, http.StatusBadRequest, detail)
 		return
 	}
 
-	writeJSON(w, http.StatusOK, executeResponse{
+	s.writeSigned(w, r, http.StatusOK, executeResponse{
 		Status: "ok",
 		Output: output,
 	})
@@ -190,5 +193,26 @@ func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	s.writeSigned(w, r, http.StatusNoContent, nil)
+}
+
+func (s *Server) writeSigned(w http.ResponseWriter, r *http.Request, status int, payload any) {
+	var body []byte
+	if payload != nil {
+		var err error
+		body, err = json.Marshal(payload)
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+	}
+	mac := hmac.New(sha256.New, s.signatures.key)
+	fmt.Fprintf(mac, "hostkit-agent-response-v1\n%s\n%d\n", r.Header.Get("X-Agent-Request-ID"), status)
+	mac.Write(body)
+	w.Header().Set("X-Agent-Response-Signature", hex.EncodeToString(mac.Sum(nil)))
+	w.WriteHeader(status)
+	if len(body) != 0 {
+		_, _ = w.Write(body)
+	}
 }

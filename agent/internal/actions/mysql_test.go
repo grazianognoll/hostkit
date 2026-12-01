@@ -54,6 +54,7 @@ func TestMySQLCreateUserSQL(t *testing.T) {
 }
 
 func TestMySQLActionsUseStdinAndEnvironment(t *testing.T) {
+	t.Setenv("HOSTKIT_DB_ALLOW_UNVERIFIED_TLS", "1")
 	t.Setenv("HOSTKIT_MYSQL_ADMIN_PASSWORD", "root-secret")
 	executor := NewExecutor(NewRegistry(), t.TempDir(), nil)
 	var captured string
@@ -86,6 +87,7 @@ func TestMySQLActionsUseStdinAndEnvironment(t *testing.T) {
 
 func TestMySQLActionsRejectInvalidInputs(t *testing.T) {
 	executor := NewExecutor(NewRegistry(), t.TempDir(), nil)
+	t.Setenv("HOSTKIT_DB_ALLOW_UNVERIFIED_TLS", "1")
 	t.Setenv("HOSTKIT_MYSQL_ADMIN_PASSWORD", "")
 	for _, tc := range []struct{ action, payload, errorText string }{
 		{ActionMysqlCreateDatabase, `{"db_name":"t0000000000000001_bad` + "`" + `name"}`, "database name"},

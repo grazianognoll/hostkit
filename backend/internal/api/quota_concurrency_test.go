@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/agenttest"
 	"github.com/emanuele/hostkit/backend/internal/storage/postgres"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/emanuele/hostkit/backend/internal/storage/sqlite"
@@ -141,6 +142,15 @@ func checkAtomicQuotaAPIs(t *testing.T, db *sql.DB, store repository.Store) {
 	run(server.handleMeDatabaseUsers, "/api/me/database-users", http.StatusAccepted, http.StatusForbidden, func(i int) string {
 		return fmt.Sprintf(`{"name":"user_%d","password":"strong-test-password"}`, i)
 	})
+	for _, hostname := range []string{"example.test", "allocated.example.test"} {
+		proof, err := store.Domains().Create(ctx, repository.Domain{SiteID: sites[0].ID, Hostname: hostname, Active: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Domains().SetVerified(ctx, proof.ID, true); err != nil {
+			t.Fatal(err)
+		}
+	}
 	mail, err := store.MailcowDomains().Create(ctx, repository.MailcowDomain{TenantID: tenant.ID, DomainName: "example.test", MailcowActive: true, MaxMailboxes: 2, MaxAliases: 2, QuotaMB: 10})
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +178,7 @@ func checkAtomicQuotaAPIs(t *testing.T, db *sql.DB, store repository.Store) {
 	if err := store.Plans().SetOverrides(ctx, tenant.ID, repository.LimitOverrides{"max_sites": &limit}); err != nil {
 		t.Fatal(err)
 	}
-	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	agent := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Agent-Signature") == "" {
 			t.Error("disk check lacked a signature")
 		}

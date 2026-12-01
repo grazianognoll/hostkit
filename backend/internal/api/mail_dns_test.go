@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/agenttest"
 	"github.com/emanuele/hostkit/backend/internal/dnsprovider"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
@@ -85,7 +86,7 @@ func TestExpectedMailDNSAndEncryptedToken(t *testing.T) {
 }
 
 func TestMailHealthReflectsFailedChecks(t *testing.T) {
-	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	agent := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var input agentclient.ExecuteRequest
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Action != "mailcow_health" ||
 			input.Tenant != "hostkit-mail-health" || r.Header.Get("X-Agent-Signature") == "" {

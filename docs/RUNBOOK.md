@@ -47,7 +47,7 @@ Verify the bearer token and signing key match between services. Check that both 
 
 ### Queued Mailcow deletions or existing MySQL grants
 
-A queued Mailcow domain deletion needs a current ownership record or an ownership assertion from enqueue time. Review pending deletions made before this change if the domain records have already been removed. Existing MySQL grants with unescaped underscores remain unchanged in MySQL. Review and replace them with grants for literal database names.
+Mailcow jobs require live domain markers that match panel reservations. Review legacy descriptions, unconfirmed mailboxes, and pending deletions before upgrading. [Mailcow operations](EMAIL.md) Existing MySQL grants with unescaped underscores remain unchanged in MySQL. Review and replace them with grants for literal database names.
 
 ### Login rate limited
 The default limit is five failed attempts per username and IP in a 15-minute window. Wait for the in-memory limit to clear.
@@ -61,3 +61,13 @@ Both services output structured JSON logs (via `slog`). Example:
 ```json
 {"time":"2026-03-18T10:00:00Z","level":"INFO","msg":"hostkit-api listening","addr":":8080"}
 ```
+
+## Credential and webhook security upgrade
+
+Apply the migrations with the old API and job workers stopped, then deploy the API and agent together. The credential migration invalidates existing sessions and outstanding password reset links in SQLite and PostgreSQL. Ask users to sign in again and issue fresh reset links as needed. Follow the normal control database backup procedure and retain those backups as credentials-bearing data.
+
+A password reset revokes every session and invalidates pending MFA login and enrollment challenges. A self-service password change keeps the requesting session and revokes the others. Sign in again before managing factors or recovery codes if the session is ten minutes old. Login failure and authentication request limits are process-local.
+
+Tenant job webhooks require a public HTTPS destination. Delivery ignores redirect responses and uses the same guarded DNS dialer as alerting. For local development only, set `HOSTKIT_DEV_UNSAFE_TENANT_WEBHOOKS=1` to permit HTTP and private addresses. The development setting never permits URL userinfo. Keep the flag disabled in production and restrict webhook egress to public networks while allowing the API’s separately configured dependencies. Delivery diagnostics expose webhook ID, HTTP status when available, and a fixed error class.
+
+The agent’s management listener allows five seconds for request headers and 15 seconds for the complete request, with a 60-second idle timeout. Execution deadlines remain action-specific. Restrict agent listener access to the controller over the management network.

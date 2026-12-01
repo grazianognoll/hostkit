@@ -14,6 +14,7 @@ type serviceMailbox struct {
 }
 
 type serviceDomain struct {
+	ID        int64            `json:"domain_id"`
 	Name      string           `json:"name"`
 	Active    bool             `json:"active"`
 	Mailboxes []serviceMailbox `json:"mailboxes"`
@@ -47,7 +48,7 @@ func (w *Worker) suspensionInput(ctx context.Context, tenant repository.Tenant, 
 			continue
 		}
 		byID[domain.ID] = len(inventory)
-		inventory = append(inventory, serviceDomain{Name: domain.DomainName, Active: domain.MailcowActive})
+		inventory = append(inventory, serviceDomain{ID: domain.ID, Name: domain.DomainName, Active: domain.MailcowActive})
 	}
 	for _, box := range boxes {
 		i, ok := byID[box.MailcowDomainID]

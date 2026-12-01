@@ -92,7 +92,7 @@ func mailQueryID(r *http.Request, key string) (int64, error) {
 	return id, nil
 }
 
-func callMailAgent(ctx context.Context, client *agentclient.Client, identity, action string, input map[string]string, out any) error {
+func callMailAgent(ctx context.Context, client *agentclient.Client, identity, action string, input any, out any) error {
 	raw, err := json.Marshal(input)
 	if err != nil {
 		return err
@@ -138,6 +138,9 @@ func (s *Server) handleMailUsage(w http.ResponseWriter, r *http.Request) {
 	domain, err := s.store.MailcowDomains().ByID(r.Context(), box.MailcowDomainID)
 	if err != nil || domain.TenantID != *tenantID || !domain.MailcowActive {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "active mail domain not found"})
+		return
+	}
+	if err := s.requireMailOwnership(r.Context(), domain, false); writeQuotaError(w, err, "cannot check domain ownership") {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)

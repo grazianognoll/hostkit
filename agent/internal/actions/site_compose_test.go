@@ -38,6 +38,12 @@ func TestSiteComposeGolden(t *testing.T) {
 			}
 			for _, service := range manifest.Services {
 				for _, bind := range service.Volumes {
+					if bind.Source == "./.hostkit/site-42.socket" {
+						if bind.Target != "/run/hostkit-fpm" || bind.ReadOnly == strings.Contains(service.Image, "php:") {
+							t.Fatalf("invalid socket bind %+v", bind)
+						}
+						continue
+					}
 					if !bind.ReadOnly || bind.Bind.CreateHostPath ||
 						(bind.Source != "./sites/42/public" && !strings.HasPrefix(bind.Source, "./.hostkit/site-42-")) {
 						t.Fatalf("invalid host mount %+v", bind)
@@ -46,7 +52,7 @@ func TestSiteComposeGolden(t *testing.T) {
 			}
 			if runtime.Runtime == "php" {
 				for path, body := range config {
-					if strings.HasSuffix(path, "nginx.conf") && !strings.Contains(body, "set $fpm_backend site-42-fpm:9000;") {
+					if strings.HasSuffix(path, "nginx.conf") && !strings.Contains(body, "fastcgi_pass unix:/run/hostkit-fpm/site.sock;") {
 						t.Fatal(body)
 					}
 				}

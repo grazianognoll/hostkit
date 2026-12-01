@@ -65,7 +65,6 @@ type siteBind struct {
 type siteNetwork struct {
 	Name     string `yaml:"name,omitempty"`
 	External bool   `yaml:"external,omitempty"`
-	Internal bool   `yaml:"internal,omitempty"`
 }
 
 func readOnlySiteBind(source, target string) siteBind {
@@ -93,13 +92,13 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 	web := siteService{
 		composeService: limitedService(siteNginxImage, uid, cpu, memory, pids),
 		Restart:        "unless-stopped",
-		Networks:       []string{"edge", "internal"}, Volumes: []siteBind{bind},
+		Networks:       []string{prefix + "-edge"}, Volumes: []siteBind{bind},
 	}
 	if len(hostnames) > 0 {
 		web.Labels = map[string]string{
 			"hostkit.edge":           siteEdgeNetwork,
 			"traefik.enable":         "true",
-			"traefik.docker.network": siteEdgeNetwork,
+			"traefik.docker.network": siteNetworkName(tenant, site.ID, "edge"),
 			"traefik.http.services." + router + ".loadbalancer.server.port": "8080",
 		}
 		if err := applyDomainRoutes(web.Labels, router, hostnames, site.Routing, site.Runtime == "node"); err != nil {
@@ -111,8 +110,7 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 	manifest := siteManifest{
 		Services: make(map[string]siteService, 2),
 		Networks: map[string]siteNetwork{
-			"edge":     {Name: siteEdgeNetwork, External: true},
-			"internal": {Internal: true},
+			prefix + "-edge": {Name: siteNetworkName(tenant, site.ID, "edge"), External: true},
 		},
 	}
 	config := make(map[string]string, 3)
@@ -141,21 +139,25 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 		fpm := siteService{
 			composeService: limitedService(image, uid, cpu, memory, pids),
 			Restart:        "unless-stopped",
-			Networks:       []string{"internal", "db"}, Volumes: []siteBind{bind},
+			Networks:       []string{prefix + "-db"}, Volumes: []siteBind{bind},
 		}
+		socket := readOnlySiteBind(siteSocketPath(site.ID), "/run/hostkit-fpm")
+		web.Volumes = append(web.Volumes, socket)
+		socket.ReadOnly = false
+		fpm.Volumes = append(fpm.Volumes, socket)
 		children := max(1, min(4, memory/64))
 		ini := mountConfig(&fpm, "php.ini", fmt.Sprintf(sitePHPIni, max(8, min(128, memory/children/2))))
 		pool := mountConfig(&fpm, "fpm.conf", fmt.Sprintf(siteFPMConfig, children))
 		fpm.Entrypoint = []string{"php-fpm", "-F", "-c", ini, "-y", pool}
 		manifest.Services[fpmName] = fpm
 		web.DependsOn = []string{fpmName}
-		index, phpHandler = "index.php index.html", fmt.Sprintf(sitePHPHandler, fpmName)
+		index, phpHandler = "index.php index.html", sitePHPHandler
 	case "node":
 		if site.Version != "22" {
 			return siteManifest{}, nil, fmt.Errorf("unsupported Node version")
 		}
 		web.Image = siteNodeImage
-		web.Networks = append(web.Networks, "db")
+		web.Networks = append(web.Networks, prefix+"-db")
 		web.Entrypoint = []string{"node", mountConfig(&web, "bootstrap.js", siteNodeBootstrap)}
 		if web.Labels[nodeRedirectPortLabel(router)] != "" {
 			type nodeRedirect struct {
@@ -190,7 +192,7 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 		return siteManifest{}, nil, fmt.Errorf("unsupported site runtime")
 	}
 	if site.Runtime == "php" || site.Runtime == "node" {
-		manifest.Networks["db"] = siteNetwork{Name: "hostkit-db", External: true}
+		manifest.Networks[prefix+"-db"] = siteNetwork{Name: siteNetworkName(tenant, site.ID, "db"), External: true}
 	}
 	if site.Runtime != "node" {
 		maps, handler := nginxSiteRedirects(hostnames, site.Routing)
@@ -299,6 +301,11 @@ func (e *Executor) siteComposeFiles(policy []byte, req containerInput) ([]string
 		if err := e.prepareSiteRoot(site.ID, req.UID); err != nil {
 			return nil, err
 		}
+		if site.Runtime == "php" {
+			if err := e.prepareSiteSocket(site.ID, req.UID); err != nil {
+				return nil, err
+			}
+		}
 		for path, content := range rendered[i].config {
 			if err := atomicWrite(e.files, path, []byte(content), 0644); err != nil {
 				return nil, err
@@ -311,4 +318,30 @@ func (e *Executor) siteComposeFiles(policy []byte, req containerInput) ([]string
 		files = append(files, path)
 	}
 	return files, nil
+}
+
+func siteSocketPath(id int64) string {
+	return filepath.Join(".hostkit", fmt.Sprintf("site-%d.socket", id))
+}
+
+func (e *Executor) prepareSiteSocket(id, uid int64) error {
+	path := siteSocketPath(id)
+	if err := e.files.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
+		return err
+	}
+	info, err := e.files.Lstat(path)
+	if err != nil {
+		return err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !info.IsDir() || !ok || info.Mode().Perm() != 0700 {
+		return fmt.Errorf("invalid FastCGI socket directory")
+	}
+	if stat.Uid == uint32(uid) && stat.Gid == uint32(uid) {
+		return nil
+	}
+	if !trustedOwner(info) {
+		return fmt.Errorf("FastCGI socket directory belongs to a different user")
+	}
+	return e.host.chown(e.files, path, int(uid), int(uid))
 }

@@ -6,13 +6,13 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -40,37 +40,42 @@ type pgxHost struct{}
 
 type pgxSession struct{ conn *pgx.Conn }
 
-func (pgxHost) connect(ctx context.Context, database string) (postgresSession, error) {
+func postgresAdminConfig(database string) (*pgx.ConnConfig, error) {
+	ca := os.Getenv("HOSTKIT_CUSTOMER_PG_CA")
+	if ca == "" && !allowUnverifiedDBTLS() {
+		return nil, fmt.Errorf("HOSTKIT_CUSTOMER_PG_CA is required for verified PostgreSQL TLS")
+	}
 	password := os.Getenv("HOSTKIT_CUSTOMER_PG_PASSWORD")
 	if password == "" {
 		return nil, fmt.Errorf("customer PostgreSQL administration is disabled")
 	}
-	config, err := pgx.ParseConfig("host=customer-postgres port=5432 user=hostkit_agent dbname=postgres sslmode=disable")
+	host, port := backupEnv("HOSTKIT_CUSTOMER_PG_HOST", "customer-postgres"), backupEnv("HOSTKIT_CUSTOMER_PG_PORT", "5432")
+	if err := validateDumpEndpoint(host, port); err != nil {
+		return nil, fmt.Errorf("invalid customer PostgreSQL endpoint")
+	}
+	params := url.Values{"sslmode": {"verify-full"}, "sslrootcert": {ca}}
+	if ca == "" {
+		params = url.Values{"sslmode": {"disable"}}
+	}
+	dsn := url.URL{Scheme: "postgresql", User: url.User("hostkit_agent"), Host: net.JoinHostPort(host, port), Path: "/" + database, RawQuery: params.Encode()}
+	config, err := pgx.ParseConfig(dsn.String())
 	if err != nil {
 		return nil, fmt.Errorf("invalid customer PostgreSQL configuration")
 	}
-	if host := os.Getenv("HOSTKIT_CUSTOMER_PG_HOST"); host != "" {
-		config.Host = host
+	if config.TLSConfig != nil {
+		config.TLSConfig.MinVersion = tls.VersionTLS12
 	}
-	if port := os.Getenv("HOSTKIT_CUSTOMER_PG_PORT"); port != "" {
-		n, err := strconv.ParseUint(port, 10, 16)
-		if err != nil || n == 0 {
-			return nil, fmt.Errorf("invalid customer PostgreSQL port")
-		}
-		config.Port = uint16(n)
-	}
-	if ca := os.Getenv("HOSTKIT_CUSTOMER_PG_CA"); ca != "" {
-		pem, err := os.ReadFile(ca)
-		roots := x509.NewCertPool()
-		if err != nil || !roots.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("invalid customer PostgreSQL CA")
-		}
-		config.TLSConfig = &tls.Config{RootCAs: roots, ServerName: config.Host, MinVersion: tls.VersionTLS12}
-	}
-	config.Database = database
 	config.Password = password
 	config.Fallbacks = nil
 	config.RuntimeParams = map[string]string{"search_path": "pg_catalog"}
+	return config, nil
+}
+
+func (pgxHost) connect(ctx context.Context, database string) (postgresSession, error) {
+	config, err := postgresAdminConfig(database)
+	if err != nil {
+		return nil, err
+	}
 	conn, err := pgx.ConnectConfig(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("connect to customer PostgreSQL failed")

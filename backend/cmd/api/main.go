@@ -44,7 +44,7 @@ func main() {
 		slog.Error("backups require a persistent HOSTKIT_SECRET_KEY")
 		os.Exit(1)
 	}
-	agentURL := envOrDefault("AGENT_URL", "http://localhost:8081")
+	agentURL := envOrDefault("AGENT_URL", "https://localhost:8081")
 
 	// --- Startup config validation (P2.6) ---
 	rpID := envOrDefault("WEBAUTHN_RPID", "localhost")
@@ -79,7 +79,16 @@ func main() {
 	}
 
 	agentClient := agentclient.New(agentURL, os.Getenv("AGENT_SHARED_TOKEN"))
+	if err := agentClient.ConfigError(); err != nil {
+		slog.Error("agent transport configuration failed", "error", err)
+		os.Exit(1)
+	}
 
+	grace, err := time.ParseDuration(envOrDefault("HOSTKIT_DOMAIN_PROOF_GRACE", "168h"))
+	if err != nil || grace < time.Second {
+		slog.Error("HOSTKIT_DOMAIN_PROOF_GRACE must be a duration of at least one second")
+		os.Exit(1)
+	}
 	srv := api.NewServer(store, api.Config{
 		JobSecrets:             secrets,
 		TrustedProxyCIDRs:      os.Getenv("TRUSTED_PROXY_CIDRS"),
@@ -87,6 +96,7 @@ func main() {
 		BillingDeliveryEnabled: os.Getenv("BILLING_WEBHOOK_URL") != "",
 		AgentClient:            agentClient,
 		SessionTTL:             24 * time.Hour,
+		DomainProofGrace:       grace,
 		CookieSecure:           os.Getenv("COOKIE_INSECURE") == "",
 		TOTPIssuer:             envOrDefault("TOTP_ISSUER", "HostKit"),
 		WebAuthnRPID:           rpID,

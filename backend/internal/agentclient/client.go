@@ -22,6 +22,7 @@ type Client struct {
 	sharedToken string
 	signingKey  []byte
 	httpClient  *http.Client
+	configErr   error
 }
 
 type ExecuteRequest struct {
@@ -43,11 +44,14 @@ func New(baseURL, sharedToken string) *Client {
 	}
 	key := hmac.New(sha256.New, []byte(secret))
 	key.Write([]byte("hostkit-agent-execute-v1"))
+	transport, err := agentTransport(baseURL)
 	return &Client{
+		configErr:   err,
 		signingKey:  key.Sum(nil),
 		baseURL:     strings.TrimRight(baseURL, "/"),
 		sharedToken: sharedToken,
 		httpClient: &http.Client{
+			Transport:     transport,
 			Timeout:       3 * time.Minute,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
@@ -55,6 +59,9 @@ func New(baseURL, sharedToken string) *Client {
 }
 
 func (c *Client) Execute(ctx context.Context, req ExecuteRequest) (ExecuteResponse, error) {
+	if c.configErr != nil {
+		return ExecuteResponse{}, c.configErr
+	}
 	if req.Tenant == "" {
 		return ExecuteResponse{}, fmt.Errorf("agent tenant is required")
 	}
@@ -81,22 +88,22 @@ func (c *Client) Execute(ctx context.Context, req ExecuteRequest) (ExecuteRespon
 	}
 	defer resp.Body.Close()
 
+	raw, err := c.readSignedResponse(resp, httpReq)
+	if err != nil {
+		return ExecuteResponse{}, err
+	}
 	if resp.StatusCode != http.StatusOK {
 		if req.Action == "backup_restore" && resp.StatusCode == http.StatusBadRequest {
 			var detail struct {
 				Code  string `json:"code"`
 				Error string `json:"error"`
 			}
-			if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&detail); err == nil &&
+			if err := json.Unmarshal(raw, &detail); err == nil &&
 				detail.Code == "web_restore_recovery" && detail.Error != "" {
 				return ExecuteResponse{}, fmt.Errorf("agent: %s", detail.Error)
 			}
 		}
 		return ExecuteResponse{}, fmt.Errorf("agent error (%d)", resp.StatusCode)
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return ExecuteResponse{}, fmt.Errorf("read agent response failed")
 	}
 	var parsed ExecuteResponse
 	if err := json.Unmarshal(raw, &parsed); err != nil {
@@ -126,6 +133,9 @@ func (c *Client) sign(httpReq *http.Request, body []byte) error {
 }
 
 func (c *Client) Ping(ctx context.Context) error {
+	if c.configErr != nil {
+		return c.configErr
+	}
 	body := []byte("hostkit-agent-ping-v1")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/ping", bytes.NewReader(body))
 	if err != nil {
@@ -139,8 +149,33 @@ func (c *Client) Ping(ctx context.Context) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if _, err := c.readSignedResponse(resp, req); err != nil {
+		return err
+	}
 	if resp.StatusCode != http.StatusNoContent {
 		return fmt.Errorf("agent ping returned %d", resp.StatusCode)
 	}
 	return nil
 }
+
+func (c *Client) readSignedResponse(resp *http.Response, req *http.Request) ([]byte, error) {
+	const limit = 8 << 20
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || len(raw) > limit {
+		return nil, fmt.Errorf("read agent response failed or exceeded size limit")
+	}
+	signature, err := hex.DecodeString(resp.Header.Get("X-Agent-Response-Signature"))
+	if err != nil || !hmac.Equal(signature, responseMAC(c.signingKey, req, resp.StatusCode, raw)) {
+		return nil, fmt.Errorf("invalid agent response signature")
+	}
+	return raw, nil
+}
+
+func responseMAC(key []byte, req *http.Request, status int, raw []byte) []byte {
+	mac := hmac.New(sha256.New, key)
+	fmt.Fprintf(mac, "hostkit-agent-response-v1\n%s\n%d\n", req.Header.Get("X-Agent-Request-ID"), status)
+	mac.Write(raw)
+	return mac.Sum(nil)
+}
+
+func (c *Client) ConfigError() error { return c.configErr }

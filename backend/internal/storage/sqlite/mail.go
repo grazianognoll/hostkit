@@ -5,8 +5,8 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
 
-func (r *mailcowDomainRepository) VerifiedOwnership(ctx context.Context, tenantID int64, hostname string) (bool, error) {
-	return repository.VerifiedMailOwnership(ctx, r.db, tenantID, hostname)
+func (r *mailcowDomainRepository) VerifiedOwnership(ctx context.Context, tenantID int64, hostname string, fresh bool) (bool, error) {
+	return repository.VerifiedMailOwnership(ctx, r.db, tenantID, hostname, fresh)
 }
 
 func (r *mailcowDomainRepository) ManagedAliases(ctx context.Context, domainID int64) (map[string]int, error) {
@@ -19,4 +19,12 @@ func (r *mailcowDomainRepository) SaveManagedAliases(ctx context.Context, tenant
 
 func (r *mailcowDomainRepository) SetDNSSettings(ctx context.Context, domainID, tenantID int64, provider, token string) error {
 	return repository.WriteMailDNSSettings(ctx, r.db, domainID, tenantID, provider, token)
+}
+
+func (r *mailcowMailboxRepository) ConfirmProvisioned(ctx context.Context, tenantID, domainID, mailboxID int64) error {
+	return repository.ConfirmMailProvision(ctx, r.db, tenantID, domainID, mailboxID)
+}
+
+func (r *mailcowMailboxRepository) ConfirmedLocalParts(ctx context.Context, tenantID, domainID int64) ([]string, error) {
+	return repository.ConfirmedMailLocalParts(ctx, r.db, tenantID, domainID)
 }

@@ -57,7 +57,11 @@ func (e *Executor) importBackupDatabase(ctx context.Context, tmp string, root *o
 		}
 		args := []string{"--defaults-file=" + defaults, "--no-login-paths", "--binary-mode", "--local-infile=0", "--batch", "--skip-force", "--protocol=TCP",
 			"--host=" + host, "--port=" + port, "--user=" + credentials.User}
-		args = append(args, mysqlBackupTLS()...)
+		tlsArgs, err := mysqlTLSArgs()
+		if err != nil {
+			return err
+		}
+		args = append(args, tlsArgs...)
 		_, err = e.host.run(ctx, "", dump, nil, "mysql", append(args, "--", target.Name)...)
 		return err
 	}
@@ -65,7 +69,11 @@ func (e *Executor) importBackupDatabase(ctx context.Context, tmp string, root *o
 	if err := validateDumpEndpoint(host, port); err != nil {
 		return err
 	}
-	_, err = e.host.run(ctx, "", dump, pgBackupEnv(credentials.Password), "pg_restore", "--no-password", "--no-owner", "--no-acl",
+	env, err := pgBackupEnv(credentials.Password)
+	if err != nil {
+		return err
+	}
+	_, err = e.host.run(ctx, "", dump, env, "pg_restore", "--no-password", "--no-owner", "--no-acl",
 		"--clean", "--if-exists", "--single-transaction", "--exit-on-error", "--host="+host, "--port="+port, "--username="+credentials.User, "--dbname="+target.Name)
 	return err
 }

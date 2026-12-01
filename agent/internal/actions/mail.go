@@ -30,12 +30,30 @@ type MailBackend interface {
 
 func (e *Executor) executeMail(ctx context.Context, action, tenant string, payload json.RawMessage) (string, error) {
 	switch action {
+	case ActionMailcowAddMailbox, ActionMailcowEditMailbox, ActionMailcowDeleteMailbox, ActionMailcowSyncAliases, ActionMailcowDKIM:
+		var target struct {
+			Domain   string            `json:"domain"`
+			DomainID int64             `json:"domain_id"`
+			Aliases  []json.RawMessage `json:"aliases"`
+		}
+		if err := json.Unmarshal(payload, &target); err != nil {
+			return "", err
+		}
+		if action == ActionMailcowSyncAliases && target.Domain == "none" && len(target.Aliases) == 0 {
+			return `{"managed_aliases":{}}`, nil
+		}
+		if _, err := e.ownedMailDomain(ctx, tenant, target.Domain, target.DomainID, false); err != nil {
+			return "", err
+		}
+
+	}
+	switch action {
 	case ActionMailcowApplyPlanQuota:
 		return e.mailcowApplyPlanQuota(ctx, tenant, payload)
 	case ActionMailcowAddDomain:
 		return e.mailcowAddDomain(ctx, tenant, payload)
 	case ActionMailcowDeleteDomain:
-		return e.mailcowDeleteDomain(ctx, payload)
+		return e.mailcowDeleteDomain(ctx, tenant, payload)
 	case ActionMailcowAddMailbox:
 		return e.mailcowAddMailbox(ctx, payload)
 	case ActionMailcowEditMailbox:
@@ -73,17 +91,13 @@ func (e *Executor) inspectMail(ctx context.Context, action, tenant string, paylo
 		}
 		result = e.mailcow.Health(ctx, host)
 	case ActionMailcowDKIM:
-		if err := json.Unmarshal(payload, &input); err != nil {
+		var target struct {
+			Domain string `json:"domain"`
+		}
+		if err := json.Unmarshal(payload, &target); err != nil {
 			return "", err
 		}
-		remote, err := e.mailcow.GetDomain(ctx, input.Domain)
-		if err != nil {
-			return "", err
-		}
-		if remote["domain_name"] != input.Domain {
-			return "", fmt.Errorf("DKIM requires an existing Mailcow domain")
-		}
-		result, err = e.mailcow.EnsureDKIM(ctx, input.Domain)
+		result, err = e.mailcow.EnsureDKIM(ctx, target.Domain)
 		if err != nil {
 			return "", err
 		}
@@ -98,13 +112,10 @@ func (e *Executor) inspectMail(ctx context.Context, action, tenant string, paylo
 		if err != nil || id <= 0 {
 			return "", fmt.Errorf("%w: mail usage requires a domain reservation", ErrScope)
 		}
-		remote, err := e.mailcow.GetDomain(ctx, input.Domain)
-		if err != nil {
+		if _, err := e.ownedMailDomain(ctx, tenant, input.Domain, id, false); err != nil {
 			return "", err
 		}
-		if remote["domain_name"] != input.Domain || remote["description"] != inventoryDomainMarker(tenant, id) {
-			return "", fmt.Errorf("%w: mail domain is outside the tenant reservation", ErrScope)
-		}
+
 		usage, err := e.mailcow.MailboxUsage(ctx, input.Mailbox)
 		if err != nil {
 			return "", err
@@ -148,7 +159,6 @@ func (e *Executor) mailcowAddDomain(ctx context.Context, tenant string, payload 
 		return "", fmt.Errorf("invalid domain reservation or quota")
 	}
 	description := inventoryDomainMarker(tenant, req.DomainID)
-	legacyDescription := fmt.Sprintf("HostKit domain %d", req.DomainID)
 	existing, err := e.mailcow.GetDomain(ctx, req.Domain)
 	if err != nil {
 		return "", err
@@ -157,7 +167,7 @@ func (e *Executor) mailcowAddDomain(ctx context.Context, tenant string, payload 
 		return "", fmt.Errorf("invalid Mailcow domain response")
 	}
 	if len(existing) != 0 {
-		if (existing["description"] == description || existing["description"] == legacyDescription) && existing["domain_name"] == req.Domain {
+		if existing["description"] == description && existing["domain_name"] == req.Domain {
 			return "mailcow domain already provisioned", nil
 		}
 		return "", fmt.Errorf("domain already exists in Mailcow")
@@ -172,43 +182,126 @@ func (e *Executor) mailcowAddDomain(ctx context.Context, tenant string, payload 
 	return fmt.Sprintf("mailcow domain %s added", req.Domain), nil
 }
 
-func (e *Executor) mailcowDeleteDomain(ctx context.Context, payload json.RawMessage) (string, error) {
+func (e *Executor) ownedMailDomain(ctx context.Context, tenant, domain string, id int64, allowMissing bool) (map[string]any, error) {
 	if err := e.requireMailcow(); err != nil {
-		return "", err
+		return nil, err
 	}
+	if id <= 0 || validateHostname(domain) != nil {
+		return nil, fmt.Errorf("%w: invalid mail domain reservation", ErrScope)
+	}
+	remote, err := e.mailcow.GetDomain(ctx, domain)
+	if err != nil {
+		return nil, err
+	}
+	if allowMissing && remote != nil && len(remote) == 0 {
+		return remote, nil
+	}
+	if remote["domain_name"] != domain || remote["description"] != inventoryDomainMarker(tenant, id) {
+		return nil, fmt.Errorf("%w: mail domain is outside the tenant reservation", ErrScope)
+	}
+	return remote, nil
+}
+
+func (e *Executor) mailcowDeleteDomain(ctx context.Context, tenant string, payload json.RawMessage) (string, error) {
 	var req struct {
-		Domain  string         `json:"domain"`
-		Managed map[string]int `json:"managed_aliases"`
+		Domain           string         `json:"domain"`
+		DomainID         int64          `json:"domain_id"`
+		ManagedAliases   map[string]int `json:"managed_aliases"`
+		ManagedMailboxes []string       `json:"managed_mailboxes"`
+		Force            bool           `json:"force"`
 	}
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	if err := validateHostname(req.Domain); err != nil {
-		return "", err
-	}
-	remote, err := e.mailcow.GetDomain(ctx, req.Domain)
+	remote, err := e.ownedMailDomain(ctx, tenant, req.Domain, req.DomainID, true)
 	if err != nil {
 		return "", err
 	}
-	if remote != nil && len(remote) == 0 {
+	if len(remote) == 0 {
 		return "mailcow domain already removed", nil
 	}
-	if remote["domain_name"] != req.Domain {
-		return "", fmt.Errorf("Mailcow returned an unexpected domain")
-	}
-	aliases, err := e.mailcow.GetAliases(ctx, req.Domain)
+	boxes, err := e.mailDomainDeletionInventory(ctx, req.Domain, remote, req.ManagedMailboxes, req.ManagedAliases, req.Force)
 	if err != nil {
 		return "", err
 	}
-	for _, alias := range aliases {
-		if addressInDomain(alias.Address, req.Domain, true) && (alias.ID <= 0 || req.Managed[strings.ToLower(alias.Address)] != alias.ID) {
-			return "", fmt.Errorf("mail domain has aliases managed outside HostKit")
+	// Mailcow rejects deleting domains with existing mailboxes. Validate the
+	// complete inventory before the first deletion. A retry lists live boxes again.
+	for _, address := range boxes {
+		if _, err := e.ownedMailDomain(ctx, tenant, req.Domain, req.DomainID, false); err != nil {
+			return "", err
+		}
+		if err := e.mailcow.DeleteMailbox(ctx, address); err != nil {
+			return "", fmt.Errorf("mailcow delete mailbox during domain removal: %w", err)
 		}
 	}
+	if _, err := e.ownedMailDomain(ctx, tenant, req.Domain, req.DomainID, false); err != nil {
+		return "", err
+	}
+
 	if err := e.mailcow.DeleteDomain(ctx, req.Domain); err != nil {
 		return "", fmt.Errorf("mailcow delete domain: %w", err)
 	}
 	return fmt.Sprintf("mailcow domain %s deleted", req.Domain), nil
+}
+
+type mailDomainInventory interface {
+	MailboxAddresses(context.Context, string) ([]string, error)
+	HasAliasDomains(context.Context, string) (bool, error)
+}
+
+func (e *Executor) mailDomainDeletionInventory(ctx context.Context, domain string, remote map[string]any, managedMailboxes []string, managedAliases map[string]int, force bool) ([]string, error) {
+	reader, ok := e.mailcow.(mailDomainInventory)
+	if !ok {
+		return nil, fmt.Errorf("Mailcow domain inventory unsupported")
+	}
+	boxes, err := reader.MailboxAddresses(ctx, domain)
+	if err != nil {
+		return nil, err
+	}
+	count, err := mailcowCount(remote["mboxes_in_domain"])
+	if err != nil || len(boxes) != count {
+		return nil, fmt.Errorf("Mailcow mailbox inventory does not match domain count")
+	}
+	owned := make(map[string]bool, len(managedMailboxes))
+	for _, address := range managedMailboxes {
+		owned[strings.ToLower(address)] = true
+	}
+	seen := make(map[string]bool, len(boxes))
+	for i, address := range boxes {
+		key := strings.ToLower(address)
+		if validateMailboxAddress(key) != nil || !addressInDomain(key, domain, false) || seen[key] {
+			return nil, fmt.Errorf("invalid Mailcow mailbox inventory")
+		}
+		if !force && !owned[key] {
+			return nil, fmt.Errorf("mail domain has mailboxes managed outside HostKit")
+		}
+		seen[key] = true
+		boxes[i] = key
+	}
+	if force {
+		return boxes, nil
+	}
+	aliases, err := e.mailcow.GetAliases(ctx, domain)
+	if err != nil {
+		return nil, err
+	}
+	for _, alias := range aliases {
+		if !addressInDomain(alias.Address, domain, true) || alias.ID <= 0 || managedAliases[strings.ToLower(alias.Address)] != alias.ID {
+			return nil, fmt.Errorf("mail domain has aliases managed outside HostKit")
+		}
+	}
+	hasAliases, err := reader.HasAliasDomains(ctx, domain)
+	if err != nil {
+		return nil, err
+	}
+	if hasAliases {
+		return nil, fmt.Errorf("mail domain has alias domains managed outside HostKit")
+	}
+	count, err = mailcowCount(remote["aliases_in_domain"])
+	if err != nil || len(aliases) != count {
+		return nil, fmt.Errorf("Mailcow alias inventory does not match domain count")
+	}
+	return boxes, nil
 }
 
 func (e *Executor) mailcowAddMailbox(ctx context.Context, payload json.RawMessage) (string, error) {
@@ -314,9 +407,6 @@ func (e *Executor) mailcowSyncAliases(ctx context.Context, payload json.RawMessa
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	if req.Domain == "none" && len(req.Aliases) == 0 {
-		return `{"managed_aliases":{}}`, nil
-	}
 	if err := e.requireMailcow(); err != nil {
 		return "", err
 	}
@@ -420,13 +510,11 @@ func (e *Executor) mailcowApplyPlanQuota(ctx context.Context, tenant string, pay
 	if req.Mailbox != "" && (!addressInDomain(req.Mailbox, req.Domain, false) || validateMailboxAddress(req.Mailbox) != nil) {
 		return "", fmt.Errorf("%w: mailbox outside domain", ErrScope)
 	}
-	remote, err := e.mailcow.GetDomain(ctx, req.Domain)
+	remote, err := e.ownedMailDomain(ctx, tenant, req.Domain, req.DomainID, false)
 	if err != nil {
 		return "", err
 	}
-	if remote["domain_name"] != req.Domain || remote["description"] != inventoryDomainMarker(tenant, req.DomainID) {
-		return "", fmt.Errorf("%w: mail domain is outside the tenant reservation", ErrScope)
-	}
+
 	if req.Mailbox != "" {
 		if req.Phase != "lower" && req.Phase != "raise" {
 			return "", fmt.Errorf("invalid mailbox quota phase")

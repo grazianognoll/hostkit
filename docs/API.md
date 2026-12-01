@@ -217,6 +217,7 @@ List open and resolved drift, newest first. Optional `before_id` and `limit` par
 
 ### POST /api/admin/impersonation/start
 Start impersonating a client user. Body: `{"target_user_id": 1}`.
+Impersonated requests use the initiating administrator as the audit actor. Password and authentication factor mutations return 403 during impersonation.
 Returns new csrf_token. Creates audit marker.
 
 ### POST /api/admin/impersonation/stop
@@ -255,7 +256,11 @@ Set `dns_provider` and optional `dns_token` for a tenant domain. An empty Cloudf
 Send `{"publish":false}` to get expected and observed DNS records and their status. Send `{"publish":true}` for a Cloudflare domain to attempt publishing before checking DNS. The response includes any per-record publication errors.
 
 ### POST /api/admin/mailcow/domains/override?tenant_id={id}
-Queue domain provisioning with an audited ownership override. Uses the same body as the tenant domain POST.
+Queue domain provisioning on behalf of the specified tenant. Uses the same body and 24-hour DNS proof requirement as the tenant domain POST.
+
+### DELETE /api/admin/mailcow/domains?domain_id={id}&force=true
+
+Queue an audited forced deletion of an active Mailcow reservation. Requires an administrator session and its CSRF token. The agent requires the tenant and domain marker even when force is enabled. Returns 202 with the domain and job IDs.
 
 ### GET /api/me/mailcow/usage?mailbox_id={id}
 Return the current number of bytes Mailcow reports for the tenant's mailbox.

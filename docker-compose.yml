@@ -17,6 +17,7 @@ services:
       - pgdata:/var/lib/postgresql/data
 
   customer-postgres:
+    container_name: hostkit-site-postgres
     image: postgres:16
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1"]
@@ -37,6 +38,7 @@ services:
       - ./deploy/customer-postgres/pg_hba.conf:/etc/hostkit/pg_hba.conf:ro
 
   mysql:
+    container_name: hostkit-site-mysql
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "--host=127.0.0.1", "--protocol=tcp"]
       interval: 3s
@@ -73,6 +75,7 @@ services:
       AGENT_ADDR: ":8081"
       METRICS_ADDR: "${AGENT_METRICS_ADDR:-127.0.0.1:9091}"
       METRICS_TOKEN: "${METRICS_TOKEN:-}"
+      AGENT_ALLOW_INSECURE_HTTP: "1"
       AGENT_SHARED_TOKEN: "${AGENT_SHARED_TOKEN:?Set AGENT_SHARED_TOKEN in .env}"
       AGENT_SIGNING_KEY: "${AGENT_SIGNING_KEY:?Set AGENT_SIGNING_KEY in .env}"
       CLIENTS_ROOT: "${HOSTKIT_SMOKE_CLIENTS_ROOT:-/srv/clients}"
@@ -82,6 +85,7 @@ services:
       HOSTKIT_RESTORE_KEEP_PREVIOUS: "${HOSTKIT_RESTORE_KEEP_PREVIOUS:-0}"
       HOSTKIT_DELETE_SITE_FILES: "${HOSTKIT_DELETE_SITE_FILES:-0}"
       HOSTKIT_CUSTOMER_PG_PASSWORD: "${HOSTKIT_CUSTOMER_PG_PASSWORD:?Set HOSTKIT_CUSTOMER_PG_PASSWORD in .env}"
+      HOSTKIT_DB_ALLOW_UNVERIFIED_TLS: "1"
       MYSQL_HOST: "mysql-admin"
       MYSQL_PORT: "3306"
       HOSTKIT_MYSQL_ADMIN_USER: "hostkit_agent"
@@ -132,11 +136,14 @@ services:
       AUTH_REQUIRE_ADMIN_MFA: "${AUTH_REQUIRE_ADMIN_MFA:-true}"
       AUTH_ALLOW_LEGACY_DEV_SHA256: "${AUTH_ALLOW_LEGACY_DEV_SHA256:-0}"
       AGENT_URL: "http://agent:8081"
+      AGENT_ALLOW_INSECURE_HTTP: "1"
       AGENT_SHARED_TOKEN: "${AGENT_SHARED_TOKEN:?Set AGENT_SHARED_TOKEN in .env}"
       AGENT_SIGNING_KEY: "${AGENT_SIGNING_KEY:?Set AGENT_SIGNING_KEY in .env}"
       WEBAUTHN_RPID: "localhost"
       WEBAUTHN_ORIGIN: "http://localhost:3000"
       WEBAUTHN_DISPLAY_NAME: "HostKit Local"
+      HOSTKIT_DEV_UNSAFE_TENANT_WEBHOOKS: "${HOSTKIT_DEV_UNSAFE_TENANT_WEBHOOKS:-0}"
+      HOSTKIT_DOMAIN_PROOF_GRACE: "${HOSTKIT_DOMAIN_PROOF_GRACE:-168h}"
       HOSTKIT_DNS_RESOLVERS: "${HOSTKIT_DNS_RESOLVERS:-1.1.1.1,8.8.8.8}"
       HOSTKIT_PUBLIC_IPS: "${HOSTKIT_PUBLIC_IPS:-}"
       HOSTKIT_MAIL_HOST: "${HOSTKIT_MAIL_HOST:-}"
@@ -199,8 +206,8 @@ networks:
     internal: true
     ipam:
       config:
-        - subnet: 172.30.0.0/16
-          ip_range: 172.30.128.0/17
+        - subnet: 172.30.0.0/24
+          ip_range: 172.30.0.128/25
   db-admin:
     internal: true
     ipam:

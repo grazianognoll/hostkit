@@ -23,6 +23,7 @@ const (
 	domainTokenPrefix     = "hostkit-verify="
 	domainCheckInterval   = time.Minute
 	domainClaimTTL        = 7 * 24 * time.Hour
+	domainRecheckInterval = 24 * time.Hour
 )
 
 type domainResolver interface {
@@ -151,29 +152,34 @@ func (s *Server) checkDomain(ctx context.Context, domain repository.Domain) (rep
 		return domain, err
 	}
 	status := domain.VerificationStatus
-	checkOwnership := status == "pending" && stamp < domain.ClaimExpiresAt
-	inherited := false
-	if checkOwnership {
+	checkOwnership := status == "verified" || ((status == "pending" || status == "failed") && stamp < domain.ClaimExpiresAt)
+	match, pointing := s.domainDNS.check(ctx, domain.Hostname, domain.VerificationToken, checkOwnership)
+	if checkOwnership && !match {
 		apex, err := publicsuffix.EffectiveTLDPlusOne(domain.Hostname)
 		if err == nil && apex != domain.Hostname {
-			inherited, err = repo.VerifiedApex(ctx, domain.SiteID, apex)
+			apexToken, err := repo.VerifiedApexToken(ctx, domain.SiteID, apex)
 			if err != nil {
 				return domain, err
 			}
+			if apexToken != "" {
+				match, _ = s.domainDNS.check(ctx, apex, apexToken, true)
+			}
 		}
 	}
-	match, pointing := s.domainDNS.check(ctx, domain.Hostname, domain.VerificationToken, checkOwnership && !inherited)
-	match = match || inherited
 	switch {
 	case match:
 		status = "verified"
+	case status == "verified" && domain.ProofMissingSince != 0 &&
+		stamp-domain.ProofMissingSince >= int64(s.cfg.DomainProofGrace/time.Second):
+		status = "revoking"
 	case status == "pending" && !checkOwnership:
 		status = "failed"
 	}
-	err = repo.FinishCheck(ctx, domain.ID, stamp, domain.VerificationStatus, status, pointing)
+	err = repo.FinishCheck(ctx, domain.ID, stamp, domain.VerificationStatus, status, pointing, match)
 	if errors.Is(err, repository.ErrDomainClaimConflict) {
-		err = repo.FinishCheck(ctx, domain.ID, stamp, "pending", "failed", pointing)
+		err = repo.FinishCheck(ctx, domain.ID, stamp, domain.VerificationStatus, "failed", pointing, false)
 	}
+
 	if err != nil {
 		return domain, err
 	}
@@ -184,7 +190,7 @@ func (s *Server) RunDomainChecks(ctx context.Context) {
 	ticker := time.NewTicker(domainCheckInterval)
 	defer ticker.Stop()
 	for {
-		s.recheckPendingDomains(ctx)
+		s.recheckDueDomains(ctx)
 		s.retryDomainRouting(ctx)
 		select {
 		case <-ctx.Done():
@@ -194,11 +200,13 @@ func (s *Server) RunDomainChecks(ctx context.Context) {
 	}
 }
 
-func (s *Server) recheckPendingDomains(ctx context.Context) {
-	domains, err := s.store.Domains().PendingChecks(ctx, time.Now().Add(-domainCheckInterval).Unix())
+func (s *Server) recheckDueDomains(ctx context.Context) {
+	now := time.Now()
+	domains, err := s.store.Domains().DueChecks(ctx, now.Add(-domainCheckInterval).Unix(),
+		now.Add(-domainRecheckInterval).Unix(), now.Add(-s.cfg.DomainProofGrace).Unix())
 	if err != nil {
 		if ctx.Err() == nil {
-			slog.Error("list pending domain checks", "error", err)
+			slog.Error("list due domain checks", "error", err)
 		}
 		return
 	}
@@ -259,7 +267,7 @@ func (s *Server) handleMeDomain(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "domain check failed"})
 			return
 		}
-		if saved.VerificationStatus == "verified" && domain.VerificationStatus != "verified" {
+		if saved.VerificationStatus != domain.VerificationStatus && (saved.VerificationStatus == "verified" || saved.VerificationStatus == "revoking") {
 			jobID, _, err := s.enqueueDomainRoutingRefresh(ctx, user, site.TenantID, site.ID)
 			if err != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue routing update failed"})

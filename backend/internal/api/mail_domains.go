@@ -50,17 +50,10 @@ func (s *Server) createMailDomain(w http.ResponseWriter, r *http.Request, tenant
 		return
 	}
 	repo := s.store.MailcowDomains()
-	if !override {
-		verified, err := repo.VerifiedOwnership(r.Context(), tenantID, hostname)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot check domain ownership"})
-			return
-		}
-		if !verified {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "verify this hostname in Sites & Domains first"})
-			return
-		}
+	if err := s.requireMailOwnership(r.Context(), item, true); writeQuotaError(w, err, "cannot check domain ownership") {
+		return
 	}
+
 	setAuditTenant(r.Context(), &tenantID)
 	var job repository.Job
 	conflict := errors.New("mail domain already reserved")
@@ -202,6 +195,9 @@ func (s *Server) updateMailDNSSettings(w http.ResponseWriter, r *http.Request, t
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "mail domain not found"})
 		return
 	}
+	if err := s.requireMailOwnership(r.Context(), item, false); writeQuotaError(w, err, "cannot check domain ownership") {
+		return
+	}
 	var req struct {
 		Provider string `json:"dns_provider"`
 		Token    string `json:"dns_token"`
@@ -220,4 +216,62 @@ func (s *Server) updateMailDNSSettings(w http.ResponseWriter, r *http.Request, t
 	}
 	_ = s.audit(r.Context(), &user, "me.mailcow.dns.settings", fmt.Sprintf("mailcow_domain:%d", item.ID), "success", "{}")
 	writeJSON(w, http.StatusOK, map[string]any{"domain": item})
+}
+
+// requireMailOwnership checks persisted DNS ownership. Sensitive additions
+// require a successful check within the last 24 hours and no recorded miss.
+func (s *Server) requireMailOwnership(ctx context.Context, domain repository.MailcowDomain, fresh bool) error {
+	verified, err := s.store.MailcowDomains().VerifiedOwnership(ctx, domain.TenantID, domain.DomainName, fresh)
+	if err != nil {
+		return err
+	}
+	if !verified {
+		message := "mail domain ownership is no longer verified"
+		if fresh {
+			message = "verify this hostname in Sites & Domains within the last 24 hours"
+		}
+		return mailRequestError{http.StatusForbidden, message}
+	}
+	return nil
+}
+
+func (s *Server) checkForwardingSourceOwnership(ctx context.Context, tenantID int64, source string) error {
+	_, hostname, _ := strings.Cut(source, "@")
+	domain, err := s.store.MailcowDomains().ByDomainName(ctx, hostname)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if domain.TenantID != tenantID {
+		return mailRequestError{http.StatusForbidden, "mail domain does not belong to tenant"}
+	}
+	return s.requireMailOwnership(ctx, domain, false)
+}
+
+func (s *Server) handleAdminMailDomainForceDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	id, err := mailQueryID(r, "domain_id")
+	if err != nil || r.URL.Query().Get("force") != "true" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "domain_id and force=true are required"})
+		return
+	}
+	domain, err := s.store.MailcowDomains().ByID(r.Context(), id)
+	if err != nil || !domain.MailcowActive {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "active mail domain not found"})
+		return
+	}
+	user := principalFromContext(r.Context()).User
+	setAuditTenant(r.Context(), &domain.TenantID)
+	job, err := s.enqueueAgentActionJob(r.Context(), user, "mailcow_delete_domain", &domain.TenantID,
+		map[string]any{"domain": domain.DomainName, "domain_id": domain.ID, "force": true})
+	if writeQuotaError(w, err, "could not queue forced mail domain deletion") {
+		return
+	}
+	_ = s.audit(r.Context(), &user, "admin.mailcow.domain.force_delete", fmt.Sprintf("mailcow_domain:%d", id), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
+	writeJSON(w, http.StatusAccepted, map[string]int64{"deleted_domain_id": id, "job_id": job.ID})
 }

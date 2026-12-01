@@ -505,12 +505,15 @@ func backupEnv(name, fallback string) string {
 	return fallback
 }
 
-func pgBackupEnv(password string) []string {
+func pgBackupEnv(password string) ([]string, error) {
 	env := []string{"PGPASSWORD=" + password, "PGSSLMODE=disable", "PGSERVICE=", "PGOPTIONS=-c search_path=pg_catalog"}
 	if ca := os.Getenv("HOSTKIT_CUSTOMER_PG_CA"); ca != "" {
-		env = append(env, "PGSSLMODE=verify-full", "PGSSLROOTCERT="+ca)
+		env[1] = "PGSSLMODE=verify-full"
+		env = append(env, "PGSSLROOTCERT="+ca)
+	} else if !allowUnverifiedDBTLS() {
+		return nil, fmt.Errorf("HOSTKIT_CUSTOMER_PG_CA is required for verified PostgreSQL TLS")
 	}
-	return env
+	return env, nil
 }
 
 func mysqlBackupDefaults(tmp, password string) (string, error) {
@@ -518,13 +521,6 @@ func mysqlBackupDefaults(tmp, password string) (string, error) {
 	path := filepath.Join(tmp, "mysql.cnf")
 	err := os.WriteFile(path, []byte("[client]\npassword=\""+escape.Replace(password)+"\"\n"), 0600)
 	return path, err
-}
-
-func mysqlBackupTLS() []string {
-	if ca := os.Getenv("HOSTKIT_MYSQL_ADMIN_CA"); ca != "" {
-		return []string{"--ssl-mode=VERIFY_IDENTITY", "--ssl-ca=" + ca}
-	}
-	return []string{"--ssl-mode=REQUIRED"}
 }
 
 func databaseDump(tmp string, asset backupAsset) (string, []string, []string, error) {
@@ -537,7 +533,11 @@ func databaseDump(tmp string, asset backupAsset) (string, []string, []string, er
 		if err := validateDumpEndpoint(host, port); err != nil {
 			return "", nil, nil, err
 		}
-		return asset.Name + ".dump", []string{"pg_dump", "-Fc", "--no-password", "--host=" + host, "--port=" + port, "--username=hostkit_agent", "--", asset.Name}, pgBackupEnv(password), nil
+		env, err := pgBackupEnv(password)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		return asset.Name + ".dump", []string{"pg_dump", "-Fc", "--no-password", "--host=" + host, "--port=" + port, "--username=hostkit_agent", "--", asset.Name}, env, nil
 	}
 	host, port := backupEnv("MYSQL_HOST", "mysql"), backupEnv("MYSQL_PORT", "3306")
 	if err := validateDumpEndpoint(host, port); err != nil {
@@ -554,7 +554,11 @@ func databaseDump(tmp string, asset backupAsset) (string, []string, []string, er
 	}
 	args := []string{"mysqldump", "--defaults-file=" + defaults, "--no-login-paths", "--protocol=TCP", "--host=" + host, "--port=" + port, "--user=" + admin,
 		"--single-transaction", "--routines", "--triggers", "--no-tablespaces", "--set-gtid-purged=OFF"}
-	args = append(args, mysqlBackupTLS()...)
+	tlsArgs, err := mysqlTLSArgs()
+	if err != nil {
+		return "", nil, nil, err
+	}
+	args = append(args, tlsArgs...)
 	return asset.Name + ".sql", append(args, "--", asset.Name), nil, nil
 }
 

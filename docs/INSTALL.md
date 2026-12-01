@@ -35,15 +35,22 @@ From the checkout run `scripts/gen-env.sh`. It creates a new mode-0600 `.env` wi
 - `HOSTKIT_MAIL_HOST` on both services for Mailcow. Install it separately and put `MAILCOW_URL` and `MAILCOW_API_KEY` in the agent environment only. [Mailcow installation and DNS](EMAIL.md)
 - `HOSTKIT_BACKUPS_ENABLED=1` when you have configured at least one supported target in the agent environment. Plan backups land in local or S3-compatible restic repositories. Keep off-host copies and review [restore permissions and key escrow](BACKUP.md).
 
-The overlay reserves `172.30.0.0/16`, `172.31.250.0/24`, `172.31.251.0/24`, and `172.31.252.0/24`. Check them against Docker, LAN and VPN networks before boot. If you change subnets, update the service endpoints, MySQL source and tenant host patterns, PostgreSQL HBA, agent bind address, and proxy allowlist together. The database services have no published ports. The agent connects from the host to the two dedicated customer database addresses on the Docker bridges.
+The overlay uses `172.30.0.0/24` for database infrastructure, `172.30.128.0/17` for site database bridges, `172.31.250.0/24`, `172.31.251.0/24`, and `172.31.252.0/24`. Check them against Docker, LAN and VPN networks before boot. If you change subnets, update the service endpoints, MySQL source and tenant host patterns, PostgreSQL HBA, agent bind address, and proxy allowlist together. The database services have no published ports. The agent connects from the host to the two dedicated customer database addresses on the Docker bridges.
 
 ```sh
+sudo install -d -m 0700 /etc/hostkit
+sudo deploy/agent-tls/gen.sh /etc/hostkit/tls
+sudo chown 65532:65532 /etc/hostkit/tls/agent/client.key
+sudo chown 999:999 /etc/hostkit/tls/database/mysql.key /etc/hostkit/tls/database/postgres.key
+export HOSTKIT_TLS_DIR=/etc/hostkit/tls
 export COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
 docker network create hostkit-edge  # once per host
 docker compose up -d --wait postgres mysql customer-postgres
 docker compose build backend frontend
 docker compose run --rm backend hostkit-migrate --migrations migrations-pg
 ```
+
+Put `HOSTKIT_TLS_DIR=/etc/hostkit/tls` in `.env` for future Compose runs. The generator creates separate private CAs for agent transport and database servers, with leaf certificates valid for one year. Keep the CA private keys offline after generation and record the leaf expiry dates. The UID/GID values above match the shipped image users. If using different images or user namespace remapping, set leaf key ownership for the effective users. For other endpoints, issue certificates whose SANs cover the configured DNS names or IPs. Deploy new certificates before expiry and restart both agent transport peers or the affected DB service.
 
 ## 3. Install and start the host agent
 
@@ -71,7 +78,7 @@ HOSTKIT_CUSTOMER_PG_HOST=172.30.0.3
 HOSTKIT_CUSTOMER_PG_PASSWORD=<same value as .env>
 ```
 
-The fresh MySQL initialization creates the agent account for the host bridge gateway. An existing MySQL volume requires a controlled account migration before switching to the host agent. For certificate verification configure trusted CAs and service names reachable from the host. [Managed database credentials and migration](DATABASES.md)
+The fresh MySQL initialization creates the agent account for the host bridge gateway. An existing MySQL volume requires a controlled account migration before switching to the host agent. The systemd unit defaults to the generated server certificate and CAs in `/etc/hostkit/tls`. To use a custom directory, set `AGENT_TLS_CERT`, `AGENT_TLS_KEY`, `AGENT_TLS_CA`, `HOSTKIT_MYSQL_ADMIN_CA`, and `HOSTKIT_CUSTOMER_PG_CA` in the service environment. The backend uses its client certificate over TLS 1.3 and verifies the agent IP SAN. Both processes continue to require the shared token and signed requests. The backend also verifies signed responses. [Managed database credentials and migration](DATABASES.md)
 
 ```sh
 sudo systemctl daemon-reload
@@ -80,7 +87,7 @@ sudo journalctl -u hostkit-agent.service -n 30
 docker compose run --rm backend hostkit-doctor
 ```
 
-Doctor uses the running environment. It checks the database and migration head, signed agent access, Docker and Compose, backup tools, quota configuration, and configured Cloudflare and Mailcow services. On native installs export the API environment and use `make doctor` from the checkout. Any FAIL returns a nonzero exit status. Optional disabled services and measurement-only quota can produce warnings.
+Doctor uses the running environment. It checks the database and migration head, mutual TLS and signed agent access, verified customer database connections, Docker and Compose, backup tools, quota configuration, and configured Cloudflare and Mailcow services. On native installs export the API environment and use `make doctor` from the checkout. Any FAIL returns a nonzero exit status. Optional disabled services and measurement-only quota can produce warnings.
 
 ## 4. Seed the first administrator and start HTTPS
 

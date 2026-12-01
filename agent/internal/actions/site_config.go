@@ -49,9 +49,7 @@ const sitePHPHandler = `
             include /etc/nginx/fastcgi_params;
             fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
             fastcgi_param HTTP_PROXY "";
-            resolver 127.0.0.11 valid=5s ipv6=off;
-            set $fpm_backend %s:9000;
-            fastcgi_pass $fpm_backend;
+            fastcgi_pass unix:/run/hostkit-fpm/site.sock;
         }
         location ~* \.(?:phar|phtml|phps|php[0-9]+)(?:$|/) { return 404; }
 `
@@ -60,7 +58,8 @@ const siteFPMConfig = `
 [global]
 error_log = /proc/self/fd/2
 [site]
-listen = 9000
+listen = /run/hostkit-fpm/site.sock
+listen.mode = 0600
 pm = ondemand
 pm.max_children = %d
 pm.process_idle_timeout = 10s

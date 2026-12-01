@@ -40,6 +40,7 @@ type suspensionInput struct {
 	JobID     int64 `json:"job_id"`
 	Suspended *bool `json:"suspended"`
 	Domains   []struct {
+		ID        int64  `json:"domain_id"`
 		Name      string `json:"name"`
 		Active    bool   `json:"active"`
 		Mailboxes []struct {
@@ -99,6 +100,9 @@ func (e *Executor) setSuspension(payload json.RawMessage) (output string, result
 		return "", fmt.Errorf("invalid suspension request")
 	}
 	for _, domain := range req.Domains {
+		if domain.ID <= 0 {
+			return "", fmt.Errorf("%w: missing suspension domain reservation", ErrScope)
+		}
 		if err := validateHostname(domain.Name); err != nil {
 			return "", err
 		}
@@ -383,6 +387,11 @@ func (e *Executor) applyMailSuspension(ctx context.Context, req suspensionInput,
 			return 1
 		}
 		return 0
+	}
+	for _, domain := range req.Domains {
+		if _, err := e.ownedMailDomain(ctx, req.Tenant, domain.Name, domain.ID, false); err != nil {
+			return err
+		}
 	}
 	for _, domain := range req.Domains {
 		if err := e.mailcow.EditDomain(ctx, mailcow.EditDomainRequest{Items: []string{domain.Name}, Attr: map[string]any{"active": active(domain.Active)}}); err != nil {

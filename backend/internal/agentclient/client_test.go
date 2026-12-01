@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/emanuele/hostkit/backend/internal/agenttest"
 )
 
 func TestExecuteSignsWireRequest(t *testing.T) {
@@ -25,7 +27,7 @@ func TestExecuteSignsWireRequest(t *testing.T) {
 				signingSecret = token
 			}
 			received := make(chan string, 2)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				body, err := io.ReadAll(r.Body)
 				if err != nil {
 					t.Error(err)
@@ -76,6 +78,7 @@ func TestExecuteSignsWireRequest(t *testing.T) {
 }
 
 func TestExecuteDoesNotForwardCredentialsOnRedirect(t *testing.T) {
+	t.Setenv("AGENT_ALLOW_INSECURE_HTTP", "1")
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("agent redirect followed")
 	}))
@@ -90,7 +93,7 @@ func TestExecuteDoesNotForwardCredentialsOnRedirect(t *testing.T) {
 }
 
 func TestExecuteWebRestoreRecoveryError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = io.WriteString(w, `{"code":"web_restore_recovery","error":"restore was rolled back and the original site restarted"}`)
 	}))
@@ -107,7 +110,7 @@ func TestExecuteWebRestoreRecoveryError(t *testing.T) {
 func TestPingSignsFixedBody(t *testing.T) {
 	const token = "agent-token"
 	t.Setenv("AGENT_SIGNING_KEY", token)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/ping" || r.Method != http.MethodPost || r.Header.Get("X-Agent-Token") != token {
 			t.Error("unexpected ping request")
 		}
@@ -127,5 +130,32 @@ func TestPingSignsFixedBody(t *testing.T) {
 	defer srv.Close()
 	if err := New(srv.URL, token).Ping(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestExecuteRejectsForgedResponses(t *testing.T) {
+	t.Setenv("AGENT_ALLOW_INSECURE_HTTP", "1")
+	t.Setenv("AGENT_SIGNING_KEY", "wire-signing-key")
+	body := []byte(`{"status":"ok","output":"done"}`)
+	for _, mode := range []string{"unsigned", "modified body", "modified status", "replayed request"} {
+		t.Run(mode, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch mode {
+				case "modified body":
+					agenttest.Sign(w, r, http.StatusOK, []byte(`{"status":"ok","output":"original"}`))
+				case "modified status":
+					agenttest.Sign(w, r, http.StatusBadRequest, body)
+				case "replayed request":
+					r.Header.Set("X-Agent-Request-ID", "00000000000000000000000000000000")
+					agenttest.Sign(w, r, http.StatusOK, body)
+				}
+				_, _ = w.Write(body)
+			}))
+			defer srv.Close()
+			_, err := New(srv.URL, "token").Execute(t.Context(), ExecuteRequest{Tenant: "alice"})
+			if err == nil || !strings.Contains(err.Error(), "invalid agent response signature") {
+				t.Fatalf("got %v", err)
+			}
+		})
 	}
 }

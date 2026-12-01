@@ -172,20 +172,20 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 		return tenant, tenant.SystemID, nil
 	}
 	if strings.HasPrefix(payload.Action, "mailcow_") {
-		if err := w.scopeMailJob(ctx, tenant.ID, payload); err != nil {
+		if err := w.scopeMailJob(ctx, tenant.ID, job.ActorID, payload); err != nil {
 			return repository.Tenant{}, "", err
 		}
 	}
 	return tenant, tenant.SystemID, nil
 }
 
-func (w *Worker) scopeMailJob(ctx context.Context, tenantID int64, payload *JobPayload) error {
+func (w *Worker) scopeMailJob(ctx context.Context, tenantID, actorID int64, payload *JobPayload) error {
 	var input struct {
 		Domain    string            `json:"domain"`
 		DomainID  int64             `json:"domain_id"`
 		MailboxID int64             `json:"mailbox_id"`
-		Mailbox   string            `json:"mailbox"`
 		Aliases   []json.RawMessage `json:"aliases"`
+		Force     bool              `json:"force"`
 	}
 	if err := json.Unmarshal(payload.Input, &input); err != nil {
 		return err
@@ -193,23 +193,26 @@ func (w *Worker) scopeMailJob(ctx context.Context, tenantID int64, payload *JobP
 	if payload.Action == "mailcow_sync_aliases" && input.Domain == "none" && len(input.Aliases) == 0 {
 		return nil
 	}
-	legacyMailbox := input.Domain == "" && (payload.Action == "mailcow_edit_mailbox" || payload.Action == "mailcow_delete_mailbox")
-	if legacyMailbox {
-		_, input.Domain, _ = strings.Cut(input.Mailbox, "@")
-	}
+
 	repo := w.store.MailcowDomains()
 	domain, err := repo.ByDomainName(ctx, input.Domain)
 	if err != nil || domain.TenantID != tenantID || (input.DomainID != 0 && input.DomainID != domain.ID) {
 		return fmt.Errorf("mailcow domain does not belong to job tenant")
 	}
+	force := payload.Action == "mailcow_delete_domain" && input.Force
+	if force {
+		actor, err := w.store.Users().ByID(ctx, actorID)
+		if err != nil || actor.Role != repository.RoleAdmin {
+			return fmt.Errorf("only an administrator can force mail domain deletion")
+		}
+	} else {
+		verified, err := repo.VerifiedOwnership(ctx, tenantID, domain.DomainName, payload.Action == "mailcow_add_domain")
+		if err != nil || !verified {
+			return fmt.Errorf("mail domain ownership was not verified")
+		}
+	}
 	switch payload.Action {
 	case "mailcow_add_domain":
-		if !domain.OwnershipOverride && !domain.MailcowActive {
-			verified, err := repo.VerifiedOwnership(ctx, tenantID, domain.DomainName)
-			if err != nil || !verified {
-				return fmt.Errorf("mail domain ownership was not verified")
-			}
-		}
 		limits, err := repository.EffectiveLimits(ctx, w.store, tenantID)
 		if err != nil {
 			return err
@@ -234,7 +237,17 @@ func (w *Worker) scopeMailJob(ctx context.Context, tenantID int64, payload *JobP
 		if err != nil {
 			return err
 		}
-		payload.Input, err = json.Marshal(map[string]any{"domain": domain.DomainName, "managed_aliases": managed})
+		boxes, err := w.store.MailcowMailboxes().ConfirmedLocalParts(ctx, tenantID, domain.ID)
+		if err != nil {
+			return err
+		}
+		for i := range boxes {
+			boxes[i] += "@" + domain.DomainName
+		}
+		payload.Input, err = json.Marshal(map[string]any{
+			"domain": domain.DomainName, "domain_id": domain.ID, "managed_aliases": managed,
+			"managed_mailboxes": boxes, "force": force,
+		})
 		return err
 	case "mailcow_sync_aliases":
 		if !domain.MailcowActive {
@@ -264,6 +277,8 @@ func (w *Worker) scopeMailJob(ctx context.Context, tenantID int64, payload *JobP
 				fields[key], _ = json.Marshal(value)
 			}
 			set("domain", domain.DomainName)
+			set("domain_id", domain.ID)
+			set("mailbox_id", box.ID)
 			set("mailbox", box.LocalPart+"@"+domain.DomainName)
 			set("local_part", box.LocalPart)
 			set("name", box.DisplayName)
@@ -290,15 +305,7 @@ func (w *Worker) scopeMailJob(ctx context.Context, tenantID int64, payload *JobP
 	default:
 		return fmt.Errorf("unsupported mail job")
 	}
-	if legacyMailbox {
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(payload.Input, &fields); err != nil {
-			return err
-		}
-		fields["domain"], _ = json.Marshal(domain.DomainName)
-		payload.Input, err = json.Marshal(fields)
-	}
-	return err
+	return fmt.Errorf("mailbox operation requires a tenant reservation")
 }
 
 // Require managed ownership where the action operates on stored resources.

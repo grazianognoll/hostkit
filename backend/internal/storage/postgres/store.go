@@ -18,7 +18,7 @@ func NewStore(db *sql.DB) *Store {
 
 func (s *Store) Users() repository.UserRepository               { return &userRepo{db: s.db} }
 func (s *Store) Tenants() repository.TenantRepository           { return &tenantRepo{db: s.db} }
-func (s *Store) Sessions() repository.SessionRepository         { return &sessionRepo{db: s.db} }
+func (s *Store) Sessions() repository.SessionRepository         { return repository.SQLSessions{DB: s.db} }
 func (s *Store) AuthFactors() repository.AuthFactorRepository   { return &authFactorRepo{db: s.db} }
 func (s *Store) SFTPSettings() repository.SFTPSettingRepository { return &sftpSettingRepo{db: s.db} }
 func (s *Store) SSHKeys() repository.SSHKeyRepository           { return &sshKeyRepo{db: s.db} }
@@ -41,7 +41,7 @@ func (s *Store) MailcowMailboxes() repository.MailcowMailboxRepository {
 	return &mailcowMailboxRepo{db: s.db}
 }
 func (s *Store) PasswordResetTokens() repository.PasswordResetTokenRepository {
-	return &passwordResetTokenRepo{db: s.db}
+	return repository.SQLResetTokens{DB: s.db}
 }
 func (s *Store) RecoveryCodes() repository.RecoveryCodeRepository {
 	return &recoveryCodeRepo{db: s.db}
@@ -65,7 +65,6 @@ func (s *Store) Agents() repository.AgentRepository         { return &agentRepo{
 type userRepo struct{ db *sql.DB }
 type agentRepo struct{ db *sql.DB }
 type tenantRepo struct{ db *sql.DB }
-type sessionRepo struct{ db *sql.DB }
 type authFactorRepo struct{ db *sql.DB }
 type sftpSettingRepo struct{ db *sql.DB }
 type sshKeyRepo struct{ db *sql.DB }
@@ -75,7 +74,6 @@ type emailForwardRuleRepo struct{ db *sql.DB }
 type featureToggleRepo struct{ db *sql.DB }
 type mailcowDomainRepo struct{ db *sql.DB }
 type mailcowMailboxRepo struct{ db *sql.DB }
-type passwordResetTokenRepo struct{ db *sql.DB }
 type recoveryCodeRepo struct{ db *sql.DB }
 type managedDatabaseRepo struct{ db *sql.DB }
 type managedDatabaseUserRepo struct{ db *sql.DB }
@@ -111,3 +109,11 @@ func (s *Store) Plans() repository.PlanRepository {
 }
 
 func (s *Store) Billing() repository.BillingRepository { return repository.SQLBilling{DB: s.db} }
+
+func (s *Store) ChangePassword(ctx context.Context, userID int64, previousHash, newHash, keepToken, resetToken string) error {
+	return repository.ChangePassword(ctx, s.db, userID, previousHash, newHash, keepToken, resetToken)
+}
+
+func (s *Store) WithCredentialSession(ctx context.Context, userID int64, passwordHash, token string, fn func(context.Context) error) error {
+	return repository.WithCredentialSession(ctx, s.db, userID, passwordHash, token, fn)
+}

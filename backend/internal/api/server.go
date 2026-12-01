@@ -25,6 +25,7 @@ import (
 	"unicode"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/alerting"
 	"github.com/emanuele/hostkit/backend/internal/auth"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
@@ -48,6 +49,7 @@ type Config struct {
 	AgentClient            *agentclient.Client
 	JobSecrets             *secretbox.Box
 	SessionTTL             time.Duration
+	DomainProofGrace       time.Duration
 	CookieSecure           bool
 	CookieDomain           string
 	TOTPIssuer             string
@@ -73,18 +75,23 @@ type Server struct {
 	operations      *operationsMonitor
 	monitorDiskPath string
 
-	limiter  *auth.LoginLimiter
-	webauthn *webauthnlib.WebAuthn
+	limiter            *auth.LoginLimiter
+	ipLimiter          *auth.LoginLimiter
+	authRequestLimiter *auth.APIRateLimiter
+	webauthn           *webauthnlib.WebAuthn
 
 	challengeMu            sync.Mutex
-	registrationChallenges map[int64]*webauthnlib.SessionData
+	registrationChallenges map[string]pendingPasskeyLogin
 	loginChallenges        map[string]pendingPasskeyLogin
 }
 
 type pendingPasskeyLogin struct {
-	UserID      int64
-	SessionData *webauthnlib.SessionData
-	ExpiresAt   time.Time
+	AccountKey      string
+	PasswordVersion string
+	IP              string
+	UserID          int64
+	SessionData     *webauthnlib.SessionData
+	ExpiresAt       time.Time
 }
 
 type Principal struct {
@@ -130,6 +137,9 @@ func NewServer(store repository.Store, cfg Config) *Server {
 	case "0", "false":
 		cfg.DisableAdminMFA = true
 	}
+	if cfg.DomainProofGrace <= 0 {
+		cfg.DomainProofGrace = 7 * 24 * time.Hour
+	}
 	if cfg.SessionTTL == 0 {
 		cfg.SessionTTL = 24 * time.Hour
 	}
@@ -170,8 +180,10 @@ func NewServer(store repository.Store, cfg Config) *Server {
 		cfg:                    cfg,
 		apiLimiter:             auth.NewAPIRateLimiter(100, 5.0), // 100 burst, 5 req/s refill
 		limiter:                auth.NewLoginLimiter(cfg.MaxBadLogins, cfg.LockWindow),
+		ipLimiter:              auth.NewLoginLimiter(4*cfg.MaxBadLogins, cfg.LockWindow),
+		authRequestLimiter:     auth.NewAPIRateLimiter(20, 1),
 		webauthn:               wa,
-		registrationChallenges: map[int64]*webauthnlib.SessionData{},
+		registrationChallenges: map[string]pendingPasskeyLogin{},
 		loginChallenges:        map[string]pendingPasskeyLogin{},
 	}
 }
@@ -241,6 +253,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/me/database-users", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabaseUsers), repository.RoleClient))), http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch, http.MethodPut))
 	mux.Handle("/api/me/database-grants", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabaseGrants), repository.RoleClient))), http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch))
 	mux.Handle("/api/admin/mailcow/domains/override", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminMailDomainOverride), repository.RoleAdmin))))
+	mux.Handle("/api/admin/mailcow/domains", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminMailDomainForceDelete), repository.RoleAdmin))))
 	mux.Handle("/api/me/mailcow/dns", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMailDNS), repository.RoleClient))))
 	mux.Handle("/api/me/mailcow/usage", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMailUsage), repository.RoleClient)))
 	mux.HandleFunc("/healthz/mail", s.handleMailHealth)
@@ -288,25 +301,22 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	key := strings.ToLower(strings.TrimSpace(req.Username)) + "|" + s.clientIP(r)
-	if locked, until := s.limiter.IsLocked(key, time.Now()); locked {
-		writeJSON(w, http.StatusTooManyRequests, map[string]any{
-			"error":       "too many failed attempts",
-			"retry_after": until.UTC().Format(time.RFC3339),
-		})
+	ip := s.clientIP(r)
+	key := loginAccountKey(req.Username)
+	if s.rejectLockedLogin(w, key, ip) || !s.allowAuthRequest(w, ip) {
 		return
 	}
 
 	ctx := r.Context()
 	user, err := s.store.Users().ByUsername(ctx, req.Username)
 	if err != nil {
-		s.limiter.RecordFailure(key, time.Now())
+		s.recordLoginFailure(key, ip)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 		return
 	}
 	ok, needsRehash := auth.VerifyPassword(user.PasswordHash, req.Password)
 	if !ok {
-		s.limiter.RecordFailure(key, time.Now())
+		s.recordLoginFailure(key, ip)
 		_ = s.audit(ctx, &user, "auth.login", "user:"+user.Username, "denied", `{"reason":"bad_password"}`)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 		return
@@ -327,6 +337,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "password changed, retry login"})
 			return
 		}
+		user.PasswordHash = hash
 	}
 
 	factors, err := s.store.AuthFactors().ListByUserID(ctx, user.ID)
@@ -349,7 +360,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if totpEnabled && strings.TrimSpace(req.TOTPCode) != "" && hasValidTOTP(factors, req.TOTPCode) {
+	if req.TOTPCode != "" {
+		if !totpEnabled || !hasValidTOTP(factors, req.TOTPCode) {
+			s.recordLoginFailure(key, ip)
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid TOTP code", "mfa_required": true})
+			return
+		}
 		s.createSessionAndRespond(w, r, user, mfaSessionPrefix, `{"mfa":"totp"}`)
 		s.limiter.RecordSuccess(key)
 		return
@@ -376,13 +392,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		s.limiter.RecordFailure(key, time.Now())
+		s.recordLoginFailure(key, ip)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid recovery code"})
 		return
 	}
 
 	if passkeyEnabled {
-		mfaTicket, options, err := s.beginPasskeyLogin(user, passkeyCredentials)
+		mfaTicket, options, err := s.beginPasskeyLogin(user, passkeyCredentials, ip)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "init passkey challenge"})
 			return
@@ -417,22 +433,31 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if strings.TrimSpace(req.MFATicket) == "" || len(req.Credential) == 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mfa_ticket and credential are required"})
+	ip := s.clientIP(r)
+	if !s.allowAuthRequest(w, ip) || s.rejectLockedLogin(w, "", ip) {
 		return
 	}
-
 	pending, ok := s.takeLoginChallenge(req.MFATicket)
-	if !ok || pending.ExpiresAt.Before(time.Now().UTC()) {
+	if !ok || pending.ExpiresAt.Before(time.Now()) || pending.IP != ip {
+		s.ipLimiter.RecordFailure(ip, time.Now())
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired mfa ticket"})
+		return
+	}
+	key := pending.AccountKey
+	if s.rejectLockedLogin(w, key, ip) {
+		return
+	}
+	if len(req.Credential) == 0 {
+		s.recordLoginFailure(key, ip)
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "credential is required"})
+		return
+	}
+	user, err := s.store.Users().ByID(r.Context(), pending.UserID)
+	if err != nil || repository.TokenDigest(user.PasswordHash) != pending.PasswordVersion {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired mfa ticket"})
 		return
 	}
 
-	user, err := s.store.Users().ByID(r.Context(), pending.UserID)
-	if err != nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "user not found"})
-		return
-	}
 	factors, err := s.store.AuthFactors().ListByUserID(r.Context(), user.ID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load auth factors"})
@@ -441,18 +466,21 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 	credentials := extractEnabledWebAuthnCredentials(factors)
 	waUser := buildWebAuthnUser(user, credentials)
 	if len(waUser.Creds) == 0 {
+		s.recordLoginFailure(key, ip)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "no passkeys registered"})
 		return
 	}
 
 	finishRequest := cloneRequestWithBody(r, req.Credential)
 	if _, err := s.webauthn.FinishLogin(waUser, *pending.SessionData, finishRequest); err != nil {
+		s.recordLoginFailure(key, pending.IP)
 		_ = s.audit(r.Context(), &user, "auth.login.passkey.finish", "user:"+user.Username, "denied", `{"reason":"verification_failed"}`)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid passkey assertion"})
 		return
 	}
 
 	s.createSessionAndRespond(w, r, user, mfaSessionPrefix, `{"mfa":"passkey"}`)
+	s.limiter.RecordSuccess(key)
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -490,6 +518,9 @@ func (s *Server) handleMeSFTPPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principalFromContext(r.Context())
+	if !allowCredentialChange(w, p) {
+		return
+	}
 	if p.User.TenantID == nil {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant required"})
 		return
@@ -539,6 +570,9 @@ func (s *Server) handleMeSFTPPasswordToggle(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	p := principalFromContext(r.Context())
+	if !allowCredentialChange(w, p) {
+		return
+	}
 	if p.User.TenantID == nil {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant required"})
 		return
@@ -1011,6 +1045,9 @@ func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Req
 				}
 				item.DomainID = req.DomainID
 			}
+			if err := s.checkForwardingSourceOwnership(ctx, item.TenantID, item.Source); err != nil {
+				return err
+			}
 			if req.Source != "" {
 				if err := validateForwardSource(req.Source); err != nil {
 					return mailRequestError{http.StatusBadRequest, err.Error()}
@@ -1050,13 +1087,17 @@ func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Req
 		}
 		var job repository.Job
 		err = s.store.WithDatabaseTransaction(r.Context(), *p.User.TenantID, func(ctx context.Context) error {
-			if _, err := s.forwardingRuleForTenant(ctx, *p.User.TenantID, ruleID); err != nil {
+			item, err := s.forwardingRuleForTenant(ctx, *p.User.TenantID, ruleID)
+			if err != nil {
 				return err
 			}
+			if err := s.checkForwardingSourceOwnership(ctx, item.TenantID, item.Source); err != nil {
+				return err
+			}
+
 			if err := s.store.EmailForwardRules().DeleteByID(ctx, ruleID); err != nil {
 				return err
 			}
-			var err error
 			job, err = s.enqueueMailForwardingRefresh(ctx, p.User, *p.User.TenantID)
 			return err
 		})
@@ -1432,14 +1473,17 @@ func (s *Server) handleAdminImpersonationStart(w http.ResponseWriter, r *http.Re
 		return
 	}
 	session := repository.Session{
-		UserID:      target.ID,
-		TokenID:     sessionToken,
-		CSRFToken:   csrfToken,
-		ExpiresAt:   time.Now().UTC().Add(s.cfg.SessionTTL),
-		LastSeenAt:  time.Now().UTC(),
-		RemoteAddr:  s.clientIP(r),
-		UserAgent:   r.UserAgent(),
-		Impersonate: true,
+		UserID:               target.ID,
+		TokenID:              sessionToken,
+		CSRFToken:            csrfToken,
+		ExpiresAt:            time.Now().UTC().Add(s.cfg.SessionTTL),
+		LastSeenAt:           time.Now().UTC(),
+		RemoteAddr:           s.clientIP(r),
+		UserAgent:            r.UserAgent(),
+		Impersonate:          true,
+		ImpersonatorID:       p.User.ID,
+		ExpectedPasswordHash: target.PasswordHash,
+		IssuerToken:          p.Session.TokenID,
 	}
 	if _, err := s.store.Sessions().Create(r.Context(), session); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create session"})
@@ -1601,6 +1645,9 @@ func (s *Server) handlePasskeyDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principalFromContext(r.Context())
+	if !allowFactorChange(w, p) {
+		return
+	}
 	raw := strings.TrimPrefix(r.URL.Path, "/api/auth/mfa/passkeys/")
 	factorID, err := strconv.ParseInt(strings.Trim(raw, "/"), 10, 64)
 	if err != nil {
@@ -1616,7 +1663,9 @@ func (s *Server) handlePasskeyDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return
 	}
-	if err := s.store.AuthFactors().SetEnabled(r.Context(), factorID, false); err != nil {
+	if err := s.withCredentialSession(r, p, func(ctx context.Context) error {
+		return s.store.AuthFactors().SetEnabled(ctx, factorID, false)
+	}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "revoke passkey failed"})
 		return
 	}
@@ -1630,6 +1679,9 @@ func (s *Server) handleMePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principalFromContext(r.Context())
+	if !allowCredentialChange(w, p) {
+		return
+	}
 	var req struct {
 		CurrentPassword string `json:"current_password"`
 		NewPassword     string `json:"new_password"`
@@ -1651,15 +1703,17 @@ func (s *Server) handleMePassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "hash password failed"})
 		return
 	}
-	updated, err := s.store.Users().UpdatePasswordHash(r.Context(), p.User.ID, p.User.PasswordHash, hash)
+	err = s.store.ChangePassword(r.Context(), p.User.ID, p.User.PasswordHash, hash, p.Session.TokenID, "")
+	if errors.Is(err, sql.ErrNoRows) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "password changed, retry"})
+		return
+	}
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update password failed"})
 		return
 	}
-	if !updated {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "password changed, retry"})
-		return
-	}
+	s.clearUserChallenges(p.User.ID)
+
 	_ = s.audit(r.Context(), &p.User, "me.password.change", "user:"+p.User.Username, "success", "{}")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "password_changed"})
 }
@@ -1714,6 +1768,15 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 		return
 	}
+	if cookie, err := r.Cookie(sessionCookieName); err == nil {
+		session, err := s.store.Sessions().ByTokenID(r.Context(), cookie.Value)
+		if err == nil && session.Impersonate && session.ExpiresAt.After(time.Now()) {
+			user, _ := s.store.Users().ByID(r.Context(), session.UserID)
+			setAuditImpersonator(r.Context(), session.ImpersonatorID, user.TenantID)
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "credential changes are forbidden while impersonating"})
+			return
+		}
+	}
 	// Rate limit password reset attempts by IP
 	resetKey := "reset|" + s.clientIP(r)
 	if !s.apiLimiter.Allow(resetKey, time.Now()) {
@@ -1752,12 +1815,17 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "hash password failed"})
 		return
 	}
-	user.PasswordHash = hash
-	if _, err := s.store.Users().Update(r.Context(), user); err != nil {
+	err = s.store.ChangePassword(r.Context(), user.ID, user.PasswordHash, hash, "", req.Token)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired reset token"})
+		return
+	}
+	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update password failed"})
 		return
 	}
-	_ = s.store.PasswordResetTokens().MarkUsed(r.Context(), resetToken.ID)
+	s.clearUserChallenges(user.ID)
+
 	writeJSON(w, http.StatusOK, map[string]string{"status": "password_reset"})
 }
 
@@ -1802,6 +1870,9 @@ func (s *Server) handleAdminTenantStatus(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
+	if r.Method != http.MethodGet && !allowFactorChange(w, p) {
+		return
+	}
 	switch r.Method {
 	case http.MethodPost:
 		// Generate new recovery codes
@@ -1821,7 +1892,9 @@ func (s *Server) handleRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 			}
 			hashes = append(hashes, h)
 		}
-		if err := s.store.RecoveryCodes().CreateBatch(r.Context(), p.User.ID, hashes); err != nil {
+		if err := s.withCredentialSession(r, p, func(ctx context.Context) error {
+			return s.store.RecoveryCodes().CreateBatch(ctx, p.User.ID, hashes)
+		}); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "save recovery codes failed"})
 			return
 		}
@@ -2421,14 +2494,18 @@ func (s *Server) handleMeWebhooks(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		if strings.TrimSpace(req.URL) == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "url is required"})
+		if err := alerting.ValidateTenantWebhook(strings.TrimSpace(req.URL), alerting.TenantWebhooksDevelopment()); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		if strings.TrimSpace(req.Events) == "" {
 			req.Events = "job.succeeded,job.failed"
 		}
-		secret, _ := auth.NewToken(24)
+		secret, err := auth.NewToken(24)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "generate webhook secret failed"})
+			return
+		}
 		item, err := s.store.Webhooks().Create(r.Context(), repository.Webhook{
 			TenantID: *p.User.TenantID,
 			URL:      strings.TrimSpace(req.URL),
@@ -2555,6 +2632,9 @@ func (s *Server) handleMeMailcowDomains(w http.ResponseWriter, r *http.Request) 
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "domain has not been confirmed by Mailcow"})
 			return
 		}
+		if err := s.requireMailOwnership(r.Context(), item, false); writeQuotaError(w, err, "cannot check domain ownership") {
+			return
+		}
 		job, err := s.enqueueAgentActionJob(r.Context(), p.User, "mailcow_delete_domain", tenantID, map[string]any{
 			"domain": item.DomainName, "domain_id": item.ID,
 		})
@@ -2575,17 +2655,25 @@ func (s *Server) handleTOTPEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principalFromContext(r.Context())
+	if !allowFactorChange(w, p) {
+		return
+	}
 
 	secret, err := auth.GenerateTOTPSecret()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "generate secret"})
 		return
 	}
-	factor, err := s.store.AuthFactors().Create(r.Context(), repository.AuthFactor{
-		UserID:  p.User.ID,
-		Type:    "totp",
-		Secret:  &secret,
-		Enabled: false,
+	var factor repository.AuthFactor
+	err = s.withCredentialSession(r, p, func(ctx context.Context) error {
+		factor, err = s.store.AuthFactors().Create(ctx, repository.AuthFactor{
+			UserID:    p.User.ID,
+			Type:      "totp",
+			Secret:    &secret,
+			PublicKey: ptr(repository.TokenDigest(p.Session.TokenID)),
+			Enabled:   false,
+		})
+		return err
 	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create factor"})
@@ -2606,6 +2694,9 @@ func (s *Server) handleTOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principalFromContext(r.Context())
+	if !allowFactorChange(w, p) {
+		return
+	}
 	var req struct {
 		FactorID int64  `json:"factor_id"`
 		Code     string `json:"code"`
@@ -2614,35 +2705,52 @@ func (s *Server) handleTOTPVerify(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	key, ip := loginAccountKey(p.User.Username), s.clientIP(r)
+	if s.rejectLockedLogin(w, key, ip) {
+		return
+	}
 	factor, err := s.store.AuthFactors().ByID(r.Context(), req.FactorID)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			s.recordLoginFailure(key, ip)
+		}
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "factor not found"})
 		return
 	}
-	if factor.UserID != p.User.ID || factor.Type != "totp" || factor.Secret == nil {
+	if factor.UserID != p.User.ID || factor.Type != "totp" || factor.Secret == nil || factor.Enabled || factor.PublicKey == nil || *factor.PublicKey != repository.TokenDigest(p.Session.TokenID) {
+		s.recordLoginFailure(key, ip)
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return
 	}
 	if !auth.VerifyTOTP(*factor.Secret, req.Code, time.Now()) {
+		s.recordLoginFailure(key, ip)
 		_ = s.audit(r.Context(), &p.User, "auth.mfa.totp.verify", fmt.Sprintf("factor:%d", factor.ID), "denied", `{"reason":"invalid_code"}`)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid code"})
 		return
 	}
-	if strings.HasPrefix(p.Session.TokenID, enrollmentSessionPrefix) {
-		enabled, err := s.store.AuthFactors().EnableFirstTOTP(r.Context(), p.User.ID, factor.ID)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update factor"})
-			return
+	enrollment := strings.HasPrefix(p.Session.TokenID, enrollmentSessionPrefix)
+	applied := false
+	err = s.withCredentialSession(r, p, func(ctx context.Context) error {
+		if enrollment {
+			var err error
+			applied, err = s.store.AuthFactors().EnableFirstTOTP(ctx, p.User.ID, factor.ID)
+			return err
 		}
-		if !enabled {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "MFA already enrolled, sign in again"})
-			return
-		}
-		s.clearSessionCookie(w)
-	} else if err := s.store.AuthFactors().SetEnabled(r.Context(), factor.ID, true); err != nil {
+		applied = true
+		return s.store.AuthFactors().SetEnabled(ctx, factor.ID, true)
+	})
+	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update factor"})
 		return
 	}
+	if !applied {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "MFA already enrolled, sign in again"})
+		return
+	}
+	if enrollment {
+		s.clearSessionCookie(w)
+	}
+
 	_ = s.audit(r.Context(), &p.User, "auth.mfa.totp.verify", fmt.Sprintf("factor:%d", factor.ID), "success", "{}")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "enabled"})
 }
@@ -2653,6 +2761,9 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	p := principalFromContext(r.Context())
+	if !allowFactorChange(w, p) {
+		return
+	}
 	factors, err := s.store.AuthFactors().ListByUserID(r.Context(), p.User.ID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load auth factors"})
@@ -2666,7 +2777,16 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	s.challengeMu.Lock()
-	s.registrationChallenges[p.User.ID] = sessionData
+	s.pruneChallenges(time.Now())
+	if len(s.registrationChallenges) >= maxPendingChallenges {
+		s.challengeMu.Unlock()
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "too many pending challenges"})
+		return
+	}
+	s.registrationChallenges[repository.TokenDigest(p.Session.TokenID)] = pendingPasskeyLogin{
+		UserID: p.User.ID, SessionData: sessionData, ExpiresAt: time.Now().Add(5 * time.Minute),
+		PasswordVersion: repository.TokenDigest(p.User.PasswordHash),
+	}
 	s.challengeMu.Unlock()
 
 	_ = s.audit(r.Context(), &p.User, "auth.mfa.passkey.register.begin", "user:"+p.User.Username, "success", "{}")
@@ -2681,6 +2801,9 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	p := principalFromContext(r.Context())
+	if !allowFactorChange(w, p) {
+		return
+	}
 	var req struct {
 		Credential json.RawMessage `json:"credential"`
 	}
@@ -2688,13 +2811,19 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	key, ip := loginAccountKey(p.User.Username), s.clientIP(r)
+	if s.rejectLockedLogin(w, key, ip) {
+		return
+	}
 	if len(req.Credential) == 0 {
+		s.recordLoginFailure(key, ip)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "credential is required"})
 		return
 	}
 
-	sessionData, ok := s.takeRegistrationChallenge(p.User.ID)
-	if !ok {
+	pending, ok := s.takeRegistrationChallenge(repository.TokenDigest(p.Session.TokenID))
+	if !ok || !pending.ExpiresAt.After(time.Now()) || pending.PasswordVersion != repository.TokenDigest(p.User.PasswordHash) {
+		s.recordLoginFailure(key, ip)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "registration challenge not found"})
 		return
 	}
@@ -2707,8 +2836,9 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 	waUser := buildWebAuthnUser(p.User, extractEnabledWebAuthnCredentials(factors))
 
 	finishRequest := cloneRequestWithBody(r, req.Credential)
-	credential, err := s.webauthn.FinishRegistration(waUser, *sessionData, finishRequest)
+	credential, err := s.webauthn.FinishRegistration(waUser, *pending.SessionData, finishRequest)
 	if err != nil {
+		s.recordLoginFailure(key, ip)
 		_ = s.audit(r.Context(), &p.User, "auth.mfa.passkey.register.finish", "user:"+p.User.Username, "denied", `{"reason":"verification_failed"}`)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid passkey attestation"})
 		return
@@ -2719,11 +2849,11 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "serialize credential"})
 		return
 	}
-	if _, err := s.store.AuthFactors().Create(r.Context(), repository.AuthFactor{
-		UserID:    p.User.ID,
-		Type:      "webauthn",
-		PublicKey: ptr(string(serialized)),
-		Enabled:   true,
+	if err := s.withCredentialSession(r, p, func(ctx context.Context) error {
+		_, err := s.store.AuthFactors().Create(ctx, repository.AuthFactor{
+			UserID: p.User.ID, Type: "webauthn", PublicKey: ptr(string(serialized)), Enabled: true,
+		})
+		return err
 	}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "persist credential"})
 		return
@@ -2783,6 +2913,9 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 			return
 		}
 		setAuditUser(r.Context(), user)
+		if session.Impersonate {
+			setAuditImpersonator(r.Context(), session.ImpersonatorID, user.TenantID)
+		}
 		if strings.HasPrefix(session.TokenID, enrollmentSessionPrefix) {
 			switch r.URL.Path {
 			case "/api/auth/mfa/totp/enroll", "/api/auth/mfa/totp/verify", "/api/auth/logout":
@@ -2886,6 +3019,9 @@ func (s *Server) audit(ctx context.Context, user *repository.User, action, targe
 	}
 	if info, ok := ctx.Value(requestAuditKey{}).(*requestAudit); ok {
 		entry.IP, entry.UserAgent, entry.RequestID = info.ip, info.agent, info.id
+		if info.impersonator != 0 {
+			entry.ActorID, entry.ActorRole = info.impersonator, repository.RoleAdmin
+		}
 		if info.tenant != nil {
 			entry.TenantID = info.tenant
 		}
@@ -2917,14 +3053,14 @@ func (s *Server) createSessionAndRespond(w http.ResponseWriter, r *http.Request,
 	}
 
 	session := repository.Session{
-		UserID:      user.ID,
-		TokenID:     sessionToken,
-		CSRFToken:   csrfToken,
-		ExpiresAt:   time.Now().UTC().Add(ttl),
-		LastSeenAt:  time.Now().UTC(),
-		RemoteAddr:  s.clientIP(r),
-		UserAgent:   r.UserAgent(),
-		Impersonate: false,
+		UserID:               user.ID,
+		TokenID:              sessionToken,
+		CSRFToken:            csrfToken,
+		ExpiresAt:            time.Now().UTC().Add(ttl),
+		LastSeenAt:           time.Now().UTC(),
+		RemoteAddr:           s.clientIP(r),
+		UserAgent:            r.UserAgent(),
+		ExpectedPasswordHash: user.PasswordHash,
 	}
 	if _, err := s.store.Sessions().Create(r.Context(), session); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create session"})
@@ -3038,6 +3174,13 @@ func (s *Server) enqueueMailcowAliasSync(ctx context.Context, user repository.Us
 	var lastJob repository.Job
 	for _, domain := range mcDomains {
 		if !domain.MailcowActive {
+			continue
+		}
+		verified, err := s.store.MailcowDomains().VerifiedOwnership(ctx, tenantID, domain.DomainName, false)
+		if err != nil {
+			return repository.Job{}, err
+		}
+		if !verified {
 			continue
 		}
 		lastJob, err = s.enqueueAgentActionJob(ctx, user, "mailcow_sync_aliases", &tenantID, map[string]any{
@@ -3154,7 +3297,7 @@ func fingerprintSSHKey(key string) string {
 	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
 }
 
-func (s *Server) beginPasskeyLogin(user repository.User, credentials []webauthnlib.Credential) (string, protocol.CredentialAssertion, error) {
+func (s *Server) beginPasskeyLogin(user repository.User, credentials []webauthnlib.Credential, ip string) (string, protocol.CredentialAssertion, error) {
 	var empty protocol.CredentialAssertion
 	waUser := buildWebAuthnUser(user, credentials)
 	if len(waUser.Creds) == 0 {
@@ -3170,35 +3313,38 @@ func (s *Server) beginPasskeyLogin(user repository.User, credentials []webauthnl
 		return "", empty, err
 	}
 	s.challengeMu.Lock()
-	s.loginChallenges[mfaTicket] = pendingPasskeyLogin{
-		UserID:      user.ID,
-		SessionData: sessionData,
-		ExpiresAt:   time.Now().UTC().Add(5 * time.Minute),
+	s.pruneChallenges(time.Now())
+	if len(s.loginChallenges) >= maxPendingChallenges {
+		s.challengeMu.Unlock()
+		return "", empty, errors.New("too many pending challenges")
+	}
+	s.loginChallenges[repository.TokenDigest(mfaTicket)] = pendingPasskeyLogin{
+		PasswordVersion: repository.TokenDigest(user.PasswordHash),
+		AccountKey:      loginAccountKey(user.Username),
+		IP:              ip,
+		UserID:          user.ID,
+		SessionData:     sessionData,
+		ExpiresAt:       time.Now().UTC().Add(5 * time.Minute),
 	}
 	s.challengeMu.Unlock()
 	return mfaTicket, *options, nil
 }
 
-func (s *Server) takeRegistrationChallenge(userID int64) (*webauthnlib.SessionData, bool) {
+func (s *Server) takeRegistrationChallenge(session string) (pendingPasskeyLogin, bool) {
 	s.challengeMu.Lock()
 	defer s.challengeMu.Unlock()
-	data, ok := s.registrationChallenges[userID]
-	if !ok {
-		return nil, false
-	}
-	delete(s.registrationChallenges, userID)
-	return data, true
+	data, ok := s.registrationChallenges[session]
+	delete(s.registrationChallenges, session)
+	return data, ok
 }
 
 func (s *Server) takeLoginChallenge(ticket string) (pendingPasskeyLogin, bool) {
 	s.challengeMu.Lock()
 	defer s.challengeMu.Unlock()
-	data, ok := s.loginChallenges[ticket]
-	if !ok {
-		return pendingPasskeyLogin{}, false
-	}
-	delete(s.loginChallenges, ticket)
-	return data, true
+	key := repository.TokenDigest(ticket)
+	data, ok := s.loginChallenges[key]
+	delete(s.loginChallenges, key)
+	return data, ok
 }
 
 func enabledMethods(factors []repository.AuthFactor) (bool, bool) {

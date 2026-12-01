@@ -18,6 +18,7 @@ type requestAudit struct {
 	id, ip, agent string
 	user          *repository.User
 	tenant        *int64
+	impersonator  int64
 }
 
 type auditResponse struct {
@@ -87,6 +88,13 @@ func (s *Server) auditMutations(next http.Handler) http.Handler {
 func setAuditUser(ctx context.Context, user repository.User) {
 	if audit, ok := ctx.Value(requestAuditKey{}).(*requestAudit); ok {
 		audit.user = &user
+	}
+}
+
+func setAuditImpersonator(ctx context.Context, adminID int64, tenantID *int64) {
+	if audit, ok := ctx.Value(requestAuditKey{}).(*requestAudit); ok {
+		audit.impersonator = adminID
+		audit.tenant = tenantID
 	}
 }
 

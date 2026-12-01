@@ -77,6 +77,8 @@ func TestAliasSyncKeepsForeignAliasAndReturnsNewOwnership(t *testing.T) {
 	var created atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/get/domain/example.test":
+			_ = json.NewEncoder(w).Encode(map[string]string{"domain_name": "example.test", "description": inventoryDomainMarker(isolationTenant, 1)})
 		case "/get/alias/all/example.test":
 			fmt.Fprint(w, `[{"id":17,"address":"operator@example.test","goto":"admin@example.net","active":1}]`)
 		case "/add/alias":
@@ -94,7 +96,7 @@ func TestAliasSyncKeepsForeignAliasAndReturnsNewOwnership(t *testing.T) {
 	defer srv.Close()
 	e := NewExecutor(NewRegistry(), t.TempDir(), mailcow.NewClient(srv.URL, "key"))
 	result, err := e.Execute(ActionMailcowSyncAliases, isolationTenant, []byte(`{
-		"domain":"example.test",
+		"domain":"example.test","domain_id":1,
 		"managed_aliases":{"operator@example.test":16},
 		"aliases":[
 			{"source":"operator@example.test","destination":"other@example.net","active":true},
@@ -196,5 +198,84 @@ func TestPlanMailQuotaRequiresTenantMarker(t *testing.T) {
 	}
 	if edits.Load() != 1 || domainEdits.Load() != 1 {
 		t.Fatalf("quota edit counts mailbox=%d domain=%d", edits.Load(), domainEdits.Load())
+	}
+}
+
+func TestMailDomainDeletionRequiresReservationAndInventory(t *testing.T) {
+	const host = "example.test"
+	for _, tc := range []struct {
+		name, marker, mailboxes, aliases, aliasDomains string
+		force, wantDelete                              bool
+	}{
+		{"wrong tenant even with force", inventoryDomainMarker("t0000000000000002", 7), "[]", "[]", "[]", true, false},
+		{"legacy marker", "HostKit domain 7", "[]", "[]", "[]", false, false},
+		{"unmanaged mailbox", inventoryDomainMarker(isolationTenant, 7), `[{"username":"operator@example.test"}]`, "[]", "[]", false, false},
+		{"unmanaged alias", inventoryDomainMarker(isolationTenant, 7), "[]", `[{"id":13,"address":"operator@example.test"}]`, "[]", false, false},
+		{"unmanaged alias domain", inventoryDomainMarker(isolationTenant, 7), "[]", "[]", `[{"target_domain":"example.test"}]`, false, false},
+		{"managed inventory", inventoryDomainMarker(isolationTenant, 7), `[{"username":"owned@example.test"}]`, `[{"id":12,"address":"owned@example.test"}]`, "[]", false, true},
+		{"force skips unmanaged inventory", inventoryDomainMarker(isolationTenant, 7), `[{"username":"operator@example.test"}]`, "[]", "[]", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var deletions, deletedBoxes atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/get/domain/" + host:
+					count := 0
+					if tc.mailboxes != "[]" && deletedBoxes.Load() == 0 {
+						count = 1
+					}
+					aliases := 0
+					if tc.aliases != "[]" {
+						aliases = 1
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"domain_name": host, "description": tc.marker, "mboxes_in_domain": count, "aliases_in_domain": aliases})
+				case "/get/mailbox/all/" + host:
+					fmt.Fprint(w, tc.mailboxes)
+				case "/get/alias/all/" + host:
+					fmt.Fprint(w, tc.aliases)
+				case "/get/alias-domain/all":
+					fmt.Fprint(w, tc.aliasDomains)
+				case "/delete/mailbox":
+					deletedBoxes.Add(1)
+					fmt.Fprint(w, `[{"type":"success"}]`)
+				case "/delete/domain":
+					if tc.mailboxes != "[]" && deletedBoxes.Load() != 1 {
+						t.Error("domain deletion attempted with live mailboxes")
+					}
+					deletions.Add(1)
+					fmt.Fprint(w, `[{"type":"success"}]`)
+				default:
+					t.Errorf("unexpected Mailcow request %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+			e := NewExecutor(NewRegistry(), t.TempDir(), mailcow.NewClient(srv.URL, "key"))
+			payload := fmt.Sprintf(`{"domain":%q,"domain_id":7,"force":%t,"managed_mailboxes":["owned@example.test"],"managed_aliases":{"owned@example.test":12}}`, host, tc.force)
+			_, err := e.Execute(ActionMailcowDeleteDomain, isolationTenant, []byte(payload))
+			if (err == nil) != tc.wantDelete || (deletions.Load() == 1) != tc.wantDelete || (!tc.wantDelete && deletedBoxes.Load() != 0) {
+				t.Fatalf("deletions = %d, error = %v", deletions.Load(), err)
+			}
+		})
+	}
+}
+
+func TestMailMutationsRefuseForeignDomainMarker(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/get/domain/example.test" {
+			t.Errorf("foreign action reached Mailcow: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"domain_name": "example.test", "description": inventoryDomainMarker("t0000000000000002", 7)})
+	}))
+	defer srv.Close()
+	e := NewExecutor(NewRegistry(), t.TempDir(), mailcow.NewClient(srv.URL, "key"))
+	for _, action := range []string{ActionMailcowAddMailbox, ActionMailcowEditMailbox,
+		ActionMailcowDeleteMailbox, ActionMailcowSyncAliases, ActionMailcowDKIM, ActionMailcowApplyPlanQuota} {
+		_, err := e.Execute(action, isolationTenant, []byte(`{"domain":"example.test","domain_id":7,"mailbox":"box@example.test","quota_mb":10}`))
+		if err == nil {
+			t.Errorf("%s accepted a foreign marker", action)
+		}
 	}
 }

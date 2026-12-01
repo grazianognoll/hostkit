@@ -27,13 +27,18 @@ services:
             - -y
             - /etc/hostkit/fpm.conf
         networks:
-            - internal
-            - db
+            - site-42-db
         volumes:
             - type: bind
               source: ./sites/42/public
               target: /srv/site
               read_only: true
+              bind:
+                create_host_path: false
+            - type: bind
+              source: ./.hostkit/site-42.socket
+              target: /run/hostkit-fpm
+              read_only: false
               bind:
                 create_host_path: false
             - type: bind
@@ -43,7 +48,7 @@ services:
               bind:
                 create_host_path: false
             - type: bind
-              source: ./.hostkit/site-42-1a11c49c8f7e8a6454911dcf9ddf8035cd9391f41318f921b08f77566c0258ad-fpm.conf
+              source: ./.hostkit/site-42-642793e0ab2e2f73b142297637ff7d85b833809cd86cd9980bf07c3e3c7a70c3-fpm.conf
               target: /etc/hostkit/fpm.conf
               read_only: true
               bind:
@@ -75,8 +80,7 @@ services:
             - -c
             - /etc/hostkit/nginx.conf
         networks:
-            - edge
-            - internal
+            - site-42-edge
         volumes:
             - type: bind
               source: ./sites/42/public
@@ -85,14 +89,20 @@ services:
               bind:
                 create_host_path: false
             - type: bind
-              source: ./.hostkit/site-42-da75a656c0afe16297c100c6f80d187a345b60742d14c1dd27a3c4a781a66f17-nginx.conf
+              source: ./.hostkit/site-42.socket
+              target: /run/hostkit-fpm
+              read_only: true
+              bind:
+                create_host_path: false
+            - type: bind
+              source: ./.hostkit/site-42-de2575fa6d3568111666cce65fe84288670825c04f4edb4c4aeb1f64a5685606-nginx.conf
               target: /etc/hostkit/nginx.conf
               read_only: true
               bind:
                 create_host_path: false
         labels:
             hostkit.edge: hostkit-edge
-            traefik.docker.network: hostkit-edge
+            traefik.docker.network: hostkit-t0000000000000001-site-42-edge
             traefik.enable: "true"
             traefik.http.middlewares.t0000000000000001-site-42-d0-https.redirectregex.permanent: "true"
             traefik.http.middlewares.t0000000000000001-site-42-d0-https.redirectregex.regex: ^http://(?i:php\.example\.test)\.?(?::[0-9]+)?([/?].*)?$$
@@ -110,11 +120,9 @@ services:
         depends_on:
             - site-42-fpm
 networks:
-    db:
-        name: hostkit-db
+    site-42-db:
+        name: hostkit-t0000000000000001-site-42-db
         external: true
-    edge:
-        name: hostkit-edge
+    site-42-edge:
+        name: hostkit-t0000000000000001-site-42-edge
         external: true
-    internal:
-        internal: true

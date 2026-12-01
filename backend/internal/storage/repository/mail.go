@@ -4,14 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 )
 
-func VerifiedMailOwnership(ctx context.Context, db *sql.DB, tenantID int64, hostname string) (bool, error) {
+func VerifiedMailOwnership(ctx context.Context, db *sql.DB, tenantID int64, hostname string, fresh bool) (bool, error) {
 	var found bool
 	err := DatabaseConn(ctx, db).QueryRowContext(ctx, `
 		SELECT EXISTS(SELECT 1 FROM domains d JOIN sites s ON s.id = d.site_id
-		WHERE s.tenant_id = $1 AND d.hostname = $2 AND d.active AND d.verified AND d.verification_status = 'verified')`,
-		tenantID, hostname).Scan(&found)
+		WHERE s.tenant_id = $1 AND d.hostname = $2 AND d.active AND d.verified AND d.verification_status = 'verified'
+ AND (NOT $3 OR (d.proof_missing_since=0 AND d.proof_checked_at >= $4)))`,
+		tenantID, hostname, fresh, time.Now().Add(-24*time.Hour).Unix()).Scan(&found)
 	return found, err
 }
 
@@ -63,4 +65,27 @@ func WriteMailDNSSettings(ctx context.Context, db *sql.DB, domainID, tenantID in
 		return sql.ErrNoRows
 	}
 	return err
+}
+
+func ConfirmMailProvision(ctx context.Context, db *sql.DB, tenantID, domainID, mailboxID int64) error {
+	return exactlyOne(DatabaseConn(ctx, db).ExecContext(ctx, `UPDATE mailcow_mailboxes SET provision_confirmed=TRUE
+		WHERE tenant_id=$1 AND mailcow_domain_id=$2 AND id=$3`, tenantID, domainID, mailboxID))
+}
+
+func ConfirmedMailLocalParts(ctx context.Context, db *sql.DB, tenantID, domainID int64) ([]string, error) {
+	rows, err := DatabaseConn(ctx, db).QueryContext(ctx, `SELECT local_part FROM mailcow_mailboxes
+		WHERE tenant_id=$1 AND mailcow_domain_id=$2 AND provision_confirmed`, tenantID, domainID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
 }

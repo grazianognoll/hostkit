@@ -116,6 +116,18 @@ func TestTenantDeployChecksComposeAndProjectOwnership(t *testing.T) {
 		if args[0] == "ps" && args[1] == "-a" {
 			return json.Marshal(workingDir)
 		}
+		bridge := siteNetworkName(isolationTenant, 14, "edge")
+		if args[0] == "network" {
+			switch args[1] {
+			case "ls":
+				return []byte("site-edge-ID"), nil
+			case "inspect":
+				return json.Marshal(siteBridge{ID: "site-edge-ID", Driver: "bridge", Labels: map[string]string{siteNetworkOwner: bridge}})
+			}
+		}
+		if args[0] == "container" && args[1] == "inspect" {
+			return json.Marshal(map[string]any{bridge: struct{}{}})
+		}
 		if args[0] == "compose" && dir == tenant && slices.Equal(args[1:7], []string{"--project-name", "t0000000000000001", "--env-file", os.DevNull, "-f", manifestPath}) {
 			if slices.Contains(args, "ps") {
 				return []byte(`[{"Service":"site-14-web","State":"running"}]`), nil
@@ -172,6 +184,8 @@ func TestTenantDeployChecksComposeAndProjectOwnership(t *testing.T) {
 func TestAliasSyncOnlyMutatesDeclaredDomain(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/get/domain/example.test":
+			_ = json.NewEncoder(w).Encode(map[string]string{"domain_name": "example.test", "description": inventoryDomainMarker(isolationTenant, 1)})
 		case "/get/alias/all/example.test":
 			_, _ = io.WriteString(w, `[{"id":1,"address":"a@example.test"},{"id":2,"address":"a@other.test"},{"id":3,"address":"foreign@example.test"}]`)
 		case "/delete/alias":
@@ -187,7 +201,7 @@ func TestAliasSyncOnlyMutatesDeclaredDomain(t *testing.T) {
 	}))
 	defer server.Close()
 	executor := NewExecutor(NewRegistry(), t.TempDir(), mailcow.NewClient(server.URL, "test-key"))
-	result, err := executor.Execute(ActionMailcowSyncAliases, "t0000000000000001", json.RawMessage(`{"domain":"example.test","aliases":[],"managed_aliases":{"a@example.test":1,"a@other.test":2}}`))
+	result, err := executor.Execute(ActionMailcowSyncAliases, "t0000000000000001", json.RawMessage(`{"domain":"example.test","domain_id":1,"aliases":[],"managed_aliases":{"a@example.test":1,"a@other.test":2}}`))
 	if err != nil || result != `{"errors":null,"managed_aliases":{}}` {
 		t.Fatalf("alias sync = %q, %v", result, err)
 	}
