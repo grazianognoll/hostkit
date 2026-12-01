@@ -1,9 +1,10 @@
 # Frontend
 
-Next.js application scaffold for HostKit panel.
+Next.js application for the HostKit panel.
 
 ## Commands
 
 - `npm run dev`
 - `npm run lint`
-- `npm run test`
+- `npm test`
+- `npm run build`

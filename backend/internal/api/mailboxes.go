@@ -98,11 +98,18 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 			}
 		}
 		if r.Method == http.MethodPost {
+			count, err := boxes.CountByTenantID(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			if count >= limits["max_mailboxes"] {
+				return mailRequestError{http.StatusConflict, "tenant mailbox count limit reached"}
+			}
 			existing, err := boxes.ListByDomainID(ctx, domain.ID)
 			if err != nil {
 				return err
 			}
-			if len(existing) >= min(domain.MaxMailboxes, limits.get("mailcow_mailboxes", 10)) {
+			if len(existing) >= min(domain.MaxMailboxes, limits.Get("mailcow_mailboxes")) {
 				return mailRequestError{http.StatusConflict, "mailbox count limit reached"}
 			}
 			for _, box := range existing {

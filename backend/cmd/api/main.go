@@ -16,6 +16,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
 	"github.com/emanuele/hostkit/backend/internal/alerting"
 	"github.com/emanuele/hostkit/backend/internal/api"
+	"github.com/emanuele/hostkit/backend/internal/billing"
 	"github.com/emanuele/hostkit/backend/internal/dnsprovider"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
@@ -80,15 +81,17 @@ func main() {
 	agentClient := agentclient.New(agentURL, os.Getenv("AGENT_SHARED_TOKEN"))
 
 	srv := api.NewServer(store, api.Config{
-		JobSecrets:          secrets,
-		BackupsEnabled:      backupsEnabled,
-		AgentClient:         agentClient,
-		SessionTTL:          24 * time.Hour,
-		CookieSecure:        os.Getenv("COOKIE_INSECURE") == "",
-		TOTPIssuer:          envOrDefault("TOTP_ISSUER", "HostKit"),
-		WebAuthnRPID:        rpID,
-		WebAuthnOrigin:      envOrDefault("WEBAUTHN_ORIGIN", "http://localhost:3000"),
-		WebAuthnDisplayName: envOrDefault("WEBAUTHN_DISPLAY_NAME", "HostKit"),
+		JobSecrets:             secrets,
+		TrustedProxyCIDRs:      os.Getenv("TRUSTED_PROXY_CIDRS"),
+		BackupsEnabled:         backupsEnabled,
+		BillingDeliveryEnabled: os.Getenv("BILLING_WEBHOOK_URL") != "",
+		AgentClient:            agentClient,
+		SessionTTL:             24 * time.Hour,
+		CookieSecure:           os.Getenv("COOKIE_INSECURE") == "",
+		TOTPIssuer:             envOrDefault("TOTP_ISSUER", "HostKit"),
+		WebAuthnRPID:           rpID,
+		WebAuthnOrigin:         envOrDefault("WEBAUTHN_ORIGIN", "http://localhost:3000"),
+		WebAuthnDisplayName:    envOrDefault("WEBAUTHN_DISPLAY_NAME", "HostKit"),
 	})
 	srv.SetDBPinger(db)
 	if err := srv.ConfigureDomainDNS(envOrDefault("HOSTKIT_DNS_RESOLVERS", "1.1.1.1,8.8.8.8"), os.Getenv("HOSTKIT_PUBLIC_IPS")); err != nil {
@@ -118,7 +121,15 @@ func main() {
 		}
 		send = webhook.Send
 	}
-	srv.ConfigureOperations(store.Operations(), alerting.New(cooldown, send))
+	var billingWebhook *alerting.Webhook
+	if endpoint := os.Getenv("BILLING_WEBHOOK_URL"); endpoint != "" {
+		billingWebhook, err = alerting.NewWebhook(endpoint, os.Getenv("BILLING_WEBHOOK_SECRET"), false)
+		if err != nil {
+			slog.Error("billing webhook configuration failed", "error", err)
+			os.Exit(1)
+		}
+	}
+	srv.ConfigureOperations(store.Operations(), alerting.NewPersisted(cooldown, send, alerting.SQLState{DB: db}))
 	srv.ConfigureDiskMonitoring(os.Getenv("HOSTKIT_MONITOR_DISK_PATH"))
 	metricsListener, err := net.Listen("tcp", envOrDefault("METRICS_ADDR", "127.0.0.1:9090"))
 	if err != nil {
@@ -135,6 +146,10 @@ func main() {
 	worker := jobs.NewWorker(store, agentClient, slog.Default(), secrets)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go srv.RunBillingUsage(ctx)
+	if billingWebhook != nil {
+		go billing.Run(ctx, store.Billing(), billingWebhook.SendJSON)
+	}
 	reconcileInterval, err := time.ParseDuration(envOrDefault("HOSTKIT_RECONCILE_INTERVAL", "30m"))
 	if err != nil || reconcileInterval < 0 || (reconcileInterval > 0 && reconcileInterval < time.Minute) {
 		slog.Error("HOSTKIT_RECONCILE_INTERVAL must be 0 or a duration of at least one minute")

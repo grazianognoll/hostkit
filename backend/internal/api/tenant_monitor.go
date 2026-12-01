@@ -171,21 +171,25 @@ func (s *Server) quotaObservations(ctx context.Context, tenant repository.Tenant
 	if usage, err := s.measureTenantUsage(ctx, tenant.ID); err == nil && usage.DiskBytes > usage.DiskLimitBytes {
 		over["disk"] = 1
 	}
+	limits, limitErr := repository.EffectiveLimits(ctx, s.store, tenant.ID)
+	if limitErr != nil {
+		return over
+	}
 	if databases, err := s.store.ManagedDatabases().ListByTenantID(ctx, tenant.ID); err == nil {
 		for _, db := range databases {
-			if db.Status == "over_quota" || (db.Status == "active" && db.SizeLimitMB > 0 && db.UsageBytes > int64(db.SizeLimitMB)*1024*1024) {
+			if db.Status == "over_quota" || (db.Status == "active" && db.SizeLimitMB > 0 && db.UsageBytes > min(int64(db.SizeLimitMB), limits["max_database_size_mb"])*1024*1024) {
 				over["db"] = 1
 				break
 			}
 		}
 	}
-	if s.readiness.mail && s.mailOverQuota(ctx, tenant) {
+	if s.readiness.mail && s.mailOverQuota(ctx, tenant, limits) {
 		over["mail"] = 1
 	}
 	return over
 }
 
-func (s *Server) mailOverQuota(ctx context.Context, tenant repository.Tenant) bool {
+func (s *Server) mailOverQuota(ctx context.Context, tenant repository.Tenant, limits repository.Limits) bool {
 	domains, err := s.store.MailcowDomains().ListByTenantID(ctx, tenant.ID)
 	if err != nil || len(domains) == 0 {
 		return false
@@ -202,9 +206,17 @@ func (s *Server) mailOverQuota(ctx context.Context, tenant repository.Tenant) bo
 		if !domain.MailcowActive {
 			continue
 		}
-		var total int64
+		domainQuota, mailboxQuota, _, _ := repository.MailDomainLimits(domain, limits)
+		var domainBoxes []repository.MailcowMailbox
 		for _, box := range boxes {
-			if box.MailcowDomainID != domain.ID || !box.Active || ctx.Err() != nil {
+			if box.MailcowDomainID == domain.ID {
+				domainBoxes = append(domainBoxes, box)
+			}
+		}
+		quotas := repository.PlanMailboxQuotas(domainBoxes, domainQuota, mailboxQuota)
+		var total int64
+		for _, box := range domainBoxes {
+			if !box.Active || ctx.Err() != nil {
 				continue
 			}
 			probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -213,7 +225,7 @@ func (s *Server) mailOverQuota(ctx context.Context, tenant repository.Tenant) bo
 			if err != nil {
 				continue
 			}
-			limit := int64(box.QuotaMB) * 1024 * 1024
+			limit := int64(quotas[box.ID]) * 1024 * 1024
 			if limit > 0 && bytes > limit {
 				return true
 			}
@@ -221,7 +233,7 @@ func (s *Server) mailOverQuota(ctx context.Context, tenant repository.Tenant) bo
 			// smaller than this cap. Keep the sum bounded for faulty replies.
 			total = min(total+min(bytes, int64(1<<50)), int64(1<<60))
 		}
-		if domain.QuotaMB > 0 && total > int64(domain.QuotaMB)*1024*1024 {
+		if total > int64(domainQuota)*1024*1024 {
 			return true
 		}
 	}

@@ -26,9 +26,7 @@ func TestTenantQuotaGuardsSiteCreation(t *testing.T) {
 		t.Fatal(err)
 	}
 	limit := int64(1)
-	if _, err := store.FeatureToggles().Upsert(ctx, repository.FeatureToggle{
-		TenantID: tenant.ID, FeatureName: "max_disk_mb", Enabled: true, LimitValue: &limit,
-	}); err != nil {
+	if err := store.Plans().SetOverrides(ctx, tenant.ID, repository.LimitOverrides{"max_disk_mb": &limit}); err != nil {
 		t.Fatal(err)
 	}
 	var disk atomic.Int64
@@ -126,7 +124,7 @@ func TestResourceJobsResolvePlanAndSitesFromStorage(t *testing.T) {
 		}
 	}
 	maxMemory := int64(64)
-	if _, err := store.FeatureToggles().Upsert(ctx, repository.FeatureToggle{TenantID: 1, FeatureName: "max_memory_mb", Enabled: true, LimitValue: &maxMemory}); err != nil {
+	if err := store.Plans().SetOverrides(ctx, 1, repository.LimitOverrides{"max_memory_mb": &maxMemory}); err != nil {
 		t.Fatal(err)
 	}
 	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

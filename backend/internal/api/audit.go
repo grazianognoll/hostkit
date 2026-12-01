@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -48,10 +47,7 @@ func (s *Server) auditMutations(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-		if ip == "" && net.ParseIP(r.RemoteAddr) != nil {
-			ip = r.RemoteAddr
-		}
+		ip := s.clientIP(r)
 		userAgent := strings.ToValidUTF8(r.UserAgent()[:min(len(r.UserAgent()), 512)], "")
 		userAgent = strings.ReplaceAll(userAgent, "\x00", "")
 		info := &requestAudit{id: rand.Text(), ip: ip, agent: userAgent}

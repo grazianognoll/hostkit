@@ -18,6 +18,7 @@ type Event struct {
 }
 
 type Notifier struct {
+	state    StateStore
 	mu       sync.Mutex
 	cooldown time.Duration
 	send     func(context.Context, Event) error
@@ -32,6 +33,16 @@ func New(cooldown time.Duration, send func(context.Context, Event) error) *Notif
 // Evaluate is called by the polling loop with its complete set of firing
 // conditions. A recovered condition can notify immediately if it recurs.
 func (n *Notifier) Evaluate(ctx context.Context, now time.Time, firing []Condition) {
+	n.Observe(ctx, now, firing, true)
+}
+
+// Observe keeps existing cooldowns when a polling cycle has incomplete data.
+func (n *Notifier) Observe(ctx context.Context, now time.Time, firing []Condition, complete bool) {
+
+	if n.state != nil {
+		n.evaluatePersisted(ctx, now, firing, complete)
+		return
+	}
 	n.mu.Lock()
 	next := make(map[Condition]time.Time, len(firing))
 	var events []Event
@@ -45,6 +56,13 @@ func (n *Notifier) Evaluate(ctx context.Context, now time.Time, firing []Conditi
 			events = append(events, Event{Condition: condition, At: now, Delivery: "local"})
 		}
 		next[condition] = at
+	}
+	if !complete {
+		for condition, at := range n.active {
+			if _, ok := next[condition]; !ok {
+				next[condition] = at
+			}
+		}
 	}
 	n.active = next
 	n.mu.Unlock()

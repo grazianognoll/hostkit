@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1363,7 +1364,7 @@ func TestSiteLimitEnforcement(t *testing.T) {
 	seedAuthFixture(t, db)
 
 	// Set max_sites limit to 1
-	execSQL(t, db, `INSERT INTO feature_toggles (tenant_id, feature_name, enabled, limit_value) VALUES (1, 'max_sites', 1, 1)`)
+	execSQL(t, db, `INSERT INTO tenant_plans (tenant_id, plan_id, max_sites) VALUES (1, 1, 1)`)
 
 	server := NewServer(store, Config{SessionTTL: time.Hour, CookieSecure: false})
 	ts := httptest.NewServer(server.Handler())
@@ -1662,6 +1663,14 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		UNIQUE(mailcow_domain_id, local_part)
 	);
 	`)
+
+	for _, name := range []string{"0029_plans.sql", "0030_billing.sql"} {
+		raw, err := os.ReadFile("../../migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		execSQL(t, db, string(raw))
+	}
 
 	execSQL(t, db, `INSERT INTO tenants (id, client_name, linux_user, base_path, system_id, unix_uid) VALUES (1, 'tenant-one', 'client1', '/srv/clients/client1', 't0000000000000001', 20000)`)
 	execSQL(t, db, `INSERT INTO tenants (id, client_name, linux_user, base_path, system_id, unix_uid) VALUES (2, 'tenant-two', 'client2', '/srv/clients/client2', 't0000000000000002', 20001)`)

@@ -18,6 +18,11 @@ services:
 
   customer-postgres:
     image: postgres:16
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
     environment:
       POSTGRES_USER: hostkit_agent
       POSTGRES_DB: postgres
@@ -25,12 +30,18 @@ services:
       POSTGRES_INITDB_ARGS: "--auth=scram-sha-256"
     command: ["postgres", "-c", "hba_file=/etc/hostkit/pg_hba.conf", "-c", "password_encryption=scram-sha-256"]
     networks:
-      - db
+      db:
+        ipv4_address: 172.30.0.3
     volumes:
       - customer-pgdata:/var/lib/postgresql/data
       - ./deploy/customer-postgres/pg_hba.conf:/etc/hostkit/pg_hba.conf:ro
 
   mysql:
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "--host=127.0.0.1", "--protocol=tcp"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
     build: ./deploy/mysql
     environment:
       MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}"
@@ -40,6 +51,7 @@ services:
     networks:
       db:
       db-admin:
+        ipv4_address: 172.31.250.3
         aliases:
           - mysql-admin
     volumes:
@@ -50,7 +62,7 @@ services:
       context: ./deploy
       dockerfile: agent.Dockerfile
     working_dir: /workspace/agent
-    command: ["go", "run", "./cmd/agent"]
+    command: ["go", "run", "-tags=hostkit_dev", "./cmd/agent"]
     networks:
       default:
       db:
@@ -63,7 +75,7 @@ services:
       METRICS_TOKEN: "${METRICS_TOKEN:-}"
       AGENT_SHARED_TOKEN: "${AGENT_SHARED_TOKEN:?Set AGENT_SHARED_TOKEN in .env}"
       AGENT_SIGNING_KEY: "${AGENT_SIGNING_KEY:?Set AGENT_SIGNING_KEY in .env}"
-      CLIENTS_ROOT: "/srv/clients"
+      CLIENTS_ROOT: "${HOSTKIT_SMOKE_CLIENTS_ROOT:-/srv/clients}"
       MAILCOW_URL: "${MAILCOW_URL:-}"
       MAILCOW_API_KEY: "${MAILCOW_API_KEY:-}"
       HOSTKIT_MAIL_HOST: "${HOSTKIT_MAIL_HOST:-}"
@@ -74,24 +86,27 @@ services:
       MYSQL_PORT: "3306"
       HOSTKIT_MYSQL_ADMIN_USER: "hostkit_agent"
       HOSTKIT_MYSQL_ADMIN_PASSWORD: "${HOSTKIT_MYSQL_ADMIN_PASSWORD:?Set HOSTKIT_MYSQL_ADMIN_PASSWORD in .env}"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8081/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
     depends_on:
-      - mysql
-      - customer-postgres
+      mysql:
+        condition: service_healthy
+      customer-postgres:
+        condition: service_healthy
     volumes:
       - ./:/workspace
       - /var/run/docker.sock:/var/run/docker.sock
-      - /srv/clients:/srv/clients
+      - ${HOSTKIT_SMOKE_CLIENTS_ROOT:-/srv/clients}:${HOSTKIT_SMOKE_CLIENTS_ROOT:-/srv/clients}
       - gomodcache:/go/pkg/mod
       - gocache:/root/.cache/go-build
 
   backend:
     image: golang:1.25
     working_dir: /workspace
-    command: >
-      sh -c "cd /workspace/backend &&
-             go run ./cmd/migrate --migrations migrations-pg &&
-             go run ./cmd/seed --username admin --password-env HOSTKIT_ADMIN_PASSWORD &&
-             go run ./cmd/api"
+    command: ["/bin/sh", "/workspace/deploy/dev-backend.sh"]
     environment:
       API_ADDR: ":8080"
       METRICS_ADDR: "${BACKEND_METRICS_ADDR:-127.0.0.1:9090}"
@@ -102,6 +117,9 @@ services:
       ALERT_WEBHOOK_SECRET: "${ALERT_WEBHOOK_SECRET:-}"
       ALERT_ALLOW_PRIVATE: "${ALERT_ALLOW_PRIVATE:-0}"
       ALERT_COOLDOWN: "${ALERT_COOLDOWN:-1h}"
+      TRUSTED_PROXY_CIDRS: "${TRUSTED_PROXY_CIDRS:-}"
+      BILLING_WEBHOOK_URL: "${BILLING_WEBHOOK_URL:-}"
+      BILLING_WEBHOOK_SECRET: "${BILLING_WEBHOOK_SECRET:-}"
       HOSTKIT_RECONCILE_INTERVAL: "${HOSTKIT_RECONCILE_INTERVAL:-30m}"
       HOSTKIT_AUDIT_RETENTION_DAYS: "${HOSTKIT_AUDIT_RETENTION_DAYS:-365}"
       HOSTKIT_DB_USAGE_INTERVAL: "${HOSTKIT_DB_USAGE_INTERVAL:-5m}"
@@ -127,11 +145,16 @@ services:
       HOSTKIT_MAIL_DMARC_RUA: "${HOSTKIT_MAIL_DMARC_RUA:-}"
       HOSTKIT_MAIL_MTA_STS_ID: "${HOSTKIT_MAIL_MTA_STS_ID:-}"
       HOSTKIT_MAIL_TLS_RPT_RUA: "${HOSTKIT_MAIL_TLS_RPT_RUA:-}"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/readyz"]
+      interval: 3s
+      timeout: 5s
+      retries: 90
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     depends_on:
       agent:
-        condition: service_started
+        condition: service_healthy
       postgres:
         condition: service_healthy
     volumes:
@@ -142,21 +165,30 @@ services:
   frontend:
     image: node:22
     working_dir: /workspace/frontend
-    command: sh -c "npm install && npm run dev -- --hostname 0.0.0.0 --port 3000"
+    command: ["/bin/sh", "/workspace/deploy/dev-frontend.sh"]
     environment:
-      NEXT_PUBLIC_API_BASE: "http://localhost:8080"
+      NEXT_PUBLIC_API_BASE: "http://localhost:3000"
+      HOSTKIT_API_UPSTREAM: "http://backend:8080"
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 15s
+      retries: 60
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     volumes:
       - ./:/workspace
       - node_modules:/workspace/frontend/node_modules
+      - nextcache:/workspace/frontend/.next
 
 volumes:
   gomodcache:
   gocache:
   node_modules:
+  nextcache:
   pgdata:
   mysqldata:
   customer-pgdata:
@@ -168,8 +200,10 @@ networks:
     ipam:
       config:
         - subnet: 172.30.0.0/16
+          ip_range: 172.30.128.0/17
   db-admin:
     internal: true
     ipam:
       config:
         - subnet: 172.31.250.0/24
+          ip_range: 172.31.250.128/25

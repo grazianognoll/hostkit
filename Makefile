@@ -51,3 +51,7 @@ frontend-test:
 
 frontend-test-integration:
 	@npm --prefix frontend run test:integration
+
+.PHONY: doctor
+doctor:
+	@go run ./backend/cmd/doctor

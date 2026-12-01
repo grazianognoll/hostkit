@@ -6,6 +6,7 @@ func metricAction(action string) string {
 	case "agent_action",
 		"backup_run",
 		"backup_list",
+		"backup_usage",
 		"backup_restore",
 		"tenant_inventory",
 		"collect_access_stats",
@@ -19,6 +20,7 @@ func metricAction(action string) string {
 		"mailcow_delete_mailbox",
 		"mailcow_dkim",
 		"mailcow_edit_mailbox",
+		"mailcow_apply_plan_quota",
 		"mailcow_health",
 		"mailcow_sync_aliases",
 		"mailcow_usage",
@@ -53,6 +55,8 @@ func metricAction(action string) string {
 		"site_stop",
 		"sync_authorized_keys",
 		"tenant_database_quota",
+		"tenant_plan_database_quota",
+		"tenant_plan_mail_quota",
 		"update_domain_routing":
 		return action
 	default:

@@ -141,3 +141,60 @@ func TestMailUsageRequiresSignedTenantReservation(t *testing.T) {
 		t.Fatal("foreign mailbox read")
 	}
 }
+
+func TestPlanMailQuotaRequiresTenantMarker(t *testing.T) {
+	var edits, domainEdits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/get/domain/owned.example.test":
+			_ = json.NewEncoder(w).Encode(map[string]any{"domain_name": "owned.example.test", "description": inventoryDomainMarker(isolationTenant, 7), "mboxes_in_domain": 3, "aliases_in_domain": "2"})
+		case "/get/mailbox/box@owned.example.test":
+			fmt.Fprint(w, `{"username":"box@owned.example.test","active":1,"quota":67108864}`)
+		case "/edit/domain":
+			domainEdits.Add(1)
+			var req mailcow.EditDomainRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Items) != 1 || req.Items[0] != "owned.example.test" ||
+				req.Attr["mailboxes"] != float64(3) || req.Attr["aliases"] != float64(2) || req.Attr["maxquota"] != float64(32) || req.Attr["quota"] != float64(120) || req.Attr["active"] != nil {
+				t.Errorf("domain limits %+v %v", req, err)
+			}
+			fmt.Fprint(w, `[{"type":"success"}]`)
+		case "/edit/mailbox":
+			edits.Add(1)
+			var req mailcow.EditMailboxRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Items) != 1 ||
+				req.Items[0] != "box@owned.example.test" || len(req.Attr) != 1 || req.Attr["quota"] != float64(32) {
+				t.Errorf("quota operation %+v %v", req, err)
+			}
+			fmt.Fprint(w, `[{"type":"success"}]`)
+		default:
+			t.Errorf("unexpected Mailcow request %s", r.URL.Path)
+			w.WriteHeader(400)
+		}
+	}))
+	defer srv.Close()
+	executor := NewExecutor(NewRegistry(), t.TempDir(), mailcow.NewClient(srv.URL, "key"))
+	payload := []byte(`{"domain":"owned.example.test","domain_id":7,"mailbox":"box@owned.example.test","quota_mb":32,"phase":"lower"}`)
+	if _, err := executor.Execute(ActionMailcowApplyPlanQuota, isolationTenant, payload); err != nil {
+		t.Fatal(err)
+	}
+	domainPayload := []byte(`{"domain":"owned.example.test","domain_id":7,"quota_mb":120,"mailbox_quota_mb":32,"max_mailboxes":1,"max_aliases":0}`)
+	if _, err := executor.Execute(ActionMailcowApplyPlanQuota, isolationTenant, domainPayload); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		tenant  string
+		payload []byte
+	}{
+		{backupOtherTenant, payload},
+		{isolationTenant, bytes.Replace(payload, []byte(`"domain_id":7`), []byte(`"domain_id":8`), 1)},
+		{isolationTenant, bytes.Replace(payload, []byte("box@owned.example.test"), []byte("box@foreign.example.test"), 1)},
+		{isolationTenant, bytes.Replace(payload, []byte(`"quota_mb":32`), []byte(`"quota_mb":-1`), 1)},
+	} {
+		if _, err := executor.Execute(ActionMailcowApplyPlanQuota, test.tenant, test.payload); err == nil {
+			t.Fatal("accepted invalid quota target")
+		}
+	}
+	if edits.Load() != 1 || domainEdits.Load() != 1 {
+		t.Fatalf("quota edit counts mailbox=%d domain=%d", edits.Load(), domainEdits.Load())
+	}
+}

@@ -325,6 +325,10 @@ func (w *Worker) desiredMail(ctx context.Context, tenant repository.Tenant, sect
 	if err != nil {
 		return nil, err
 	}
+	limits, err := repository.EffectiveLimits(ctx, w.store, tenant.ID)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]inventoryMailDomain, 0, len(domains))
 	for _, domain := range domains {
 		if !domain.MailcowActive {
@@ -340,13 +344,18 @@ func (w *Worker) desiredMail(ctx context.Context, tenant repository.Tenant, sect
 		if tenant.Status == "suspended" {
 			section[prefix] = "inactive"
 		}
-		section[prefix+":max_mailboxes"] = strconv.Itoa(domain.MaxMailboxes)
-		section[prefix+":max_aliases"] = strconv.Itoa(domain.MaxAliases)
-		section[prefix+":quota_bytes"] = strconv.FormatInt(int64(domain.QuotaMB)*1024*1024, 10)
+		domainQuota, mailboxQuota, mailboxes, aliases := repository.MailDomainLimits(domain, limits)
+		var domainBoxes []repository.MailcowMailbox
 		for _, box := range boxes {
-			if box.MailcowDomainID != domain.ID {
-				continue
+			if box.MailcowDomainID == domain.ID {
+				domainBoxes = append(domainBoxes, box)
 			}
+		}
+		quotas := repository.PlanMailboxQuotas(domainBoxes, domainQuota, mailboxQuota)
+		section[prefix+":max_mailboxes"] = strconv.Itoa(mailboxes)
+		section[prefix+":max_aliases"] = strconv.Itoa(aliases)
+		section[prefix+":quota_bytes"] = strconv.FormatInt(int64(max(domainQuota, len(domainBoxes)))*1024*1024, 10)
+		for _, box := range domainBoxes {
 			address := box.LocalPart + "@" + domain.DomainName
 			scope.Mailboxes = append(scope.Mailboxes, address)
 			key := "mailbox:" + address
@@ -354,7 +363,7 @@ func (w *Worker) desiredMail(ctx context.Context, tenant repository.Tenant, sect
 			if box.Active && tenant.Status != "suspended" {
 				section[key] = "active"
 			}
-			section[key+":quota_bytes"] = strconv.FormatInt(int64(box.QuotaMB)*1024*1024, 10)
+			section[key+":quota_bytes"] = strconv.FormatInt(int64(quotas[box.ID])*1024*1024, 10)
 		}
 		slices.Sort(scope.Mailboxes)
 		for _, rule := range rules {

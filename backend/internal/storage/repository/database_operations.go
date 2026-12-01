@@ -30,7 +30,13 @@ func DatabaseConn(ctx context.Context, db *sql.DB) DatabaseConnection {
 // DatabaseTransaction serializes database mutations per tenant and commits panel
 // records together with their queued job or confirmed result.
 func DatabaseTransaction(ctx context.Context, db *sql.DB, tenantID int64, postgres bool, fn func(context.Context) error) error {
-	if DatabaseConn(ctx, db) != db {
+	if conn := DatabaseConn(ctx, db); conn != db {
+		if postgres && tenantID > 0 {
+			var id int64
+			if err := conn.QueryRowContext(ctx, "SELECT id FROM tenants WHERE id=$1 FOR UPDATE", tenantID).Scan(&id); err != nil {
+				return err
+			}
+		}
 		return fn(ctx)
 	}
 	if !postgres {
@@ -42,8 +48,10 @@ func DatabaseTransaction(ctx context.Context, db *sql.DB, tenantID int64, postgr
 	}
 	defer tx.Rollback()
 	var id int64
-	if err := tx.QueryRowContext(ctx, "SELECT id FROM tenants WHERE id=$1 FOR UPDATE", tenantID).Scan(&id); err != nil {
-		return err
+	if tenantID > 0 {
+		if err := tx.QueryRowContext(ctx, "SELECT id FROM tenants WHERE id=$1 FOR UPDATE", tenantID).Scan(&id); err != nil {
+			return err
+		}
 	}
 	txCtx := context.WithValue(ctx, databaseTransactionKey{}, databaseTransaction{db, tx})
 	if err := fn(txCtx); err != nil {
@@ -71,8 +79,10 @@ func sqliteTenantTransaction(ctx context.Context, db *sql.DB, tenantID int64, fn
 		}
 	}()
 	var id int64
-	if err := conn.QueryRowContext(ctx, "SELECT id FROM tenants WHERE id=?", tenantID).Scan(&id); err != nil {
-		return err
+	if tenantID > 0 {
+		if err := conn.QueryRowContext(ctx, "SELECT id FROM tenants WHERE id=?", tenantID).Scan(&id); err != nil {
+			return err
+		}
 	}
 	txCtx := context.WithValue(ctx, databaseTransactionKey{}, databaseTransaction{db, conn})
 	if err := fn(txCtx); err != nil {

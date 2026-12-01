@@ -14,7 +14,7 @@ Running privileged operations directly inside the web API increases blast radius
 - A separate local privileged agent handles infrastructure mutations.
 - API communicates with the agent through a restricted, authenticated channel.
 - The agent exposes an explicit allowlist of actions and does not expose a generic shell endpoint.
-- Every mutating request is executed as a job and logged in audit records.
+- Privileged tenant mutations go through the job queue. The API records authenticated mutations in its audit log.
 
 ## Consequences
 

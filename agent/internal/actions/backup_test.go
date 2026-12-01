@@ -216,3 +216,51 @@ func TestResticRoundTrip(t *testing.T) {
 	}
 
 }
+
+func TestBackupUsageReadsScopedRepository(t *testing.T) {
+	t.Setenv("BACKUP_ROOT", "")
+	t.Setenv("BACKUP_S3_ENDPOINT", "https://s3.example.test")
+	t.Setenv("BACKUP_S3_BUCKET", "backups")
+	t.Setenv("BACKUP_S3_PREFIX", "")
+	t.Setenv("BACKUP_S3_ACCESS_KEY", "access")
+	t.Setenv("BACKUP_S3_SECRET_KEY", "secret")
+	t.Setenv("BACKUP_S3_REGION", "local")
+	password := strings.Repeat("c", 64)
+	payload, _ := json.Marshal(backupInput{RepositoryPassword: password, Target: "../../foreign"})
+	executor := NewExecutor(NewRegistry(), t.TempDir(), nil)
+	var passwordFile string
+	statsResult := `{"total_size":149}`
+	executor.host = fakeHost(func(_ context.Context, _ string, _ io.Reader, env []string, name string, args ...string) ([]byte, error) {
+		if name != "restic" {
+			t.Fatalf("unexpected command %s", name)
+		}
+		if slices.Equal(args, []string{"version"}) {
+			return []byte("restic " + resticVersion + " test"), nil
+		}
+		if !slices.Contains(args, "stats") || !slices.Contains(env, "RESTIC_REPOSITORY=s3:https://s3.example.test/backups/"+backupTestTenant) ||
+			strings.Contains(strings.Join(args, " "), password) {
+			t.Fatalf("invalid restic scope %v", args)
+		}
+		for _, entry := range env {
+			if path, ok := strings.CutPrefix(entry, "RESTIC_PASSWORD_FILE="); ok {
+				passwordFile = path
+			}
+		}
+		info, err := os.Stat(passwordFile)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatal("invalid restic password file")
+		}
+		return []byte(statsResult), nil
+	})
+	out, err := executor.ExecuteContext(t.Context(), ActionBackupUsage, backupTestTenant, payload)
+	if err != nil || out != `{"backup_bytes":149}` {
+		t.Fatalf("usage %s %v", out, err)
+	}
+	if _, err := os.Stat(passwordFile); !os.IsNotExist(err) {
+		t.Fatal("password file remained")
+	}
+	statsResult = `{"total_size":null}`
+	if _, err := executor.ExecuteContext(t.Context(), ActionBackupUsage, backupTestTenant, payload); err == nil {
+		t.Fatal("accepted missing usage")
+	}
+}

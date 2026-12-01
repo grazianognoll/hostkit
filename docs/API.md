@@ -1,8 +1,8 @@
 # HostKit API Documentation
 
-Base URL: `http://localhost:8080`
+The production API uses the same HTTPS origin as the panel. The development API also listens on `http://localhost:8080`.
 
-All mutating endpoints require the `X-CSRF-Token` header (value from login response).
+Authenticated browser mutations require the `X-CSRF-Token` header from the login response.
 Session is managed via `hostkit_session` HttpOnly cookie.
 
 ---
@@ -294,7 +294,7 @@ View tenant profile (admin or matching tenant only).
 ## Health
 
 ### GET /healthz
-Returns `{"status": "ok", "db": "ok"}`. Returns 503 if DB is unreachable.
+Reports process liveness. Use `GET /readyz` for database, migration and agent checks.
 
 ---
 
@@ -303,20 +303,20 @@ Returns `{"status": "ok", "db": "ok"}`. Returns 503 if DB is unreachable.
 Base URL: `http://localhost:8081`. Requires `X-Agent-Token` header.
 
 ### GET /healthz
-Agent health check (includes clients_root writability).
+Reports process liveness.
 
 ### GET /actions
 List allowed actions.
 
 ### POST /v1/execute
-Execute a tenant-scoped action. The backend supplies the stored Linux username in `tenant`, or the stored client name for MySQL actions. Mailbox requests include the owned domain.
+Execute a scoped action. Tenant jobs use the immutable system ID loaded from storage. Database and Unix resource names are bound to that ID. Mailbox requests carry the owned domain.
 ```json
-{"action": "create_linux_user", "tenant": "acme", "job_id": 1, "payload": {"tenant_linux_user": "acme"}}
+{"action":"create_linux_user","tenant":"t0000000000000001","job_id":1,"payload":{"tenant_linux_user":"t0000000000000001","unix_uid":20000}}
 ```
 
 Send `X-Agent-Token`, `X-Agent-Timestamp` (Unix seconds), `X-Agent-Request-ID` (16 random bytes encoded as hex), and `X-Agent-Signature` (hex HMAC-SHA256). Derive the request-signing key with HMAC-SHA256 over `hostkit-agent-execute-v1` using `AGENT_SIGNING_KEY` or the token as the key. Sign the timestamp and request ID, each followed by a newline, then the exact JSON request body. The agent accepts timestamps within 60 seconds and rejects reused request IDs during their validity window. Health and action listing are separate global endpoints.
 
-**Allowed actions:** `create_linux_user`, `scaffold_tenant_files`, `deploy_tenant_stack`, `rotate_sftp_password`, `set_sftp_password_auth`, `sync_authorized_keys`, `update_domain_routing`. Use the dedicated mail endpoints for Mailcow operations.
+The signed `POST /v1/ping` is used for readiness. Doctor sends the allowlisted, read-only `host_prerequisites` action with the reserved `hostkit-doctor` identity and empty object payload. Tenant identities cannot invoke that action. Authenticated `GET /actions` lists the current allowlist.
 
 ## Tenant backups
 
@@ -330,3 +330,54 @@ Send `X-Agent-Token`, `X-Agent-Timestamp` (Unix seconds), `X-Agent-Request-ID` (
 - `GET /healthz` reports process liveness. Backend `GET /readyz` reports dependency readiness with HTTP 200 or 503 and sanitized check states.
 - `GET /api/admin/health` returns readiness, a sampled queue summary, dead letters, open drift and recent alerts. Optional `dead_before` and `drift_before` use the returned `next_dead` and `next_drift` as pagination cursors. The endpoint requires an admin session.
 - Metrics are served at `GET /metrics` on a separate listener. See [Operations core](OPERATIONS.md) for configuration and alerting.
+
+
+## Plans and billing usage
+
+These endpoints require an admin session and the usual CSRF header for mutations.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/admin/plans` | Lists the catalog. |
+| `POST /api/admin/plans` | Creates a plan and returns it with HTTP 201. |
+| `GET /api/admin/plans/{plan}` | Reads one plan by its numeric ID. |
+| `PUT /api/admin/plans/{plan}` | Replaces a plan and queues changed controls for assigned tenants. |
+| `DELETE /api/admin/plans/{plan}` | Deletes an unassigned plan and returns HTTP 204. The default and assigned plans return HTTP 409. |
+| `GET /api/admin/tenants/{tenant}/plan` | Returns the assigned plan, explicit overrides, effective limits, current panel counts and the last daily storage measurements if available. |
+| `PATCH /api/admin/tenants/{tenant}/plan` | Accepts `plan_id`, an `overrides` object, or both. Assigning a plan keeps existing overrides. An override value of `null` restores inheritance for that field. Omitted keys retain their values. |
+| `GET /api/admin/tenants/{tenant}/billing/usage?from=2026-11-01&to=2026-12-01` | Returns the requested UTC days, daily records, and `summary` by metric with `samples`, `peak` and `average`. The start is inclusive, the end exclusive, and the maximum range is two years. Unknown measurements are null and excluded from aggregates. |
+
+Plan creation and replacement require a `name` and a lowercase hyphenated `slug`. Optional fields include `active` (default true), `price_cents` (default zero), `currency` (default USD), `interval` (`monthly`, `yearly`, or `none`), and `limits`. These price fields are metadata. Omitted plan limits take the defaults below. The legacy admin feature update route still translates known numeric quota fields into overrides.
+
+| Limit key | Default |
+| --- | ---: |
+| `max_sites` | 10 |
+| `max_domains` | 20 |
+| `max_databases` | 5 |
+| `max_database_users` | 10 |
+| `max_database_size_mb` | 1,000,000 MiB per database |
+| `max_mailboxes` | 2,147,483,647 per tenant |
+| `mailcow_mailboxes` | 10 per mail domain |
+| `mailcow_mailbox_quota_mb` | 256 MiB |
+| `mailcow_quota_mb` | 1,024 MiB per mail domain |
+| `mailcow_aliases` | 50 per mail domain |
+| `max_disk_mb` | 10,240 MiB |
+| `max_cpu_cores` | 2 |
+| `max_memory_mb` | 1,024 MiB |
+| `max_pids` | 256 |
+| `backup_interval_days` | 1 |
+| `backup_start_minute_utc` | 120 |
+| `backup_window_minutes` | 180 |
+| `backup_keep_daily` | 7 |
+| `backup_keep_weekly` | 4 |
+| `backup_keep_monthly` | 6 |
+
+Billing deliveries contain `id`, `type`, `tenant_id`, `occurred_at` (Unix seconds), and `data`. Supported types are `tenant.created`, `tenant.suspended`, `tenant.unsuspended`, `tenant.deleted`, `plan.changed` and `usage.daily`. Plan events include the new plan and overrides. Usage events include the daily record. Lifecycle events carry an empty data object. See [Operations](OPERATIONS.md) for signing, retries, and configuration.
+
+### Admin tenant detail and billing outbox
+
+- `GET /api/admin/billing/outbox?offset=0` lists recent deliveries across all tenants, including deleted tenants.
+
+- `GET /api/admin/tenants/{tenant}` returns that tenant's identity and service state.
+- `GET /api/admin/tenants/{tenant}/billing/outbox?offset=0` returns up to 50 delivery summaries and `delivery_enabled`. It omits event payloads.
+- `POST /api/admin/tenants/{tenant}/billing/outbox` with `{"event_id":"..."}` makes a failed, pending delivery for that tenant eligible again and returns 204. It returns 409 when delivery is disabled or the event is ineligible. The original event ID and attempt count remain unchanged.

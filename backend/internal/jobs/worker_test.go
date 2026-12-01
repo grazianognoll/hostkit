@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -220,6 +221,14 @@ func TestScopeJobChecksTenantResources(t *testing.T) {
  INSERT INTO domains VALUES (1, 1, 'example.test', 'unchecked', 1, FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '', 'pending', 0, '{}', 0, 0);`); err != nil {
 		t.Fatal(err)
 	}
+	migration, err := os.ReadFile("../../migrations/0029_plans.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(string(migration)); err != nil {
+		t.Fatal(err)
+	}
+
 	worker := NewWorker(sqlite.NewStore(db), nil, slog.Default(), nil)
 	tenantID := int64(1)
 	for _, tc := range []struct {

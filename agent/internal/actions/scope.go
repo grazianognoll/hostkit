@@ -22,6 +22,12 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 	if scope == 0 {
 		return "", fmt.Errorf("action not allowed: %s", action)
 	}
+	if scope == scopeDiagnostics {
+		if tenant != "hostkit-doctor" {
+			return "", fmt.Errorf("%w: diagnostics require the service identity", ErrScope)
+		}
+		return e.prerequisites(ctx, payload)
+	}
 	if action == ActionMailcowHealth {
 		if tenant != "hostkit-mail-health" {
 			return "", fmt.Errorf("%w: mail health requires the service identity", ErrScope)
@@ -33,7 +39,7 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 	}
 
 	lock := &e.operations[crc32.ChecksumIEEE([]byte(tenant))%uint32(len(e.operations))]
-	if action == ActionSiteStatus || action == ActionBackupList {
+	if action == ActionSiteStatus || action == ActionBackupList || action == ActionBackupUsage {
 		if !lock.TryLock() {
 			return "", fmt.Errorf("tenant operation in progress")
 		}
@@ -125,7 +131,7 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 
 func allowedDuringSuspension(action string) bool {
 	switch action {
-	case ActionBackupRun, ActionBackupList, ActionBackupRestore, ActionMailcowUsage, "postgres_database_usage", "postgres_apply_quota", ActionSiteStatus, ActionSetDiskQuota, ActionCollectResourceUsage, ActionCollectAccessStats, ActionMysqlDropDatabase, ActionMysqlDropUser, "postgres_drop_database", "postgres_drop_user", ActionMailcowDeleteMailbox, ActionMailcowDeleteDomain:
+	case ActionBackupRun, ActionBackupList, ActionBackupUsage, ActionBackupRestore, ActionMailcowUsage, ActionMailcowApplyPlanQuota, "postgres_database_usage", "postgres_apply_quota", ActionSiteStatus, ActionSetDiskQuota, ActionCollectResourceUsage, ActionCollectAccessStats, ActionMysqlDropDatabase, ActionMysqlDropUser, "postgres_drop_database", "postgres_drop_user", ActionMailcowDeleteMailbox, ActionMailcowDeleteDomain:
 		return true
 	default:
 		return false

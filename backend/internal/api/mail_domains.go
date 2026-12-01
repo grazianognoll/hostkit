@@ -78,10 +78,10 @@ func (s *Server) createMailDomain(w http.ResponseWriter, r *http.Request, tenant
 			if loadErr != nil {
 				return loadErr
 			}
-			item.MaxMailboxes = clampMailLimit(req.MaxMailboxes, limits.get("mailcow_mailboxes", 10))
-			item.MaxAliases = clampMailLimit(req.MaxAliases, limits.get("mailcow_aliases", 50))
-			item.QuotaMB = clampMailLimit(req.QuotaMB, limits.get("mailcow_quota_mb", 1024))
-			if item.MaxMailboxes <= 0 || item.MaxAliases < 0 || item.QuotaMB <= 0 || limits.get("mailcow_mailbox_quota_mb", 256) <= 0 {
+			item.MaxMailboxes = clampMailLimit(req.MaxMailboxes, limits.Get("mailcow_mailboxes"))
+			item.MaxAliases = clampMailLimit(req.MaxAliases, limits.Get("mailcow_aliases"))
+			item.QuotaMB = clampMailLimit(req.QuotaMB, limits.Get("mailcow_quota_mb"))
+			if item.MaxMailboxes <= 0 || item.MaxAliases < 0 || item.QuotaMB <= 0 || limits.Get("mailcow_mailbox_quota_mb") <= 0 {
 				return mailRequestError{http.StatusForbidden, "mail disabled by tenant limits"}
 			}
 			item, err = repo.Create(ctx, item)
@@ -155,19 +155,21 @@ func (s *Server) mailboxQuota(ctx context.Context, domain repository.MailcowDoma
 	if err != nil {
 		return 0, err
 	}
-	remaining := min(domain.QuotaMB, limits.get("mailcow_quota_mb", 1024))
+	remaining := min(domain.QuotaMB, limits.Get("mailcow_quota_mb"))
 	if remaining <= 0 {
 		return 0, nil
 	}
-	for _, box := range boxes {
-		if box.ID != excludeID {
-			remaining -= max(0, box.QuotaMB)
-			if remaining <= 0 {
-				return 0, nil
-			}
+	quotas := repository.PlanMailboxQuotas(boxes, remaining, limits.Get("mailcow_mailbox_quota_mb"))
+	for id, quota := range quotas {
+		if id == excludeID {
+			continue
+		}
+		remaining -= quota
+		if remaining <= 0 {
+			return 0, nil
 		}
 	}
-	return clampMailLimit(requested, min(remaining, limits.get("mailcow_mailbox_quota_mb", 256))), nil
+	return clampMailLimit(requested, min(remaining, limits.Get("mailcow_mailbox_quota_mb"))), nil
 }
 
 func (s *Server) setMailDNSSettings(domain *repository.MailcowDomain, provider, token string) *mailRequestError {

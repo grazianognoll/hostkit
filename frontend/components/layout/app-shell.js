@@ -22,6 +22,8 @@ export function AppShell({ title, subtitle, children }) {
           <Link href="/admin/jobs">Jobs</Link>
           <Link href="/admin/health">Operations Health</Link>
           <Link href="/admin/tenants">Tenants</Link>
+          <Link href="/admin/plans">Plans</Link>
+          <Link href="/admin/billing">Billing</Link>
           <Link href="/admin/features">Features</Link>
           <Link href="/admin/agents">Agents</Link>
         </div>

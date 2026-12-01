@@ -12,49 +12,26 @@ HostKit consists of three services:
 
 ## Starting Services
 
-### Docker Compose (recommended)
+### Production
 
-Copy `.env.example` to `.env` and replace all placeholders with independently generated secrets using `openssl rand -hex 32`. Existing database volumes keep their initialized database passwords. Update the database accounts to match the new configuration when reusing those volumes.
-```bash
-docker compose up --build
+Follow [Install HostKit](INSTALL.md) for the production Compose overlay and Linux systemd agent. Follow [Upgrade and rollback](UPGRADE.md) when changing versions. Existing database volumes keep their original account passwords.
+
+### Local development
+
+Run `scripts/gen-env.sh`, set `HOSTKIT_ACME_EMAIL` in `.env`, and create the `hostkit-edge` Docker network once. Start the stack with `docker compose up -d --build --wait` and open `http://localhost:3000`. Sign in using the generated admin password and enroll TOTP.
+
+### Health checks
+
+```sh
+# Development API liveness and dependency readiness
+curl --fail http://localhost:8080/healthz
+curl --fail http://localhost:8080/readyz
+
+# Run the operator check in the API container
+docker compose exec backend go run ./backend/cmd/doctor
 ```
 
-### Manual
-```bash
-# 1. Run migrations
-go run ./backend/cmd/migrate --dsn ./hostkit.db --migrations ./backend/migrations
-
-# 2. Export credentials once in each service shell using the same values
-export AGENT_SHARED_TOKEN='replace-with-a-generated-token'
-export AGENT_SIGNING_KEY='replace-with-a-separate-generated-key'
-
-# Start agent
-go run ./agent/cmd/agent
-
-# 3. Start backend API
-DB_DSN=./hostkit.db go run ./backend/cmd/api
-
-# 4. Start frontend
-NEXT_PUBLIC_API_BASE=http://localhost:8080 npm --prefix frontend run dev
-```
-
-## Environment Variables
-
-See `CLAUDE.md` for the full list. Critical variables:
-- `AGENT_SHARED_TOKEN` must match between backend and agent and contain at least 32 characters.
-- `AGENT_SIGNING_KEY` must match between backend and agent when configured.
-- `DB_DSN` — SQLite database file path
-- `COOKIE_INSECURE=1` — required for local dev without HTTPS
-
-## Health Checks
-
-```bash
-# Backend (includes DB connectivity check)
-curl http://localhost:8080/healthz
-
-# Manually started agent (includes clients_root writability check)
-curl http://localhost:8081/healthz
-```
+Agent `GET /healthz` reports process liveness. The API uses a signed ping for agent readiness. In production inspect internal probe results through the Compose health status or from a management host. [Operations monitoring](OPERATIONS.md)
 
 ## Backup and restore
 
@@ -73,10 +50,7 @@ Verify the bearer token and signing key match between services. Check that both 
 A queued Mailcow domain deletion needs a current ownership record or an ownership assertion from enqueue time. Review pending deletions made before this change if the domain records have already been removed. Existing MySQL grants with unescaped underscores remain unchanged in MySQL. Review and replace them with grants for literal database names.
 
 ### Login rate limited
-After 5 failed attempts, accounts lock for 15 minutes. Wait or clear from DB:
-```sql
--- Rate limit state is in-memory; restart the backend to clear.
-```
+The default limit is five failed attempts per username and IP in a 15-minute window. Wait for the in-memory limit to clear.
 
 ### Audit log growth
 The backend purges expired audit records daily. Set `HOSTKIT_AUDIT_RETENTION_DAYS` to control retention. The default is 365 days.

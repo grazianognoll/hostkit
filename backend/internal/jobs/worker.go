@@ -90,7 +90,7 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	}
 
 	switch payload.Action {
-	case "mailcow_add_domain", "mailcow_delete_domain", "mailcow_sync_aliases", "mailcow_add_mailbox", "mailcow_edit_mailbox", "mailcow_delete_mailbox", "mysql_grant", "mysql_revoke", "mysql_set_remote", "postgres_grant", "postgres_revoke":
+	case PlanMailQuotaAction, "mailcow_add_domain", "mailcow_delete_domain", "mailcow_sync_aliases", "mailcow_add_mailbox", "mailcow_edit_mailbox", "mailcow_delete_mailbox", "mysql_grant", "mysql_revoke", "mysql_set_remote", "postgres_grant", "postgres_revoke":
 		if job.TenantID == nil {
 			break
 		}
@@ -145,6 +145,40 @@ func (w *Worker) process(ctx context.Context, job repository.Job, payload JobPay
 			return w.handleFailure(ctx, job, "database quota repair failed")
 		}
 		return nil, w.finish(ctx, job, repository.JobSucceeded, "database quota checked")
+	}
+
+	switch payload.Action {
+	case PlanDatabaseQuotaAction:
+		if tenant.Status == "suspended" {
+			var input struct {
+				ID int64 `json:"database_id"`
+			}
+			if json.Unmarshal(payload.Input, &input) != nil || input.ID < 1 {
+				return w.handleFailure(ctx, job, "invalid plan database target")
+			}
+			db, err := w.store.ManagedDatabases().ByID(callCtx, input.ID)
+			if err == nil && db.TenantID == tenant.ID && db.Engine == "mysql" {
+				return nil, w.deferPlanJob(ctx, job, tenant)
+			}
+		}
+		if err := w.applyPlanDatabaseQuota(callCtx, tenant, client, payload); err != nil {
+			return w.handleFailure(ctx, job, err.Error())
+		}
+		return nil, w.finish(ctx, job, repository.JobSucceeded, "database plan quota checked")
+	case PlanMailQuotaAction:
+		if err := w.applyPlanMailQuota(callCtx, tenant, client, payload); err != nil {
+			return w.handleFailure(ctx, job, err.Error())
+		}
+		return nil, w.finish(ctx, job, repository.JobSucceeded, "mail plan quota applied")
+	}
+
+	if payload.Action == "set_container_limits" && tenant.Status == "suspended" {
+		var input struct {
+			Plan bool `json:"plan_reapply"`
+		}
+		if json.Unmarshal(payload.Input, &input) == nil && input.Plan {
+			return nil, w.deferPlanJob(ctx, job, tenant)
+		}
 	}
 
 	input, sensitive, err := payload.openSecrets(w.secrets, job.TenantID)
@@ -236,7 +270,13 @@ func (w *Worker) confirmOperation(ctx context.Context, tenant repository.Tenant,
 		})
 		return err
 	case "set_tenant_suspension":
-		return w.store.Tenants().ConfirmServiceStatus(ctx, tenant.ID, job.ID, serviceStatus)
+		if err := w.store.Tenants().ConfirmServiceStatus(ctx, tenant.ID, job.ID, serviceStatus); err != nil {
+			return err
+		}
+		if serviceStatus == "active" && tenant.Status == "suspended" {
+			return w.enqueueDeferredPlan(ctx, tenant, job.ActorID)
+		}
+		return nil
 	default:
 		return nil
 	}
@@ -419,10 +459,10 @@ func ManualJobAction(action string) bool {
 // that converge on the same result or read tenant state.
 func ActionMaxAttempts(action string) int {
 	switch action {
-	case "collect_resource_usage", "collect_access_stats", "site_status", TenantInventoryAction, DatabaseQuotaRepairAction:
+	case "collect_resource_usage", "collect_access_stats", "site_status", TenantInventoryAction, DatabaseQuotaRepairAction, PlanDatabaseQuotaAction, PlanMailQuotaAction:
 		return 5
 	case "create_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys",
-		"set_disk_quota", "set_tenant_suspension", "site_start", "site_stop", "site_deploy",
+		"set_disk_quota", "set_container_limits", "set_tenant_suspension", "site_start", "site_stop", "site_deploy",
 		"mysql_create_database", "mysql_drop_database", "mysql_create_user", "mysql_drop_user", "mysql_grant", "mysql_revoke",
 		"postgres_create_database", "postgres_drop_database", "postgres_create_user", "postgres_drop_user", "postgres_grant", "postgres_revoke",
 		"mailcow_add_domain", "mailcow_edit_mailbox", "mailcow_delete_mailbox":

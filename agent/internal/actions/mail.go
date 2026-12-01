@@ -30,6 +30,8 @@ type MailBackend interface {
 
 func (e *Executor) executeMail(ctx context.Context, action, tenant string, payload json.RawMessage) (string, error) {
 	switch action {
+	case ActionMailcowApplyPlanQuota:
+		return e.mailcowApplyPlanQuota(ctx, tenant, payload)
 	case ActionMailcowAddDomain:
 		return e.mailcowAddDomain(ctx, tenant, payload)
 	case ActionMailcowDeleteDomain:
@@ -391,4 +393,80 @@ func (e *Executor) mailcowSyncAliases(ctx context.Context, payload json.RawMessa
 	}
 	output, err := json.Marshal(map[string]any{"managed_aliases": owned, "errors": failures})
 	return string(output), err
+}
+
+// Apply only quotas. Suspension and individual mailbox active flags are
+// owned by their existing workflows.
+func (e *Executor) mailcowApplyPlanQuota(ctx context.Context, tenant string, payload json.RawMessage) (string, error) {
+	if err := e.requireMailcow(); err != nil {
+		return "", err
+	}
+	var req struct {
+		Domain       string `json:"domain"`
+		DomainID     int64  `json:"domain_id"`
+		Mailbox      string `json:"mailbox"`
+		Quota        int    `json:"quota_mb"`
+		MailboxQuota int    `json:"mailbox_quota_mb"`
+		MaxMailboxes int    `json:"max_mailboxes"`
+		MaxAliases   int    `json:"max_aliases"`
+		Phase        string `json:"phase"`
+	}
+	if err := json.Unmarshal(payload, &req); err != nil {
+		return "", err
+	}
+	if validateHostname(req.Domain) != nil || req.DomainID < 1 || req.Quota < 1 || req.Quota > 2147483647 {
+		return "", fmt.Errorf("invalid Mailcow quota target")
+	}
+	if req.Mailbox != "" && (!addressInDomain(req.Mailbox, req.Domain, false) || validateMailboxAddress(req.Mailbox) != nil) {
+		return "", fmt.Errorf("%w: mailbox outside domain", ErrScope)
+	}
+	remote, err := e.mailcow.GetDomain(ctx, req.Domain)
+	if err != nil {
+		return "", err
+	}
+	if remote["domain_name"] != req.Domain || remote["description"] != inventoryDomainMarker(tenant, req.DomainID) {
+		return "", fmt.Errorf("%w: mail domain is outside the tenant reservation", ErrScope)
+	}
+	if req.Mailbox != "" {
+		if req.Phase != "lower" && req.Phase != "raise" {
+			return "", fmt.Errorf("invalid mailbox quota phase")
+		}
+		reader, ok := e.mailcow.(mailInventoryReader)
+		if !ok {
+			return "", fmt.Errorf("Mailcow mailbox inventory unsupported")
+		}
+		box, err := reader.MailboxState(ctx, req.Mailbox)
+		if err != nil {
+			return "", err
+		}
+		if !box.Exists {
+			return "", fmt.Errorf("managed mailbox is missing")
+		}
+		quota := int64(req.Quota) * 1024 * 1024
+		lower := box.Quota == 0 || quota < box.Quota
+		if box.Quota == quota || (lower && req.Phase != "lower") || (!lower && req.Phase != "raise") {
+			return "", nil
+		}
+		return "", e.mailcow.EditMailbox(ctx, mailcow.EditMailboxRequest{Items: []string{req.Mailbox}, Attr: map[string]any{"quota": req.Quota}})
+	}
+	if req.MailboxQuota < 1 || req.MailboxQuota > req.Quota || req.MaxMailboxes < 1 || req.MaxAliases < 0 {
+		return "", fmt.Errorf("invalid Mailcow domain limits")
+	}
+	mailboxes, mailboxErr := mailcowCount(remote["mboxes_in_domain"])
+	aliases, aliasErr := mailcowCount(remote["aliases_in_domain"])
+	if mailboxErr != nil || aliasErr != nil {
+		return "", fmt.Errorf("invalid Mailcow domain count")
+	}
+	return "", e.mailcow.EditDomain(ctx, mailcow.EditDomainRequest{Items: []string{req.Domain}, Attr: map[string]any{
+		"quota": req.Quota, "maxquota": req.MailboxQuota, "defquota": min(256, req.MailboxQuota),
+		"mailboxes": max(req.MaxMailboxes, mailboxes), "aliases": max(1, req.MaxAliases, aliases),
+	}})
+}
+
+func mailcowCount(value any) (int, error) {
+	n, err := strconv.ParseInt(fmt.Sprint(value), 10, 32)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("invalid Mailcow count")
+	}
+	return int(n), nil
 }

@@ -182,16 +182,18 @@ func (m *operationsMonitor) runNotifier(ctx context.Context) {
 		case now := <-ticker.C:
 			var firing []alerting.Condition
 			core, tenants := m.core.Load(), m.tenants.Load()
-			if core != nil && now.Sub(core.at) <= 2*time.Minute {
+			coreFresh := core != nil && now.Sub(core.at) <= 2*time.Minute
+			tenantsFresh := tenants != nil && now.Sub(tenants.at) <= 15*time.Minute
+			if coreFresh {
 				firing = append(firing, core.alerts...)
 			}
-			if tenants != nil && now.Sub(tenants.at) <= 15*time.Minute {
+			if tenantsFresh {
 				firing = append(firing, tenants.alerts...)
 			}
 			if core == nil || now.Sub(core.at) > 2*time.Minute || (tenants != nil && now.Sub(tenants.at) > 15*time.Minute) {
 				firing = append(firing, alerting.Condition{Name: "HostKitMonitoringStale"})
 			}
-			m.notifier.Evaluate(ctx, now.UTC(), firing)
+			m.notifier.Observe(ctx, now.UTC(), firing, coreFresh && tenantsFresh)
 		}
 	}
 }
@@ -359,7 +361,12 @@ func (s *Server) handleAdminHealth(w http.ResponseWriter, r *http.Request) {
 		letters = append(letters, map[string]any{"id": job.ID, "action": action, "retryable": retry, "tenant_id": job.TenantID, "attempts": job.Attempts})
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	summary := map[string]any{"readiness": s.checkReadiness(r.Context()), "dead_letters": letters, "drift": drift, "alerts": m.notifier.Recent(), "next_dead": nextDead, "next_drift": nextDrift}
+	alerts, err := m.notifier.RecentContext(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load alert history failed"})
+		return
+	}
+	summary := map[string]any{"readiness": s.checkReadiness(r.Context()), "dead_letters": letters, "drift": drift, "alerts": alerts, "next_dead": nextDead, "next_drift": nextDrift}
 	if snapshot := m.core.Load(); snapshot != nil {
 		summary["queue"], summary["oldest_queued_seconds"], summary["sampled_at"] = snapshot.queue, snapshot.oldest, snapshot.at
 	}

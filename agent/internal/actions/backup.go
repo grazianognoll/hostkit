@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ const resticVersion = "0.20.0"
 const (
 	ActionBackupRun     = "backup_run"
 	ActionBackupList    = "backup_list"
+	ActionBackupUsage   = "backup_usage"
 	ActionBackupRestore = "backup_restore"
 )
 
@@ -209,6 +211,27 @@ func (e *Executor) executeBackup(ctx context.Context, action, tenant string, raw
 	if action == ActionBackupRun {
 		return e.runBackup(ctx, tenant, tmp, in, repos)
 	}
+	if action == ActionBackupUsage {
+		var total int64
+		for _, repo := range repos {
+			if repo.setupErr != nil {
+				return "", repo.setupErr
+			}
+			size, err := e.backupRepositorySize(ctx, repo)
+			if exited(err, 10) {
+				continue
+			} // Repository has not been initialized.
+			if err != nil {
+				return "", err
+			}
+			if size > math.MaxInt64-total {
+				return "", fmt.Errorf("backup storage size exceeds representable range")
+			}
+			total += size
+		}
+		return fmt.Sprintf(`{"backup_bytes":%d}`, total), nil
+	}
+
 	for _, repo := range repos {
 		if repo.target != in.Target {
 			continue
@@ -374,17 +397,22 @@ func (e *Executor) backupTarget(ctx context.Context, tenant, tmp string, in back
 			return id, size + count, 0, err
 		}
 	}
-	out, err = e.restic(ctx, repo, "", nil, "stats", "--mode", "raw-data")
-	var stats struct {
-		Bytes int64 `json:"total_size"`
-	}
+	sizeOnDisk, err := e.backupRepositorySize(ctx, repo)
+	return id, size + count, sizeOnDisk, err
+}
+
+func (e *Executor) backupRepositorySize(ctx context.Context, repo resticRepository) (int64, error) {
+	out, err := e.restic(ctx, repo, "", nil, "stats", "--mode", "raw-data")
 	if err != nil {
-		return id, size + count, 0, err
+		return 0, err
 	}
-	if json.Unmarshal(out, &stats) != nil || stats.Bytes < 0 {
-		return id, size + count, 0, fmt.Errorf("invalid restic storage statistics")
+	var stats struct {
+		Bytes *int64 `json:"total_size"`
 	}
-	return id, size + count, stats.Bytes, nil
+	if json.Unmarshal(out, &stats) != nil || stats.Bytes == nil || *stats.Bytes < 0 {
+		return 0, fmt.Errorf("invalid restic storage statistics")
+	}
+	return *stats.Bytes, nil
 }
 
 func retentionArgs(tenant string, in backupInput) []string {

@@ -116,13 +116,15 @@ func (w *Worker) measureDatabase(ctx context.Context, client *agentclient.Client
 }
 
 func (w *Worker) reconcileDatabaseQuota(ctx context.Context, client *agentclient.Client, tenant repository.Tenant, db *repository.ManagedDatabase, resumePercent int) error {
-	if db.SizeLimitMB > (1<<63-1)/(1024*1024) {
-		return fmt.Errorf("database size limit exceeds representable range")
+	limits, err := repository.EffectiveLimits(ctx, w.store, tenant.ID)
+	if err != nil {
+		return err
 	}
-	limit := int64(db.SizeLimitMB) * 1024 * 1024
+	sizeMB := min(db.SizeLimitMB, int(limits["max_database_size_mb"]))
+	limit := int64(sizeMB) * 1024 * 1024
 	wasLocked := db.Status == "over_quota"
 	locked := databaseOverQuota(db.UsageBytes, limit, wasLocked, resumePercent)
-	if db.Engine == "postgres" && wasLocked && db.SizeLimitMB > db.QuotaBlockLimitMB && db.UsageBytes <= limit {
+	if db.Engine == "postgres" && wasLocked && sizeMB > db.QuotaBlockLimitMB && db.UsageBytes <= limit {
 		locked = false
 	}
 	if db.Engine == "mysql" && !locked && !wasLocked {
@@ -138,7 +140,7 @@ func (w *Worker) reconcileDatabaseQuota(ctx context.Context, client *agentclient
 		// Commit the lock intent even if SQL fails so new grants fail closed.
 		db.Status = "over_quota"
 		if db.Engine == "postgres" {
-			db.QuotaBlockLimitMB = db.SizeLimitMB
+			db.QuotaBlockLimitMB = sizeMB
 		}
 	} else {
 		grants, err := w.store.ManagedDatabaseGrants().ListByDatabaseID(ctx, db.ID)

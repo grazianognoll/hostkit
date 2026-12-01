@@ -17,14 +17,14 @@ The panel provides self-service tools for clients and management/provisioning to
 - Authentication with password + optional TOTP + optional WebAuthn passkeys
 - Client self-service for SFTP password/auth mode, SSH keys, domains, email forwarding
 - Admin provisioning of new client accounts and feature toggles
-- Per-client limits (CPU, RAM, storage, sites/domains) managed manually by admin
+- Admin-managed plans and tenant overrides, daily usage snapshots and signed billing events
 - Self-hosted email forwarding management
 - Audit logs with 30-day retention
 - Job-based execution for infrastructure mutations
 
 ### Out of Scope (v1)
 
-- Billing and subscription enforcement
+- Payments, invoice generation, and subscription enforcement
 - Domain ownership blocking/approval flow
 - Multi-user client accounts (exactly one panel user per client in v1)
 
@@ -234,3 +234,10 @@ and terminal transitions scrub them from the stored payload.
 ## Tenant backups
 
 A dedicated worker schedules tenant-scoped restic jobs with plan-defined timing and retention. The Linux agent resolves local and S3-compatible repositories by immutable tenant ID. Live web replacement recreates and verifies only the active site’s services. On failure, the agent rolls back the webroot and attempts to recreate the original site. Encrypted per-tenant credentials, confirmed restores, run history and admin health are documented in [Tenant backups](docs/BACKUP.md).
+
+
+## Admin operations and installation
+
+MFA-authenticated administrators can manage plan catalog entries and tenant overrides, view tenant status, usage, drift, backup history and audit, and request reconciliation or suspension. Billing summarizes stored daily usage for a selected tenant and UTC date range. Outbox reads omit delivery payloads. Retrying a failed pending event preserves its identity and marks it eligible for the existing worker.
+
+The production Compose overlay uses the matching Linux systemd agent on a private management bridge. The operator doctor verifies the installed schema, signed agent reachability and configured dependencies. The disposable Compose CI flow tests normal administrator TOTP enrollment, tenant provisioning and local restic restore.

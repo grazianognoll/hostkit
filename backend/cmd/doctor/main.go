@@ -1,0 +1,221 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/emanuele/hostkit/backend"
+	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/alerting"
+	"github.com/emanuele/hostkit/backend/internal/api"
+	"github.com/emanuele/hostkit/backend/internal/dnsprovider"
+	"github.com/emanuele/hostkit/backend/internal/storage"
+	_ "github.com/lib/pq"
+	_ "modernc.org/sqlite"
+)
+
+type report struct{ failed bool }
+
+func (r *report) item(level, check, detail string) {
+	fmt.Printf("%-4s %-24s %s\n", level, check, detail)
+	r.failed = r.failed || level == "FAIL"
+}
+
+func (r *report) check(name string, condition bool, failure string) {
+	if condition {
+		r.item("PASS", name, "ok")
+	} else {
+		r.item("FAIL", name, failure)
+	}
+}
+
+func endpoint(raw string, origin bool) (*url.URL, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+		(u.Scheme != "https" && u.Scheme != "http") || (origin && u.Path != "") {
+		return nil, false
+	}
+	return u, true
+}
+
+func strongSecret(value string) bool {
+	return len(value) >= 32 && !strings.HasPrefix(value, "replace-with-") && !strings.ContainsAny(value, " \t\r\n")
+}
+
+func main() {
+	r := report{}
+	r.run()
+	if r.failed {
+		os.Exit(1)
+	}
+}
+
+func (r *report) run() {
+	shared, key, encryption := os.Getenv("AGENT_SHARED_TOKEN"), os.Getenv("AGENT_SIGNING_KEY"), os.Getenv("HOSTKIT_SECRET_KEY")
+	r.check("AGENT_SHARED_TOKEN", strongSecret(shared), "set an independent random secret of at least 32 characters")
+	r.check("AGENT_SIGNING_KEY", strongSecret(key) && key != shared, "set a separate random signing key of at least 32 characters")
+	r.check("HOSTKIT_SECRET_KEY", strongSecret(encryption) && encryption != key && encryption != shared, "set and escrow a distinct persistent key of at least 32 characters")
+
+	agentURL := os.Getenv("AGENT_URL")
+	_, agentOK := endpoint(agentURL, false)
+	r.check("AGENT_URL", agentOK, "set a valid agent HTTP(S) URL without credentials")
+	rpid, origin := os.Getenv("WEBAUTHN_RPID"), os.Getenv("WEBAUTHN_ORIGIN")
+	u, valid := endpoint(origin, true)
+	r.check("WebAuthn", valid && rpid != "" && (u.Hostname() == rpid || strings.HasSuffix(u.Hostname(), "."+rpid)) &&
+		(u.Scheme == "https" || u.Hostname() == "localhost"), "set an HTTPS origin and matching relying-party domain")
+	if os.Getenv("COOKIE_INSECURE") != "" {
+		r.item("WARN", "session cookies", "secure cookies are disabled")
+	}
+	mfa := strings.ToLower(os.Getenv("AUTH_REQUIRE_ADMIN_MFA"))
+	r.check("administrator MFA", mfa == "" || mfa == "1" || mfa == "true", "keep administrator MFA enabled")
+	validProxies := true
+	if proxies := os.Getenv("TRUSTED_PROXY_CIDRS"); proxies != "" {
+		for _, raw := range strings.Split(proxies, ",") {
+			p, err := netip.ParsePrefix(strings.TrimSpace(raw))
+			if err != nil || p.Bits() == 0 || (p.Addr().Is4In6() && p.Bits() == 96) {
+				validProxies = false
+			}
+		}
+	}
+	r.check("TRUSTED_PROXY_CIDRS", validProxies, "use only explicit proxy CIDRs")
+	resolvers := os.Getenv("HOSTKIT_DNS_RESOLVERS")
+	if resolvers == "" {
+		resolvers = "1.1.1.1,8.8.8.8"
+	}
+	var config api.Server
+	err := config.ConfigureDomainDNS(resolvers, os.Getenv("HOSTKIT_PUBLIC_IPS"))
+	r.check("website DNS config", err == nil, "use literal resolver addresses and valid public IPs")
+	for _, name := range []string{"ALERT", "BILLING"} {
+		if webhook := os.Getenv(name + "_WEBHOOK_URL"); webhook != "" {
+			_, err := alerting.NewWebhook(webhook, os.Getenv(name+"_WEBHOOK_SECRET"), name == "ALERT" && os.Getenv("ALERT_ALLOW_PRIVATE") == "1")
+			r.check(name+"_WEBHOOK", err == nil, "invalid webhook URL or signing secret")
+		}
+	}
+	r.database()
+	if agentOK && strongSecret(shared) && strongSecret(key) {
+		r.agent(agentclient.New(agentURL, shared))
+	}
+	token, zone := os.Getenv("HOSTKIT_CLOUDFLARE_TOKEN"), os.Getenv("HOSTKIT_DNS_HEALTH_ZONE")
+	if token != "" || zone != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		err := dnsprovider.NewCloudflare(token).CheckAccess(ctx, zone)
+		r.check("Cloudflare DNS", err == nil, "verify token permissions and zone reachability")
+	} else {
+		r.item("WARN", "Cloudflare DNS", "no managed DNS provider configured")
+	}
+}
+
+func readOnlySQLite(dsn string) (string, error) {
+	var u *url.URL
+	var err error
+	if strings.HasPrefix(dsn, "file:") {
+		u, err = url.Parse(dsn)
+		if err != nil || u.Host != "" || u.Fragment != "" ||
+			(u.Path == "" && (u.Opaque == "" || u.Opaque == ":memory:")) {
+			return "", fmt.Errorf("invalid SQLite file URI")
+		}
+	} else {
+		if dsn == ":memory:" {
+			return "", fmt.Errorf("SQLite requires a persistent file")
+		}
+		absolute, err := filepath.Abs(dsn)
+		if err != nil {
+			return "", err
+		}
+		u = &url.URL{Scheme: "file", Path: absolute}
+	}
+	params, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return "", err
+	}
+	params.Set("mode", "ro")
+	u.RawQuery = params.Encode()
+	return u.String(), nil
+}
+
+func (r *report) database() {
+	dsn := os.Getenv("DB_DSN")
+	if dsn == "" {
+		r.item("FAIL", "DB_DSN", "set the control database DSN")
+		return
+	}
+	driver := storage.Driver(dsn)
+	if driver == "sqlite" {
+		var err error
+		dsn, err = readOnlySQLite(dsn)
+		if err != nil {
+			r.item("FAIL", "DB_DSN", "set a valid persistent SQLite file or file URI")
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	db, err := sql.Open(driver, dsn)
+	if err != nil {
+		r.item("FAIL", "control database", "cannot open database")
+		return
+	}
+	defer db.Close()
+	err = db.PingContext(ctx)
+	r.check("control database", err == nil, "cannot connect using DB_DSN")
+	if err == nil {
+		r.check("database migrations", backend.CheckSchema(ctx, db, driver) == nil, "schema is not at the installed version; run the matching migrations")
+	}
+}
+
+func (r *report) agent(client *agentclient.Client) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err := client.Ping(ctx)
+	r.check("agent signed ping", err == nil, "check agent URL, both shared secrets, and clock synchronization")
+	if err != nil {
+		return
+	}
+	result, err := client.Execute(ctx, agentclient.ExecuteRequest{Action: "host_prerequisites", Tenant: "hostkit-doctor", Payload: json.RawMessage("{}")})
+	var checks map[string]string
+	if err != nil || json.Unmarshal([]byte(result.Output), &checks) != nil {
+		r.item("FAIL", "agent prerequisites", "diagnostics unavailable; check agent version")
+	} else {
+		backupsEnabled := os.Getenv("HOSTKIT_BACKUPS_ENABLED") == "1"
+		for _, name := range []string{"docker", "docker_compose", "mysql", "restic", "mysqldump", "pg_dump", "backup_targets", "quota"} {
+			status := checks[name]
+			switch {
+			case status == "ok":
+				r.item("PASS", name, status)
+			case name == "quota" && status == "measurement_only":
+				r.item("WARN", name, "measurement only; filesystem writes are unrestricted by HostKit")
+			case name == "backup_targets" && status == "not_configured" && !backupsEnabled:
+				r.item("WARN", name, "backups are disabled and no target is configured")
+			case (name == "restic" || name == "mysqldump" || name == "pg_dump") && !backupsEnabled:
+				r.item("WARN", name, "backup tool unavailable or incompatible; backups disabled")
+			default:
+				r.item("FAIL", name, "agent reports a missing or invalid prerequisite ("+status+")")
+			}
+		}
+	}
+	if os.Getenv("HOSTKIT_MAIL_HOST") == "" && os.Getenv("MAILCOW_URL") == "" && os.Getenv("MAILCOW_API_URL") == "" {
+		r.item("WARN", "Mailcow", "not configured")
+		return
+	}
+	result, err = client.Execute(ctx, agentclient.ExecuteRequest{Action: "mailcow_health", Tenant: "hostkit-mail-health", Payload: json.RawMessage("{}")})
+	var mail struct {
+		Checks map[string]string `json:"checks"`
+	}
+	healthy := err == nil && json.Unmarshal([]byte(result.Output), &mail) == nil
+	for _, service := range []string{"containers", "version", "tcp:25", "tcp:587", "tcp:993"} {
+		healthy = healthy && mail.Checks[service] == "ok"
+	}
+	for _, status := range mail.Checks {
+		healthy = healthy && status == "ok"
+	}
+	r.check("Mailcow", healthy, "check agent Mailcow credentials, API health, and mail ports")
+}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"math"
 	"net/http"
 	"strings"
 
@@ -24,27 +23,10 @@ func writeQuotaError(w http.ResponseWriter, err error, fallback string) bool {
 	return true
 }
 
-type planLimits map[string]int64
+type planLimits = repository.Limits
 
 func (s *Server) loadPlanLimits(ctx context.Context, tenantID int64) (planLimits, error) {
-	features, err := s.store.FeatureToggles().ListByTenantID(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	limits := make(planLimits, len(features))
-	for _, feature := range features {
-		if feature.Enabled && feature.LimitValue != nil {
-			limits[feature.FeatureName] = *feature.LimitValue
-		}
-	}
-	return limits, nil
-}
-
-func (limits planLimits) get(feature string, fallback int) int {
-	if value, ok := limits[feature]; ok {
-		return int(max(math.MinInt, min(value, math.MaxInt)))
-	}
-	return fallback
+	return repository.EffectiveLimits(ctx, s.store, tenantID)
 }
 
 // checkAliasLimit counts the aliases that would exist in the source domain
@@ -58,7 +40,7 @@ func (s *Server) checkAliasLimit(ctx context.Context, candidate repository.Email
 	if err != nil {
 		return err
 	}
-	limit := limits.get("mailcow_aliases", 50)
+	limit := limits.Get("mailcow_aliases")
 	domain, err := s.store.MailcowDomains().ByDomainName(ctx, hostname)
 	switch {
 	case err == nil && domain.TenantID == candidate.TenantID:

@@ -131,7 +131,7 @@ func TestBackupJobsAndCredentials(t *testing.T) {
 		t.Fatalf("foreign history %+v: %v", history, err)
 	}
 	size := int64(14)
-	if _, err := store.FeatureToggles().Upsert(ctx, repository.FeatureToggle{TenantID: tenant.ID, FeatureName: "backup_keep_daily", Enabled: true, LimitValue: &size}); err != nil {
+	if err := store.Plans().SetOverrides(ctx, tenant.ID, repository.LimitOverrides{"backup_keep_daily": &size}); err != nil {
 		t.Fatal(err)
 	}
 	policy, err := BackupPolicyFor(ctx, store, tenant.ID)
@@ -141,7 +141,7 @@ func TestBackupJobsAndCredentials(t *testing.T) {
 	window := job.CreatedAt.UTC()
 	start, span := int64(0), int64(1440)
 	for feature, value := range map[string]*int64{"backup_start_minute_utc": &start, "backup_window_minutes": &span} {
-		if _, err := store.FeatureToggles().Upsert(ctx, repository.FeatureToggle{TenantID: tenant.ID, FeatureName: feature, Enabled: true, LimitValue: value}); err != nil {
+		if err := store.Plans().SetOverrides(ctx, tenant.ID, repository.LimitOverrides{feature: value}); err != nil {
 			t.Fatal(err)
 		}
 	}

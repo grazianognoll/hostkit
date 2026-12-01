@@ -21,6 +21,8 @@ type Store interface {
 	AuditLogs() AuditLogRepository
 	Drift() DriftRepository
 	Operations() OperationsRepository
+	Plans() PlanRepository
+	Billing() BillingRepository
 	FeatureToggles() FeatureToggleRepository
 	MailcowDomains() MailcowDomainRepository
 	MailcowMailboxes() MailcowMailboxRepository
@@ -239,5 +241,6 @@ type MailcowMailboxRepository interface {
 	ByID(context.Context, int64) (MailcowMailbox, error)
 	ListByDomainID(context.Context, int64) ([]MailcowMailbox, error)
 	ListByTenantID(context.Context, int64) ([]MailcowMailbox, error)
+	CountByTenantID(context.Context, int64) (int64, error)
 	DeleteByID(context.Context, int64) error
 }
