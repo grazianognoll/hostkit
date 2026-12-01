@@ -32,6 +32,10 @@ Deploy the privileged agent directly on the Linux host with systemd. Host setup,
 
 The Linux agent deploys tenant SFTP webroots as static, PHP or Node.js sites. Customers verify domains with DNS TXT records. Traefik routes verified domains, applies redirect settings, and manages certificates through ACME. The panel supports per-site deploy, stop, start, and delete. See the [website hosting guide](docs/WEBSITES.md) for deployment and edge setup.
 
+## Email hosting
+
+See [Email hosting](docs/EMAIL.md) for the separate Mailcow deployment, tenant domain verification, DNS publishing, quotas and health checks.
+
 ## Passwords and administrator MFA
 
 Administrators must use MFA by default. On first sign-in, an administrator without a factor is sent to **TOTP Setup**. After confirming a code in an authenticator app, sign in again with the password and a TOTP code. Administrators with an existing TOTP factor or passkey continue using it. Existing administrator sessions require a fresh sign-in after this upgrade. Client accounts can still choose whether to enroll.

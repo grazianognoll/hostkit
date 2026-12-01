@@ -130,17 +130,11 @@ All mutating infrastructure actions must execute as async jobs through the agent
 
 ## 8. Email Forwarding & Mail Management (mailcow)
 
-- All mail operations use mailcow's REST API via the agent
-- Agent communicates with mailcow's REST API (`/api/v1/`) using `X-API-Key` auth
-- Supported operations via agent actions:
-  - Domain management: `mailcow_add_domain`, `mailcow_delete_domain`
-  - Mailbox management: `mailcow_add_mailbox`, `mailcow_edit_mailbox`, `mailcow_delete_mailbox`
-  - Alias sync: `mailcow_sync_aliases` (idempotent convergence — adds, updates, deletes to match desired state)
-- Forwarding rule changes enqueue `mailcow_sync_aliases` to sync aliases to mailcow
-- Mailbox limits enforced per-domain (`max_mailboxes` in `mailcow_domains` table)
-- Quota limits configurable per domain and per mailbox
-- mailcow runs as a separate Docker Compose stack; agent connects via shared Docker network or exposed port
-- Environment: `MAILCOW_API_URL`, `MAILCOW_API_KEY` on agent
+- Mailcow runs as a separate Compose project. Signed tenant-scoped agent actions use its HTTPS API for domain and mailbox management, alias reconciliation, DKIM and usage.
+- Mail domain activation requires confirmed Mailcow provisioning and a verified website hostname claim or an audited administrator override.
+- Alias reconciliation mutates only aliases whose Mailcow ID and source are recorded for that domain. Quotas are capped by tenant feature limits and enforced in Mailcow.
+- Manual DNS and Cloudflare publishing share the expected mail records and resolver checks. Customer Cloudflare tokens are stored encrypted. The agent polls Mailcow version, container status and SMTP/IMAP TCP ports on request from the API's periodic monitor.
+- Deployment, configuration and upgrade steps are in [Email hosting](docs/EMAIL.md).
 
 ## 9. Security Requirements
 

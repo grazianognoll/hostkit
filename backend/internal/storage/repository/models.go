@@ -245,15 +245,18 @@ type ManagedDatabaseGrant struct {
 }
 
 type MailcowDomain struct {
-	ID            int64
-	TenantID      int64
-	DomainName    string
-	MailcowActive bool
-	MaxMailboxes  int
-	MaxAliases    int
-	QuotaMB       int
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	ID                int64
+	TenantID          int64
+	DomainName        string
+	MailcowActive     bool
+	DNSProvider       string
+	DNSToken          string `json:"-"`
+	OwnershipOverride bool
+	MaxMailboxes      int
+	MaxAliases        int
+	QuotaMB           int
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
 type PasswordResetToken struct {

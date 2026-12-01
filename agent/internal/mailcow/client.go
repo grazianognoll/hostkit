@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -18,7 +21,7 @@ type Client struct {
 
 func NewClient(baseURL, apiKey string) *Client {
 	return &Client{
-		baseURL: baseURL,
+		baseURL: strings.TrimRight(baseURL, "/"),
 		apiKey:  apiKey,
 		httpClient: &http.Client{
 			Timeout:       10 * time.Second,
@@ -35,7 +38,8 @@ type AddDomainRequest struct {
 	MaxMailboxes int    `json:"mailboxes"`
 	MaxAliases   int    `json:"aliases"`
 	DefQuota     int    `json:"defquota"` // default mailbox quota MB
-	MaxQuota     int    `json:"maxquota"` // max domain quota MB
+	MaxQuota     int    `json:"maxquota"` // max mailbox quota MiB
+	Quota        int    `json:"quota"`    // aggregate domain quota MiB
 	Active       int    `json:"active"`   // 1 or 0
 }
 
@@ -49,6 +53,7 @@ type AddMailboxRequest struct {
 	Domain    string `json:"domain"`
 	Name      string `json:"name"`
 	Password  string `json:"password"`
+	Password2 string `json:"password2"`
 	Quota     int    `json:"quota"` // MB
 	Active    int    `json:"active"`
 }
@@ -79,7 +84,7 @@ type Alias struct {
 // --- Domain operations ---
 
 func (c *Client) AddDomain(ctx context.Context, req AddDomainRequest) error {
-	return c.post(ctx, "/add/domain", req)
+	return c.postConfirmed(ctx, "/add/domain", req)
 }
 
 func (c *Client) EditDomain(ctx context.Context, req EditDomainRequest) error {
@@ -87,7 +92,7 @@ func (c *Client) EditDomain(ctx context.Context, req EditDomainRequest) error {
 }
 
 func (c *Client) DeleteDomain(ctx context.Context, domain string) error {
-	return c.post(ctx, "/delete/domain", []string{domain})
+	return c.postConfirmed(ctx, "/delete/domain", []string{domain})
 }
 
 func (c *Client) GetDomain(ctx context.Context, domain string) (map[string]interface{}, error) {
@@ -99,7 +104,8 @@ func (c *Client) GetDomain(ctx context.Context, domain string) (map[string]inter
 // --- Mailbox operations ---
 
 func (c *Client) AddMailbox(ctx context.Context, req AddMailboxRequest) error {
-	return c.post(ctx, "/add/mailbox", req)
+	req.Password2 = req.Password
+	return c.postConfirmed(ctx, "/add/mailbox", req)
 }
 
 func (c *Client) EditMailbox(ctx context.Context, req EditMailboxRequest) error {
@@ -107,85 +113,119 @@ func (c *Client) EditMailbox(ctx context.Context, req EditMailboxRequest) error 
 }
 
 func (c *Client) DeleteMailbox(ctx context.Context, mailbox string) error {
-	return c.post(ctx, "/delete/mailbox", []string{mailbox})
+	err := c.postConfirmed(ctx, "/delete/mailbox", []string{mailbox})
+	if err == nil {
+		return nil
+	}
+	var result map[string]json.RawMessage
+	if readErr := c.get(ctx, "/get/mailbox/"+url.PathEscape(mailbox), &result); readErr == nil && result != nil &&
+		(len(result) == 0 || string(result["username"]) == "null") {
+		return nil
+	}
+	return err
 }
 
 // --- Alias operations ---
 
-func (c *Client) AddAlias(ctx context.Context, req AddAliasRequest) error {
-	return c.post(ctx, "/add/alias", req)
+func (c *Client) AddAlias(ctx context.Context, req AddAliasRequest) (int, error) {
+	results, err := c.postResults(ctx, "/add/alias", req)
+	if err != nil {
+		return 0, err
+	}
+	for _, result := range results {
+		var msg []json.RawMessage
+		if json.Unmarshal(result.Message, &msg) != nil || len(msg) != 3 {
+			continue
+		}
+		var code, address string
+		json.Unmarshal(msg[0], &code)
+		json.Unmarshal(msg[1], &address)
+		id, err := strconv.Atoi(strings.Trim(string(msg[2]), `"`))
+		if code == "alias_added" && strings.EqualFold(address, req.Address) && err == nil && id > 0 {
+			return id, nil
+		}
+	}
+	return 0, fmt.Errorf("mailcow did not return the new alias ID")
 }
 
 func (c *Client) EditAlias(ctx context.Context, req EditAliasRequest) error {
-	return c.post(ctx, "/edit/alias", req)
+	return c.postConfirmed(ctx, "/edit/alias", req)
 }
 
 func (c *Client) DeleteAlias(ctx context.Context, ids []string) error {
-	return c.post(ctx, "/delete/alias", ids)
+	return c.postConfirmed(ctx, "/delete/alias", ids)
 }
 
 func (c *Client) GetAliases(ctx context.Context, domain string) ([]Alias, error) {
-	var result []Alias
+	var result emptyObjectList[Alias]
 	err := c.get(ctx, "/get/alias/all/"+domain, &result)
 	return result, err
 }
 
-// --- Health ---
+type emptyObjectList[T any] []T
 
-func (c *Client) Ping(ctx context.Context) error {
-	var result interface{}
-	return c.get(ctx, "/get/status/containers", &result)
+func (l *emptyObjectList[T]) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("{}")) {
+		*l = nil
+		return nil
+	}
+	return json.Unmarshal(data, (*[]T)(l))
 }
 
-// --- HTTP helpers ---
-
-func (c *Client) post(ctx context.Context, path string, body interface{}) error {
-	return c.postJSON(ctx, path, body, false)
+type response struct {
+	Type    string          `json:"type"`
+	Message json.RawMessage `json:"msg"`
 }
 
-func (c *Client) postConfirmed(ctx context.Context, path string, body interface{}) error {
-	return c.postJSON(ctx, path, body, true)
+func (c *Client) postConfirmed(ctx context.Context, path string, body any) error {
+	_, err := c.postResults(ctx, path, body)
+	return err
 }
 
-func (c *Client) postJSON(ctx context.Context, path string, body interface{}, confirm bool) error {
+func (c *Client) postResults(ctx context.Context, path string, body any) ([]response, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
-		return fmt.Errorf("marshal request: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(data))
 	if err != nil {
-		return fmt.Errorf("create request: %w", err)
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-API-Key", c.apiKey)
-
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("mailcow request: %w", err)
+		return nil, fmt.Errorf("mailcow request: %w", err)
 	}
 	defer resp.Body.Close()
-
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("mailcow %s returned %d: %s", path, resp.StatusCode, string(respBody))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("mailcow %s returned HTTP %d", path, resp.StatusCode)
 	}
-
-	// mailcow returns JSON arrays with status objects; check for errors
-	var results []map[string]interface{}
-	if json.Unmarshal(respBody, &results) != nil || len(results) == 0 {
-		if confirm {
-			return fmt.Errorf("mailcow %s did not acknowledge the edit", path)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	var results []response
+	if json.Unmarshal(raw, &results) != nil {
+		var single response
+		if json.Unmarshal(raw, &single) == nil {
+			results = []response{single}
 		}
-		return nil
+	}
+	if len(results) == 0 {
+		return nil, fmt.Errorf("mailcow %s did not acknowledge the operation", path)
 	}
 	for _, result := range results {
-		status, _ := result["type"].(string)
-		if status == "danger" || confirm && status != "success" {
-			msg, _ := result["msg"].(string)
-			return fmt.Errorf("mailcow error: %s", msg)
+		if result.Type != "success" {
+			return nil, fmt.Errorf("mailcow %s rejected the operation", path)
 		}
 	}
-	return nil
+	return results, nil
+}
+
+func (c *Client) Ping(ctx context.Context) error {
+	var result any
+	return c.get(ctx, "/get/status/containers", &result)
 }
 
 func (c *Client) get(ctx context.Context, path string, out interface{}) error {
@@ -202,8 +242,7 @@ func (c *Client) get(ctx context.Context, path string, out interface{}) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return fmt.Errorf("mailcow %s returned %d: %s", path, resp.StatusCode, string(body))
+		return fmt.Errorf("mailcow %s returned HTTP %d", path, resp.StatusCode)
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out)
 }

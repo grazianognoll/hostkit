@@ -209,7 +209,9 @@ End impersonation session. Clears cookie. Creates audit marker.
 List recent audit logs. Query: `?limit=100`.
 
 ### GET /api/admin/mailcow/status
-Check mailcow integration status.
+Return the last Mailcow API, version, container and TCP checks from the default agent.
+
+`GET /healthz/mail` returns only readiness and check time.
 
 ---
 
@@ -219,14 +221,26 @@ Check mailcow integration status.
 List mailcow domains for current tenant.
 
 ### POST /api/me/mailcow/domains
-Add domain to mailcow.
+Queue a mail domain after the tenant verifies its hostname in Sites & Domains. The domain becomes active after confirmation. Accepts `dns_provider` (`manual` or `cloudflare`) and optional `dns_token`.
 ```json
 {"domain_name": "example.com", "max_mailboxes": 10, "quota_mb": 1024}
 ```
 Returns 202 with domain and job_id. Enqueues `mailcow_add_domain` agent action.
 
 ### DELETE /api/me/mailcow/domains?domain_id={id}
-Remove domain from mailcow. Returns 202 + job_id.
+Queue domain removal. The reservation stays in place until Mailcow confirms removal. Returns 202 and a job ID.
+
+### PATCH /api/me/mailcow/domains?domain_id={id}
+Set `dns_provider` and optional `dns_token` for a tenant domain. An empty Cloudflare token selects the operator token.
+
+### POST /api/me/mailcow/dns?domain_id={id}
+Send `{"publish":false}` to get expected and observed DNS records and their status. Send `{"publish":true}` for a Cloudflare domain to attempt publishing before checking DNS. The response includes any per-record publication errors.
+
+### POST /api/admin/mailcow/domains/override?tenant_id={id}
+Queue domain provisioning with an audited ownership override. Uses the same body as the tenant domain POST.
+
+### GET /api/me/mailcow/usage?mailbox_id={id}
+Return the current number of bytes Mailcow reports for the tenant's mailbox.
 
 ### GET /api/me/mailcow/mailboxes
 List mailboxes for current tenant.
@@ -284,4 +298,4 @@ Execute a tenant-scoped action. The backend supplies the stored Linux username i
 
 Send `X-Agent-Token`, `X-Agent-Timestamp` (Unix seconds), `X-Agent-Request-ID` (16 random bytes encoded as hex), and `X-Agent-Signature` (hex HMAC-SHA256). Derive the request-signing key with HMAC-SHA256 over `hostkit-agent-execute-v1` using `AGENT_SIGNING_KEY` or the token as the key. Sign the timestamp and request ID, each followed by a newline, then the exact JSON request body. The agent accepts timestamps within 60 seconds and rejects reused request IDs during their validity window. Health and action listing are separate global endpoints.
 
-**Allowed actions:** `create_linux_user`, `scaffold_tenant_files`, `deploy_tenant_stack`, `rotate_sftp_password`, `set_sftp_password_auth`, `sync_authorized_keys`, `update_domain_routing`, `mailcow_add_domain`, `mailcow_delete_domain`, `mailcow_add_mailbox`, `mailcow_edit_mailbox`, `mailcow_delete_mailbox`, `mailcow_sync_aliases`.
+**Allowed actions:** `create_linux_user`, `scaffold_tenant_files`, `deploy_tenant_stack`, `rotate_sftp_password`, `set_sftp_password_auth`, `sync_authorized_keys`, `update_domain_routing`. Use the dedicated mail endpoints for Mailcow operations.

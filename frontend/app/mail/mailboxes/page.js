@@ -10,7 +10,7 @@ const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
 
 export default function MailcowMailboxesPage() {
   const csrfToken = useCsrf();
-  const job = useJobStatus();
+  const job = useJobStatus({ scope: "me" });
   const [mailboxes, setMailboxes] = useState([]);
   const [mbLoading, setMbLoading] = useState(false);
   const [domains, setDomains] = useState([]);
@@ -18,10 +18,12 @@ export default function MailcowMailboxesPage() {
   const [localPart, setLocalPart] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
+  const [usage, setUsage] = useState({});
   const [quotaMb, setQuotaMb] = useState("256");
   const [status, setStatus] = useState("");
 
   useEffect(() => { loadMailboxes(); loadDomains(); }, []);
+  useEffect(() => { if (job.jobStatus === "succeeded") loadMailboxes(); }, [job.jobStatus]);
 
   async function loadMailboxes() {
     setMbLoading(true);
@@ -81,6 +83,18 @@ export default function MailcowMailboxesPage() {
     } catch (err) { setStatus(`Error: ${err.message}`); }
   }
 
+  async function loadUsage(id) {
+    setUsage((current) => ({ ...current, [id]: "Loading…" }));
+    try {
+      const res = await fetch(`${API}/api/me/mailcow/usage?mailbox_id=${id}`, { credentials: "include" });
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error || "Usage unavailable");
+      setUsage((current) => ({ ...current, [id]: `${(result.bytes / 1048576).toFixed(1)} MiB used` }));
+    } catch (err) {
+      setUsage((current) => ({ ...current, [id]: err.message }));
+    }
+  }
+
   return (
     <AppShell title="Mailboxes" subtitle="Manage mailcow mailboxes">
       <div className="grid-2">
@@ -90,13 +104,13 @@ export default function MailcowMailboxesPage() {
             <label>Mail Domain
               <select className="ui-input" value={selectedDomain} onChange={(e) => setSelectedDomain(e.target.value)} required>
                 <option value="">Select domain...</option>
-                {(domains || []).map((d) => <option key={d.ID || d.id} value={d.ID || d.id}>{d.DomainName || d.domain_name}</option>)}
+                {domains.filter((domain) => domain.MailcowActive).map((d) => <option key={d.ID || d.id} value={d.ID || d.id}>{d.DomainName || d.domain_name}</option>)}
               </select>
             </label>
             <label>Local Part<input className="ui-input" value={localPart} onChange={(e) => setLocalPart(e.target.value)} placeholder="admin" required /></label>
             <label>Display Name<input className="ui-input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Admin User" /></label>
             <label>Password<input className="ui-input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} /></label>
-            <label>Quota (MB)<input className="ui-input" type="number" value={quotaMb} onChange={(e) => setQuotaMb(e.target.value)} /></label>
+            <label>Quota (MiB)<input className="ui-input" type="number" value={quotaMb} onChange={(e) => setQuotaMb(e.target.value)} /></label>
             <button type="submit" className="ui-button">Create Mailbox</button>
           </form>
           {status && <p className="status-text">{status}</p>}
@@ -112,9 +126,12 @@ export default function MailcowMailboxesPage() {
                (mailboxes || []).length === 0 ? <TableEmpty cols={5} message="No mailboxes yet" /> :
                mailboxes.map((m) => (
                 <tr key={m.ID || m.id}>
-                  <td>{m.LocalPart || m.local_part}@...</td>
+                  <td>{m.LocalPart}@{domains.find((domain) => domain.ID === m.MailcowDomainID)?.DomainName || "…"}</td>
                   <td>{m.DisplayName || m.display_name || "—"}</td>
-                  <td>{m.QuotaMB || m.quota_mb} MB</td>
+                  <td>{m.QuotaMB || m.quota_mb} MiB{" "}
+                    <button className="ui-button" onClick={() => loadUsage(m.ID || m.id)}>Check usage</button>
+                    {usage[m.ID || m.id] && <p role="status">{usage[m.ID || m.id]}</p>}
+                  </td>
                   <td><span className={`ui-badge ${(m.Active ?? m.active) ? "" : "ui-badge--danger"}`}>{(m.Active ?? m.active) ? "Active" : "Inactive"}</span></td>
                   <td><button className="ui-button ui-button--danger" onClick={() => handleDelete(m.ID || m.id)}>Delete</button></td>
                 </tr>

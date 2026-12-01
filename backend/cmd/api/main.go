@@ -118,6 +118,7 @@ func main() {
 		go worker.RunDatabaseUsage(ctx, quotaInterval, resumePercent)
 	}
 	go srv.RunDomainChecks(ctx)
+	go srv.RunMailChecks(ctx)
 
 	// --- Agent health monitor (every 30s) ---
 	go func() {

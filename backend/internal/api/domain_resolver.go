@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/miekg/dns"
 )
+
+var errDNSNameMissing = errors.New("DNS lookup returned NXDOMAIN")
 
 type upstreamDomainResolver struct {
 	address string
@@ -70,6 +73,9 @@ func (r upstreamDomainResolver) lookup(ctx context.Context, name string, typ uin
 		reply, err := r.exchange(ctx, query)
 		if err != nil {
 			return nil, err
+		}
+		if reply.Rcode == dns.RcodeNameError {
+			return nil, errDNSNameMissing
 		}
 		if reply.Rcode != dns.RcodeSuccess {
 			return nil, fmt.Errorf("DNS lookup returned %s", dns.RcodeToString[reply.Rcode])

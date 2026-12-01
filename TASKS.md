@@ -122,6 +122,11 @@ Status legend:
 
 ## Mailcow Integration
 
+- [x] Require verified mail domain ownership or admin override and confirm domain activation in Mailcow.
+- [x] Track Mailcow alias IDs and protect foreign aliases. Clamp mailbox and domain quota and expose live mailbox usage.
+- [x] Report Mailcow API and TCP health. Show and verify expected mail DNS, with optional Cloudflare publishing.
+- [ ] Exercise delivery, DNS cutover and recovery on a live Mailcow deployment.
+
 - [x] Implement mailcow HTTP client (`agent/internal/mailcow/client.go`)
 - [x] Add mailcow client unit tests against mock server
 - [x] Add 6 mailcow agent actions (add/delete domain, add/edit/delete mailbox, sync aliases)

@@ -1,0 +1,66 @@
+package repository
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+)
+
+func VerifiedMailOwnership(ctx context.Context, db *sql.DB, tenantID int64, hostname string) (bool, error) {
+	var found bool
+	err := DatabaseConn(ctx, db).QueryRowContext(ctx, `
+		SELECT EXISTS(SELECT 1 FROM domains d JOIN sites s ON s.id = d.site_id
+		WHERE s.tenant_id = $1 AND d.hostname = $2 AND d.active AND d.verified AND d.verification_status = 'verified')`,
+		tenantID, hostname).Scan(&found)
+	return found, err
+}
+
+func ReadManagedMailAliases(ctx context.Context, db *sql.DB, domainID int64) (map[string]int, error) {
+	rows, err := DatabaseConn(ctx, db).QueryContext(ctx, `SELECT source, mailcow_id FROM mailcow_managed_aliases WHERE domain_id = $1`, domainID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make(map[string]int)
+	for rows.Next() {
+		var source string
+		var id int
+		if err := rows.Scan(&source, &id); err != nil {
+			return nil, err
+		}
+		result[source] = id
+	}
+	return result, rows.Err()
+}
+
+func WriteManagedMailAliases(ctx context.Context, db *sql.DB, tenantID, domainID int64, aliases map[string]int) error {
+	conn := DatabaseConn(ctx, db)
+	if conn == db {
+		return fmt.Errorf("saving managed aliases requires the tenant transaction")
+	}
+	var ownedID int64
+	if err := conn.QueryRowContext(ctx, `SELECT id FROM mailcow_domains WHERE id=$1 AND tenant_id=$2`, domainID, tenantID).Scan(&ownedID); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `DELETE FROM mailcow_managed_aliases WHERE domain_id = $1`, domainID); err != nil {
+		return err
+	}
+	for source, id := range aliases {
+		if _, err := conn.ExecContext(ctx, `INSERT INTO mailcow_managed_aliases(domain_id, source, mailcow_id) VALUES ($1,$2,$3)`, domainID, source, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func WriteMailDNSSettings(ctx context.Context, db *sql.DB, domainID, tenantID int64, provider, token string) error {
+	result, err := DatabaseConn(ctx, db).ExecContext(ctx, `UPDATE mailcow_domains SET dns_provider=$1, dns_token=$2, updated_at=CURRENT_TIMESTAMP WHERE id=$3 AND tenant_id=$4`, provider, token, domainID, tenantID)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n != 1 {
+		return sql.ErrNoRows
+	}
+	return err
+}

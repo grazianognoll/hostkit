@@ -173,7 +173,7 @@ func TestAliasSyncOnlyMutatesDeclaredDomain(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/get/alias/all/example.test":
-			_, _ = io.WriteString(w, `[{"id":1,"address":"a@example.test"},{"id":2,"address":"a@other.test"}]`)
+			_, _ = io.WriteString(w, `[{"id":1,"address":"a@example.test"},{"id":2,"address":"a@other.test"},{"id":3,"address":"foreign@example.test"}]`)
 		case "/delete/alias":
 			var ids []string
 			if err := json.NewDecoder(r.Body).Decode(&ids); err != nil || len(ids) != 1 || ids[0] != "1" {
@@ -187,8 +187,8 @@ func TestAliasSyncOnlyMutatesDeclaredDomain(t *testing.T) {
 	}))
 	defer server.Close()
 	executor := NewExecutor(NewRegistry(), t.TempDir(), mailcow.NewClient(server.URL, "test-key"))
-	result, err := executor.Execute(ActionMailcowSyncAliases, "t0000000000000001", json.RawMessage(`{"domain":"example.test","aliases":[]}`))
-	if err != nil || !strings.Contains(result, "1 deleted") {
+	result, err := executor.Execute(ActionMailcowSyncAliases, "t0000000000000001", json.RawMessage(`{"domain":"example.test","aliases":[],"managed_aliases":{"a@example.test":1,"a@other.test":2}}`))
+	if err != nil || result != `{"errors":null,"managed_aliases":{}}` {
 		t.Fatalf("alias sync = %q, %v", result, err)
 	}
 }

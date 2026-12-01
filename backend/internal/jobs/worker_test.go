@@ -196,9 +196,10 @@ func TestScopeJobChecksTenantResources(t *testing.T) {
 	seedJobsSchema(t, db)
 	if _, err := db.Exec(`CREATE TABLE mailcow_domains (
   id INTEGER, tenant_id INTEGER, domain_name TEXT, mailcow_active BOOLEAN, max_mailboxes INTEGER,
-  max_aliases INTEGER, quota_mb INTEGER, created_at DATETIME, updated_at DATETIME
+  max_aliases INTEGER, quota_mb INTEGER, created_at DATETIME, updated_at DATETIME, dns_provider TEXT DEFAULT 'manual', dns_token TEXT DEFAULT '', ownership_override BOOLEAN DEFAULT FALSE
  );
- INSERT INTO mailcow_domains VALUES (1, 1, 'example.test', true, 10, 10, 100, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+ CREATE TABLE mailcow_managed_aliases (domain_id INTEGER, source TEXT, mailcow_id INTEGER);
+ INSERT INTO mailcow_domains (id, tenant_id, domain_name, mailcow_active, max_mailboxes, max_aliases, quota_mb, created_at, updated_at) VALUES (1, 1, 'example.test', true, 10, 10, 100, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
  (2, 2, 'other.test', true, 10, 10, 100, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
  CREATE TABLE managed_databases (id INTEGER PRIMARY KEY, tenant_id INTEGER, db_name TEXT, engine TEXT DEFAULT 'mysql', size_limit_mb INTEGER DEFAULT 256, status TEXT DEFAULT 'active', usage_bytes INTEGER DEFAULT 0, quota_block_limit_mb INTEGER NOT NULL DEFAULT 0, last_job_id INTEGER DEFAULT 0, last_error TEXT DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP);
  INSERT INTO managed_databases (tenant_id, db_name) VALUES (1, 't0000000000000001_db'), (2, 't0000000000000002_db');
@@ -214,32 +215,33 @@ func TestScopeJobChecksTenantResources(t *testing.T) {
 	worker := NewWorker(sqlite.NewStore(db), nil, slog.Default(), nil)
 	tenantID := int64(1)
 	for _, tc := range []struct {
-		name, action, input, deletedDomain, want string
-		tenant                                   *int64
+		name, action, input, want string
+		tenant                    *int64
 	}{
-		{"forged account identity", "rotate_sftp_password", `{"tenant_linux_user":"forged"}`, "", "", &tenantID},
-		{"tenant identity from storage", "rotate_sftp_password", `{"unix_uid":99999}`, "", "t0000000000000001", &tenantID},
-		{"mysql client name", "mysql_create_user", `{"username":"t0000000000000001_user"}`, "", "t0000000000000001", &tenantID},
-		{"overlapping database prefix", "mysql_drop_database", `{"db_name":"t0000000000000002_db"}`, "", "", &tenantID},
-		{"overlapping user prefix", "mysql_grant", `{"db_name":"t0000000000000001_db","username":"t0000000000000002_user"}`, "", "", &tenantID},
-		{"owned grant", "mysql_grant", `{"db_name":"t0000000000000001_db","username":"t0000000000000001_user"}`, "", "t0000000000000001", &tenantID},
-		{"legacy drop with deleted record", "mysql_drop_database", `{"db_name":"t0000000000000001_deleted_db"}`, "", "t0000000000000001", &tenantID},
-		{"owned routing domain", "update_domain_routing", `{"domains":["example.test"]}`, "", "t0000000000000001", &tenantID},
-		{"unowned routing domain", "update_domain_routing", `{"domains":["other.test"]}`, "", "", &tenantID},
-		{"unowned routing site", "update_domain_routing", `{"site_id":2}`, "", "", &tenantID},
-		{"unowned site delete", "site_delete", `{"site_id":2}`, "", "", &tenantID},
-		{"invalid direct start", "site_start", `{"site_id":0}`, "", "", &tenantID},
-		{"missing tenant", "rotate_sftp_password", `{}`, "", "", nil},
-		{"legacy mailbox", "mailcow_delete_mailbox", `{"mailbox":"a@example.test"}`, "", "t0000000000000001", &tenantID},
-		{"unowned legacy mailbox", "mailcow_delete_mailbox", `{"mailbox":"a@other.test"}`, "", "", &tenantID},
-		{"owned mailbox", "mailcow_edit_mailbox", `{"domain":"example.test","mailbox":"a@example.test"}`, "", "t0000000000000001", &tenantID},
-		{"unowned mailbox", "mailcow_edit_mailbox", `{"domain":"other.test","mailbox":"a@other.test"}`, "", "", &tenantID},
-		{"authorized deletion", "mailcow_delete_domain", `{"domain":"removed.test"}`, "removed.test", "t0000000000000001", &tenantID},
-		{"unasserted deletion", "mailcow_delete_domain", `{"domain":"removed.test"}`, "", "", &tenantID},
-		{"reassigned domain", "mailcow_delete_domain", `{"domain":"other.test"}`, "other.test", "", &tenantID},
+		{"forged account identity", "rotate_sftp_password", `{"tenant_linux_user":"forged"}`, "", &tenantID},
+		{"tenant identity from storage", "rotate_sftp_password", `{"unix_uid":99999}`, "t0000000000000001", &tenantID},
+		{"mysql client name", "mysql_create_user", `{"username":"t0000000000000001_user"}`, "t0000000000000001", &tenantID},
+		{"overlapping database prefix", "mysql_drop_database", `{"db_name":"t0000000000000002_db"}`, "", &tenantID},
+		{"overlapping user prefix", "mysql_grant", `{"db_name":"t0000000000000001_db","username":"t0000000000000002_user"}`, "", &tenantID},
+		{"owned grant", "mysql_grant", `{"db_name":"t0000000000000001_db","username":"t0000000000000001_user"}`, "t0000000000000001", &tenantID},
+		{"legacy drop with deleted record", "mysql_drop_database", `{"db_name":"t0000000000000001_deleted_db"}`, "t0000000000000001", &tenantID},
+		{"owned routing domain", "update_domain_routing", `{"domains":["example.test"]}`, "t0000000000000001", &tenantID},
+		{"unowned routing domain", "update_domain_routing", `{"domains":["other.test"]}`, "", &tenantID},
+		{"unowned routing site", "update_domain_routing", `{"site_id":2}`, "", &tenantID},
+		{"unowned site delete", "site_delete", `{"site_id":2}`, "", &tenantID},
+		{"invalid direct start", "site_start", `{"site_id":0}`, "", &tenantID},
+		{"missing tenant", "rotate_sftp_password", `{}`, "", nil},
+		{"legacy mailbox", "mailcow_delete_mailbox", `{"mailbox":"a@example.test"}`, "t0000000000000001", &tenantID},
+		{"unowned legacy mailbox", "mailcow_delete_mailbox", `{"mailbox":"a@other.test"}`, "", &tenantID},
+		{"owned mailbox", "mailcow_edit_mailbox", `{"domain":"example.test","mailbox":"a@example.test"}`, "t0000000000000001", &tenantID},
+		{"unowned mailbox", "mailcow_edit_mailbox", `{"domain":"other.test","mailbox":"a@other.test"}`, "", &tenantID},
+		{"authorized deletion", "mailcow_delete_domain", `{"domain":"example.test","domain_id":1}`, "t0000000000000001", &tenantID},
+		{"legacy deletion without a reservation", "mailcow_delete_domain", `{"domain":"removed.test"}`, "", &tenantID},
+		{"unasserted deletion", "mailcow_delete_domain", `{"domain":"removed.test"}`, "", &tenantID},
+		{"reassigned domain", "mailcow_delete_domain", `{"domain":"other.test"}`, "", &tenantID},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			payload := JobPayload{Action: tc.action, Input: json.RawMessage(tc.input), MailDomainToDelete: tc.deletedDomain}
+			payload := JobPayload{Action: tc.action, Input: json.RawMessage(tc.input)}
 			_, tenant, err := worker.scopeJob(context.Background(), repository.Job{TenantID: tc.tenant}, &payload)
 			if tenant != tc.want || (err == nil) != (tc.want != "") {
 				t.Fatalf("tenant = %q, error = %v, want %q", tenant, err, tc.want)

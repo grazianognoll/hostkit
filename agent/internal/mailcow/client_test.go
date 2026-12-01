@@ -121,18 +121,18 @@ func TestAddAlias(t *testing.T) {
 			t.Errorf("expected sales@example.com, got %s", req.Address)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`[{"type":"success","msg":"alias_added"}]`))
+		_, _ = w.Write([]byte(`[{"type":"success","msg":["alias_added","sales@example.com",41]}]`))
 	}))
 	t.Cleanup(srv.Close)
 
 	client := NewClient(srv.URL, "test-key")
-	err := client.AddAlias(context.Background(), AddAliasRequest{
+	id, err := client.AddAlias(context.Background(), AddAliasRequest{
 		Address: "sales@example.com",
 		GoTo:    "alice@example.com,bob@example.com",
 		Active:  1,
 	})
-	if err != nil {
-		t.Fatalf("AddAlias: %v", err)
+	if err != nil || id != 41 {
+		t.Fatalf("AddAlias id=%d error=%v", id, err)
 	}
 }
 

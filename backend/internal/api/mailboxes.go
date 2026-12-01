@@ -1,0 +1,163 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/emanuele/hostkit/backend/internal/storage/repository"
+)
+
+var mailLocalPart = regexp.MustCompile(`^[a-z0-9_+%-]+(?:\.[a-z0-9_+%-]+)*$`)
+
+type mailRequestError struct {
+	code    int
+	message string
+}
+
+func (e mailRequestError) Error() string { return e.message }
+
+func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.requireMailcowFeature(w, r)
+	if !ok {
+		return
+	}
+	tenantID := *id
+	user := principalFromContext(r.Context()).User
+	if r.Method == http.MethodGet {
+		items, err := s.store.MailcowMailboxes().ListByTenantID(r.Context(), tenantID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list mailboxes failed"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"mailboxes": items})
+		return
+	}
+	var req struct {
+		ID          int64  `json:"mailbox_id"`
+		DomainID    int64  `json:"mailcow_domain_id"`
+		LocalPart   string `json:"local_part"`
+		DisplayName string `json:"display_name"`
+		Password    string `json:"password"`
+		QuotaMB     *int   `json:"quota_mb"`
+		Active      *bool  `json:"active"`
+	}
+	switch r.Method {
+	case http.MethodPost, http.MethodPatch:
+		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+	case http.MethodDelete:
+		id, err := mailQueryID(r, "mailbox_id")
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		req.ID = id
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	req.LocalPart = strings.ToLower(strings.TrimSpace(req.LocalPart))
+	req.DisplayName = strings.TrimSpace(req.DisplayName)
+	if r.Method == http.MethodPost &&
+		(req.DomainID <= 0 || !mailLocalPart.MatchString(req.LocalPart) || len(req.LocalPart) > 64 || len(req.Password) < 8) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "valid domain ID, mailbox name and password of at least 8 characters are required"})
+		return
+	}
+	boxes := s.store.MailcowMailboxes()
+	var item repository.MailcowMailbox
+	var job repository.Job
+	var auditAction string
+	err := s.store.WithDatabaseTransaction(r.Context(), tenantID, func(ctx context.Context) error {
+		var err error
+		domainID := req.DomainID
+		if r.Method != http.MethodPost {
+			item, err = boxes.ByID(ctx, req.ID)
+			if err != nil || item.TenantID != tenantID {
+				return mailRequestError{http.StatusNotFound, "mailbox not found"}
+			}
+			domainID = item.MailcowDomainID
+		}
+		domain, err := s.store.MailcowDomains().ByID(ctx, domainID)
+		if err != nil || domain.TenantID != tenantID {
+			return mailRequestError{http.StatusNotFound, "mail domain not found"}
+		}
+		if !domain.MailcowActive {
+			return mailRequestError{http.StatusConflict, "mail domain provisioning is pending"}
+		}
+		if r.Method == http.MethodPost {
+			existing, err := boxes.ListByDomainID(ctx, domain.ID)
+			if err != nil {
+				return err
+			}
+			if len(existing) >= min(domain.MaxMailboxes, s.getTenantLimit(ctx, tenantID, "mailcow_mailboxes", 10)) {
+				return mailRequestError{http.StatusConflict, "mailbox count limit reached"}
+			}
+			for _, box := range existing {
+				if box.LocalPart == req.LocalPart {
+					return mailRequestError{http.StatusConflict, "mailbox already exists"}
+				}
+			}
+			item = repository.MailcowMailbox{TenantID: tenantID, MailcowDomainID: domain.ID, LocalPart: req.LocalPart, Active: true}
+		}
+		if r.Method != http.MethodDelete {
+			requested := item.QuotaMB
+			if req.QuotaMB != nil {
+				requested = *req.QuotaMB
+			}
+			item.QuotaMB, err = s.mailboxQuota(ctx, domain, item.ID, requested)
+			if err != nil {
+				return err
+			}
+			if item.QuotaMB <= 0 {
+				return mailRequestError{http.StatusConflict, "mailbox quota unavailable"}
+			}
+			if req.DisplayName != "" {
+				item.DisplayName = req.DisplayName
+			}
+		}
+		address := item.LocalPart + "@" + domain.DomainName
+		input := map[string]any{"domain": domain.DomainName, "domain_id": domain.ID}
+		var action string
+		switch r.Method {
+		case http.MethodPost:
+			item, err = boxes.Create(ctx, item)
+			input["local_part"], input["password"] = req.LocalPart, req.Password
+			action, auditAction = "mailcow_add_mailbox", "create"
+		case http.MethodPatch:
+			if req.Active != nil {
+				item.Active = *req.Active
+			}
+			item, err = boxes.Update(ctx, item)
+			input["mailbox"] = address
+			action, auditAction = "mailcow_edit_mailbox", "update"
+		case http.MethodDelete:
+			input["mailbox"] = address
+			action, auditAction = "mailcow_delete_mailbox", "delete"
+		}
+		if err != nil {
+			return err
+		}
+		input["mailbox_id"] = item.ID
+		if r.Method != http.MethodDelete {
+			input["name"], input["active"], input["quota_mb"] = item.DisplayName, item.Active, item.QuotaMB
+		}
+		job, err = s.enqueueAgentActionJob(ctx, user, action, &tenantID, input)
+		return err
+	})
+	if err != nil {
+		var failure mailRequestError
+		if !errors.As(err, &failure) {
+			failure = mailRequestError{http.StatusInternalServerError, "could not queue mailbox action"}
+		}
+		writeJSON(w, failure.code, map[string]string{"error": failure.message})
+		return
+	}
+	_ = s.audit(r.Context(), &user, "me.mailcow.mailbox."+auditAction, fmt.Sprintf("mailcow_mailbox:%d", item.ID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
+	writeJSON(w, http.StatusAccepted, map[string]any{"mailbox": item, "job_id": job.ID})
+}

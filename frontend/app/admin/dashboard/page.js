@@ -59,6 +59,18 @@ export default function AdminDashboardPage() {
                 <td><strong>Database</strong></td>
                 <td><span className={`ui-badge ${h.database ? "" : "ui-badge--danger"}`}>{h.database ? "OK" : "Unreachable"}</span></td>
               </tr>
+              {h.mail && (
+                <tr>
+                  <td><strong>Mailcow</strong></td>
+                  <td>
+                    <span className={`ui-badge ${h.mail.status === "ok" ? "" : "ui-badge--warning"}`}>{h.mail.status}</span>{" "}
+                    {h.mail.version}
+                    {Object.entries(h.mail.checks || {}).filter(([, value]) => value !== "ok").map(([check, detail]) => (
+                      <p key={check}>{check} · {detail}</p>
+                    ))}
+                  </td>
+                </tr>
+              )}
               {data.last_backup ? (
                 <tr>
                   <td><strong>Last Backup</strong></td>
