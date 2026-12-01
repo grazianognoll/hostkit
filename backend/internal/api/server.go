@@ -45,21 +45,23 @@ const (
 )
 
 type Config struct {
-	Stripe                 *billing.Stripe
-	TrustedProxyCIDRs      string
-	BackupsEnabled         bool
-	BillingDeliveryEnabled bool
-	AgentClient            *agentclient.Client
-	JobSecrets             *secretbox.Box
-	SessionTTL             time.Duration
-	DomainProofGrace       time.Duration
-	CookieSecure           bool
-	CookieDomain           string
-	TOTPIssuer             string
-	MaxBodyBytes           int64
-	LockWindow             time.Duration
-	MaxBadLogins           int
-	DisableAdminMFA        bool
+	PostgresCleanupMaxOpens int
+	PostgresCleanupPeriod   time.Duration
+	Stripe                  *billing.Stripe
+	TrustedProxyCIDRs       string
+	BackupsEnabled          bool
+	BillingDeliveryEnabled  bool
+	AgentClient             *agentclient.Client
+	JobSecrets              *secretbox.Box
+	SessionTTL              time.Duration
+	DomainProofGrace        time.Duration
+	CookieSecure            bool
+	CookieDomain            string
+	TOTPIssuer              string
+	MaxBodyBytes            int64
+	LockWindow              time.Duration
+	MaxBadLogins            int
+	DisableAdminMFA         bool
 
 	WebAuthnRPID        string
 	WebAuthnOrigin      string
@@ -67,6 +69,7 @@ type Config struct {
 }
 
 type Server struct {
+	cleanupWorker   *jobs.Worker
 	trustedProxies  []netip.Prefix
 	store           repository.Store
 	cfg             Config
@@ -177,7 +180,14 @@ func NewServer(store repository.Store, cfg Config) *Server {
 		panic(fmt.Errorf("webauthn config: %w", err))
 	}
 
+	if cfg.PostgresCleanupMaxOpens == 0 {
+		cfg.PostgresCleanupMaxOpens = 3
+	}
+	if cfg.PostgresCleanupPeriod == 0 {
+		cfg.PostgresCleanupPeriod = 24 * time.Hour
+	}
 	return &Server{
+		cleanupWorker:          jobs.NewWorker(store, cfg.AgentClient, slog.Default(), cfg.JobSecrets),
 		store:                  store,
 		trustedProxies:         parseTrustedProxies(cfg.TrustedProxyCIDRs),
 		cfg:                    cfg,
@@ -260,6 +270,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/me/container-limits", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeContainerLimits), repository.RoleClient))))
 	mux.Handle("/api/me/access-stats", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeAccessStats), repository.RoleClient))))
 	mux.Handle("/api/me/databases", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabases), repository.RoleClient))), http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch))
+	for path, role := range map[string]repository.Role{"/api/me/databases/cleanup": repository.RoleClient, "/api/admin/databases/cleanup": repository.RoleAdmin} {
+		mux.Handle(path, s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handlePostgresCleanup), role))), http.MethodGet, http.MethodPost, http.MethodDelete))
+		mux.Handle(path+"/operations", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handlePostgresCleanupOperation), role))), http.MethodPost))
+	}
 	mux.Handle("/api/me/database-users", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabaseUsers), repository.RoleClient))), http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch, http.MethodPut))
 	mux.Handle("/api/me/database-grants", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabaseGrants), repository.RoleClient))), http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch))
 	mux.Handle("/api/admin/mailcow/domains/override", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminMailDomainOverride), repository.RoleAdmin))))

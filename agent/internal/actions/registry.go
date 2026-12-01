@@ -90,6 +90,7 @@ func NewRegistry() Registry {
 		"mysql_database_usage":     scopeDatabase,
 		"postgres_database_usage":  scopeDatabase,
 		"mysql_apply_quota":        scopeDatabase,
+		ActionPostgresCleanup:      scopeDatabase,
 		"postgres_apply_quota":     scopeDatabase,
 		"postgres_create_database": scopeDatabase,
 		"postgres_drop_database":   scopeDatabase,

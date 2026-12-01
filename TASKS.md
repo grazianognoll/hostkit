@@ -27,7 +27,8 @@
 
 ## Open engineering work
 
-- [ ] Temporary PostgreSQL cleanup access, general database credential rotation and table-level PostgreSQL ACL drift.
+- [x] Agent-mediated PostgreSQL cleanup windows for hard-blocked databases.
+- [ ] General database credential rotation and table-level PostgreSQL ACL drift.
 - [ ] Certificate status and automated SMTP delivery probes.
 - [x] Stripe Checkout, Customer Portal, subscription lifecycle and billing enforcement.
 - [ ] Stripe metered usage and HostKit-generated invoices.

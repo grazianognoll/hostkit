@@ -115,10 +115,10 @@ func (w *Worker) measureDatabase(ctx context.Context, client *agentclient.Client
 	return errors.Join(err, quotaErr)
 }
 
-func (w *Worker) reconcileDatabaseQuota(ctx context.Context, client *agentclient.Client, tenant repository.Tenant, db *repository.ManagedDatabase, resumePercent int) error {
-	limits, err := repository.EffectiveLimits(ctx, w.store, tenant.ID)
+func (w *Worker) databaseQuotaDecision(ctx context.Context, db repository.ManagedDatabase, resumePercent int) (bool, int, error) {
+	limits, err := repository.EffectiveLimits(ctx, w.store, db.TenantID)
 	if err != nil {
-		return err
+		return false, 0, err
 	}
 	sizeMB := min(db.SizeLimitMB, int(limits["max_database_size_mb"]))
 	limit := int64(sizeMB) * 1024 * 1024
@@ -126,6 +126,20 @@ func (w *Worker) reconcileDatabaseQuota(ctx context.Context, client *agentclient
 	locked := databaseOverQuota(db.UsageBytes, limit, wasLocked, resumePercent)
 	if db.Engine == "postgres" && wasLocked && sizeMB > db.QuotaBlockLimitMB && db.UsageBytes <= limit {
 		locked = false
+	}
+	return locked, sizeMB, nil
+}
+
+func (w *Worker) reconcileDatabaseQuota(ctx context.Context, client *agentclient.Client, tenant repository.Tenant, db *repository.ManagedDatabase, resumePercent int) error {
+	locked, sizeMB, err := w.databaseQuotaDecision(ctx, *db, resumePercent)
+	if err != nil {
+		return err
+	}
+	wasLocked := db.Status == "over_quota"
+	if db.Engine == "postgres" && !locked && wasLocked {
+		if err := w.closeRecoveredCleanup(ctx, *db); err != nil {
+			return err
+		}
 	}
 	if db.Engine == "mysql" && !locked && !wasLocked {
 		return nil

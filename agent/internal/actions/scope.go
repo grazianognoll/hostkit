@@ -202,7 +202,7 @@ func validateDatabaseScope(action, tenant string, payload json.RawMessage) error
 		return strings.HasPrefix(name, prefix) && len(name) > len(prefix)
 	}
 	switch action {
-	case "mysql_database_usage", "postgres_database_usage", "postgres_apply_quota", "mysql_apply_quota", ActionMysqlCreateDatabase, ActionMysqlDropDatabase, "postgres_create_database", "postgres_drop_database":
+	case ActionPostgresCleanup, "mysql_database_usage", "postgres_database_usage", "postgres_apply_quota", "mysql_apply_quota", ActionMysqlCreateDatabase, ActionMysqlDropDatabase, "postgres_create_database", "postgres_drop_database":
 		if matches(input.Database) {
 			return nil
 		}

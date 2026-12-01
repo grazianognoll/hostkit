@@ -18,12 +18,13 @@
 - Production mail deployment and external delivery verification, Cloudflare credentials if using managed DNS, and Prometheus targets and alert recipients.
 - Off-host repository storage, backup key escrow, panel database and arbitrary container-volume recovery. Live database import needs scoped credentials. Mail import needs Dovecot staging. Encrypted Mailcow archives also require the corresponding encryption keys.
 - Stripe sandbox and deployment acceptance, Customer Portal configuration, webhook delivery and dunning settings. [Stripe setup](docs/BILLING.md)
+- Agent-mediated PostgreSQL cleanup windows should be verified on a live customer PostgreSQL instance.
 - Production acceptance checks for SFTP, quota enforcement, public TLS, mail delivery, live customer PostgreSQL and remote MySQL. The fresh-install test exercises local restic recovery in a disposable Linux container stack.
 
 ## Still missing
 
 - End-to-end SMTP delivery probes, generic DNS zone management and certificate issuance or expiry reporting in the panel.
 - Stripe metered billing and HostKit-generated invoices. Customers can access Stripe invoices through the Customer Portal.
-- Temporary PostgreSQL cleanup access for quota-blocked customers and a general managed database credential-rotation workflow.
+- A general managed database credential-rotation workflow.
 - Full automatic drift repair, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
 - Tenant API keys and team roles, browser file management, full access-log viewer, cron management, one-click installs, Git deploy and staging workflows.
