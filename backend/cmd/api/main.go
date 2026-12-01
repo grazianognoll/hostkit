@@ -44,7 +44,7 @@ func main() {
 		slog.Error("backups require a persistent HOSTKIT_SECRET_KEY")
 		os.Exit(1)
 	}
-	agentURL := envOrDefault("AGENT_URL", "http://localhost:8081")
+	agentURL := envOrDefault("AGENT_URL", "https://localhost:8081")
 
 	// --- Startup config validation (P2.6) ---
 	rpID := envOrDefault("WEBAUTHN_RPID", "localhost")
@@ -79,6 +79,10 @@ func main() {
 	}
 
 	agentClient := agentclient.New(agentURL, os.Getenv("AGENT_SHARED_TOKEN"))
+	if err := agentClient.ConfigError(); err != nil {
+		slog.Error("agent transport configuration failed", "error", err)
+		os.Exit(1)
+	}
 
 	grace, err := time.ParseDuration(envOrDefault("HOSTKIT_DOMAIN_PROOF_GRACE", "168h"))
 	if err != nil || grace < time.Second {

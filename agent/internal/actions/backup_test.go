@@ -50,6 +50,7 @@ func TestBackupRestoreValidation(t *testing.T) {
 
 func TestDatabaseDumpArguments(t *testing.T) {
 	t.Setenv("HOSTKIT_MYSQL_ADMIN_USER", "hostkit_agent")
+	t.Setenv("HOSTKIT_DB_ALLOW_UNVERIFIED_TLS", "1")
 	t.Setenv("HOSTKIT_MYSQL_ADMIN_PASSWORD", "secret\"quote\nline")
 	t.Setenv("HOSTKIT_CUSTOMER_PG_PASSWORD", "pgsecret")
 	tmp := t.TempDir()

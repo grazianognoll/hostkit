@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"reflect"
 	"testing"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/agenttest"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/emanuele/hostkit/backend/internal/storage/sqlite"
 	"github.com/emanuele/hostkit/backend/internal/storage/sqlite/migrator"
@@ -89,7 +89,7 @@ func TestPostgresQuotaReconciliation(t *testing.T) {
 	}
 	requests := make(chan quotaRequest, 1)
 	responses := make(chan bool, 1)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req agentclient.ExecuteRequest
 		var input quotaRequest
 		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Tenant != tenant.SystemID ||

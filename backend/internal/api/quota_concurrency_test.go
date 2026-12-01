@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/agenttest"
 	"github.com/emanuele/hostkit/backend/internal/storage/postgres"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/emanuele/hostkit/backend/internal/storage/sqlite"
@@ -177,7 +178,7 @@ func checkAtomicQuotaAPIs(t *testing.T, db *sql.DB, store repository.Store) {
 	if err := store.Plans().SetOverrides(ctx, tenant.ID, repository.LimitOverrides{"max_sites": &limit}); err != nil {
 		t.Fatal(err)
 	}
-	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	agent := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Agent-Signature") == "" {
 			t.Error("disk check lacked a signature")
 		}

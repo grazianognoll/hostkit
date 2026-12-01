@@ -65,8 +65,15 @@ func (r *report) run() {
 	r.check("HOSTKIT_SECRET_KEY", strongSecret(encryption) && encryption != key && encryption != shared, "set and escrow a distinct persistent key of at least 32 characters")
 
 	agentURL := os.Getenv("AGENT_URL")
-	_, agentOK := endpoint(agentURL, false)
-	r.check("AGENT_URL", agentOK, "set a valid agent HTTP(S) URL without credentials")
+	agentEndpoint, agentOK := endpoint(agentURL, false)
+	r.check("AGENT_URL", agentOK, "set a valid HTTPS agent URL without credentials")
+	if agentOK && agentEndpoint.Scheme == "http" {
+		if os.Getenv("AGENT_ALLOW_INSECURE_HTTP") == "1" && os.Getenv("COOKIE_INSECURE") == "1" {
+			r.item("WARN", "agent mTLS", "cleartext development transport is enabled")
+		} else {
+			r.item("FAIL", "agent mTLS", "production requires verified mutual TLS")
+		}
+	}
 	rpid, origin := os.Getenv("WEBAUTHN_RPID"), os.Getenv("WEBAUTHN_ORIGIN")
 	u, valid := endpoint(origin, true)
 	r.check("WebAuthn", valid && rpid != "" && (u.Hostname() == rpid || strings.HasSuffix(u.Hostname(), "."+rpid)) &&
@@ -186,9 +193,11 @@ func (r *report) agent(client *agentclient.Client) {
 		r.item("FAIL", "agent prerequisites", "diagnostics unavailable; check agent version")
 	} else {
 		backupsEnabled := os.Getenv("HOSTKIT_BACKUPS_ENABLED") == "1"
-		for _, name := range []string{"docker", "docker_compose", "mysql", "restic", "mysqldump", "pg_dump", "backup_targets", "quota"} {
+		for _, name := range []string{"docker", "docker_compose", "mysql", "restic", "mysqldump", "pg_dump", "backup_targets", "quota", "mysql_tls", "postgres_tls"} {
 			status := checks[name]
 			switch {
+			case status == "development_unverified" && os.Getenv("COOKIE_INSECURE") == "1":
+				r.item("WARN", name, "database server identity is unverified in development")
 			case status == "ok":
 				r.item("PASS", name, status)
 			case name == "quota" && status == "measurement_only":

@@ -48,7 +48,7 @@ func main() {
 	}()
 
 	slog.Info("hostkit-agent listening", "addr", addr)
-	if err := newActionServer(addr, srv.Handler()).ListenAndServe(); err != nil {
+	if err := serveAgent(newActionServer(addr, srv.Handler())); err != nil {
 		slog.Error("server stopped", "error", err)
 		os.Exit(1)
 	}

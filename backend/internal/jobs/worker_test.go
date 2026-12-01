@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/agenttest"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/emanuele/hostkit/backend/internal/storage/sqlite"
@@ -22,15 +22,13 @@ import (
 )
 
 func TestWorkerProcessesSuccess(t *testing.T) {
-	t.Parallel()
-
 	db := mustOpenDB(t)
 	seedJobsSchema(t, db)
 	seedJobActor(t, db, 1)
 	store := sqlite.NewStore(db)
 	tenantID := int64(1)
 
-	agentSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	agentSrv := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Agent-Token") != "token" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -77,15 +75,13 @@ func TestWorkerProcessesSuccess(t *testing.T) {
 }
 
 func TestWorkerRetriesOnFailure(t *testing.T) {
-	t.Parallel()
-
 	db := mustOpenDB(t)
 	seedJobsSchema(t, db)
 	seedJobActor(t, db, 1)
 	store := sqlite.NewStore(db)
 	tenantID := int64(1)
 
-	agentSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	agentSrv := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`{"error":"forced failure"}`))
 	}))
@@ -333,7 +329,7 @@ func TestWorkerSecretLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			agent := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if tc.name == "wrong tenant ciphertext" {
 					t.Error("dispatched ciphertext bound to the wrong tenant")
 				}

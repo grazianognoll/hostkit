@@ -241,3 +241,7 @@ A dedicated worker schedules tenant-scoped restic jobs with plan-defined timing 
 MFA-authenticated administrators can manage plan catalog entries and tenant overrides, view tenant status, usage, drift, backup history and audit, and request reconciliation or suspension. Billing summarizes stored daily usage for a selected tenant and UTC date range. Outbox reads omit delivery payloads. Retrying a failed pending event preserves its identity and marks it eligible for the existing worker.
 
 The production Compose overlay uses the matching Linux systemd agent on a private management bridge. The operator doctor verifies the installed schema, signed agent reachability and configured dependencies. The disposable Compose CI flow tests normal administrator TOTP enrollment, tenant provisioning and local restic restore.
+
+### Managed site networking and agent transport
+
+Generated websites use dedicated site edge and internal DB bridges. Only matching Nginx and PHP-FPM services share the site FastCGI socket. The production API and agent use TLS 1.3 with client authentication, scoped signed requests, and responses signed over the request ID, status and body. Production customer database administration verifies server certificates and endpoint identities.

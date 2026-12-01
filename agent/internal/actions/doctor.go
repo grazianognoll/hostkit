@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 const ActionDoctor = "host_prerequisites"
@@ -17,7 +18,25 @@ func (e *Executor) prerequisites(ctx context.Context, payload json.RawMessage) (
 	if json.Unmarshal(payload, &fields) != nil || fields == nil || len(fields) != 0 {
 		return "", fmt.Errorf("expected empty diagnostics object")
 	}
-	result := map[string]string{}
+	result := map[string]string{
+		"mysql_tls":    caStatus("HOSTKIT_MYSQL_ADMIN_CA"),
+		"postgres_tls": caStatus("HOSTKIT_CUSTOMER_PG_CA"),
+	}
+	if result["mysql_tls"] == "ok" {
+		if _, err := e.mysqlExecContext(ctx, "SELECT 1;"); err != nil {
+			result["mysql_tls"] = "verified_connection_failed"
+		}
+	}
+	if result["postgres_tls"] == "ok" {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		session, err := e.postgres.connect(ctx, "postgres")
+		if err != nil {
+			result["postgres_tls"] = "verified_connection_failed"
+		} else {
+			session.close(ctx)
+		}
+	}
 	for name, args := range map[string][]string{
 		"docker": {"info", "--format", "{{.ServerVersion}}"},
 		"mysql":  {"--version"}, "mysqldump": {"--version"}, "pg_dump": {"--version"},

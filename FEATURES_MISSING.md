@@ -13,7 +13,7 @@
 ## Requires operator setup and verification
 
 - Linux systemd agent, dedicated filesystem, SSH policy and hard quota enforcement. Measurement-only mode gates panel operations and leaves SFTP writes to the filesystem.
-- Traefik ingress, public DNS and ACME, trust and firewall rules, certificate validation and website network isolation. Container limits are per service.
+- Traefik ingress with public DNS and ACME, deployment-specific firewall rules, and private CA provisioning and rotation. Generated sites use dedicated bridges and per-site PHP-FPM sockets. Replacing shared infrastructure containers requires redeploying affected sites to restore their bridge attachments. Container limits are per service.
 - Mailcow deployment and external delivery verification, Cloudflare credentials if using managed DNS, and Prometheus targets and alert recipients.
 - Off-host repository storage, backup key escrow, panel database and arbitrary container-volume recovery. Live database import needs scoped credentials. Mail import needs matching Mailcow encryption keys and Dovecot staging.
 - Production acceptance checks for SFTP, quota enforcement, public TLS, mail delivery, live customer PostgreSQL and remote MySQL. The fresh-install test exercises local restic recovery in a disposable Linux container stack.

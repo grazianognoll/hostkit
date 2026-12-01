@@ -4,20 +4,45 @@
 
 Use Docker Engine and Docker Compose v2.20 or later with support for `up --wait`. Run the systemd agent and the edge against the same Docker daemon on Debian or Ubuntu. Apply the control database migrations and provision tenant Unix accounts using the [isolation guide](ISOLATION.md). Use the existing single job worker for deployments.
 
-Create the shared bridge once and start the production edge from the repository root.
+Create the edge uplink bridge once and start the production edge from the repository root.
 
 ```bash
 docker network create hostkit-edge
 docker compose --env-file .env -p hostkit-edge -f deploy/compose.edge.yml up -d
 ```
 
-The root Compose stack includes the same edge for development. Start one edge per host. The production edge publishes TCP ports 80 and 443. Allow inbound traffic on both and point each verified site's A and any AAAA records at reachable addresses for this edge. Keep the agent, databases, and control plane on their intended management interfaces. In particular, firewall host/private management services from website containers and enforce any site-to-site traffic restrictions at the Docker bridge. The shared edge bridge allows network peers to connect directly to each other's listening ports unless host filtering blocks that traffic. Applications should authenticate sensitive endpoints and must not infer caller trust from Docker-network membership.
+The root Compose stack includes the same edge for development. Start one edge per host. The production edge publishes TCP ports 80 and 443. Allow inbound traffic on both and point each verified site's A and any AAAA records at reachable addresses for this edge. Keep the agent, databases, and control plane on their intended management interfaces. Firewall host and management addresses from website containers. Use Docker Engine’s managed bridge firewall rules. Applications should authenticate sensitive endpoints.
 
 Set `HOSTKIT_ACME_EMAIL` to an operator contact. The default CA is Let's Encrypt production with HTTP-01 over port 80. For a staging run, set `HOSTKIT_ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory` and `HOSTKIT_ACME_FILE=acme-staging.json`. After testing, remove those overrides to use the production CA and production certificate store. With public 443 handled directly by Traefik, set `HOSTKIT_ACME_CHALLENGE=tlschallenge=true` to use TLS-ALPN-01. A future DNS-01 setup can set `HOSTKIT_ACME_CHALLENGE=dnschallenge.provider=PROVIDER` and add the provider's credential environment or secret-file settings to Traefik in an operator override. Consult the provider's required variables before enabling it. [Traefik ACME options](https://doc.traefik.io/traefik/reference/install-configuration/tls/certificate-resolvers/acme/)
 
 Traefik writes `acme.json` at mode 0600 in the Compose `acme` volume. Keep the volume across container replacement and protect its backups because it contains private keys. Run a single Traefik writer per volume. Access logs go to the container log with Docker's local rotation. The dashboard is disabled.
 
-Docker discovery selects explicitly enabled services with the `hostkit.edge=hostkit-edge` label and connects through the `hostkit-edge` bridge. Traefik reaches Docker through an allowlisted HTTP proxy on a private network. The proxy mounts the Docker socket read-only, permits only the discovery reads, and publishes no ports. Container inspection can still reveal container configuration, including environment values. A read-only socket bind alone does not stop Docker API mutations, and compromise of the socket proxy itself can grant control of the Docker host. Keep the proxy network and configuration under operator control. [Traefik Docker provider security guidance](https://doc.traefik.io/traefik/reference/install-configuration/providers/docker/)
+Docker discovery selects explicitly enabled services with the `hostkit.edge=hostkit-edge` label. The `traefik.docker.network` label selects each service’s bridge. Traefik reaches Docker through an allowlisted HTTP proxy on a private network. The proxy mounts the Docker socket read-only, permits only the discovery reads, and publishes no ports. Container inspection can still reveal container configuration, including environment values. A read-only socket bind alone does not stop Docker API mutations, and compromise of the socket proxy itself can grant control of the Docker host. Keep the proxy network and configuration under operator control. [Traefik Docker provider security guidance](https://doc.traefik.io/traefik/reference/install-configuration/providers/docker/)
+
+## Site networks
+
+Each site uses the following generated Compose attachments. Network names include the validated tenant system ID and numeric site ID.
+
+| Service | Attachments |
+| --- | --- |
+| Static Nginx or PHP Nginx | `hostkit-<tenant>-site-<id>-edge` |
+| PHP-FPM | `hostkit-<tenant>-site-<id>-db` |
+| Node | Both that site’s edge and DB bridges |
+
+The agent creates each bridge before starting the site. Size Docker’s default IPv4 address pools for one additional edge bridge per site. On a new dedicated host, use appropriately sized non-overlapping pools in Docker’s daemon configuration. The DB bridge pool is allocated separately. The edge bridge permits outbound traffic, which Node uses for npm dependencies. The agent attaches Traefik to the edge bridge when the site has a verified domain. Website services publish no host ports. The shared `hostkit-edge` bridge provides Traefik’s uplink and has no generated site containers.
+
+The DB bridge is internal and gets a dedicated /28 from `172.30.128.0/17`. The only other members are the trusted MySQL and customer PostgreSQL services, with aliases `mysql` and `customer-postgres`. The shared `hostkit-db` bridge uses `172.30.0.0/24` for database infrastructure and agent access. Each private bridged path still requires scoped database credentials. Public site routes remain accessible through Traefik.
+
+PHP-FPM listens on `/run/hostkit-fpm/site.sock` at mode 0600. Its matching Nginx uses the same socket directory through a read-only bind mount. The host directory is `CLIENTS_ROOT/<tenant>/.hostkit/site-<id>.socket` with mode 0700 and the tenant site UID/GID. PHP-FPM has no TCP FastCGI listener.
+
+The default infrastructure container names are `hostkit-site-traefik`, `hostkit-site-mysql`, and `hostkit-site-postgres`. If using operator-managed containers, set `HOSTKIT_SITE_TRAEFIK_CONTAINER`, `HOSTKIT_SITE_MYSQL_CONTAINER`, and `HOSTKIT_SITE_PG_CONTAINER` in the agent environment. Container restarts retain attachments. Replacing one of these containers removes its dynamic attachments. Redeploy affected sites after replacement, then check routes and SQL access. See the [upgrade guide](UPGRADE.md#move-existing-sites-to-dedicated-bridges) for the shared bridge cutover.
+
+Run the disposable two-tenant smoke test against a Docker daemon with the repository and temporary paths bind-mountable.
+
+```sh
+cd agent
+HOSTKIT_DOCKER_NETWORK_SMOKE=1 go test ./internal/actions -run '^TestDockerSiteNetworkIsolation$' -count=1 -v
+```
 
 ## Verify ownership and check DNS
 
@@ -50,7 +75,7 @@ Add up to 32 exact, case-sensitive path redirects per hostname. Use a path such 
 
 ## Runtime files and limits
 
-All website containers run as the tenant UID and GID with a read-only root filesystem, no added capabilities, no-new-privileges, local log rotation, and memory, swap, CPU, and PID limits. Docker restarts these services after a host restart unless they were explicitly stopped. The agent generates the full manifest and the runtime configs inside the root-controlled `.hostkit` directory. Published content is mounted read-only. Keep credentials and private data out of document roots. Web services join the shared edge and the tenant project’s internal network. PHP-FPM joins only the internal network.
+All website containers run as the tenant UID and GID with a read-only root filesystem, no added capabilities, no-new-privileges, local log rotation, and memory, swap, CPU, and PID limits. Docker restarts these services after a host restart unless they were explicitly stopped. The agent generates the full manifest and the runtime configs inside the root-controlled `.hostkit` directory. Published content is mounted read-only. Keep credentials and private data out of document roots.
 
 - **Static** serves `index.html` via Nginx. Dotfiles, symlinks, and PHP-like source extensions are denied.
 - **PHP** uses Nginx and a versioned PHP-FPM image. Publish an `index.php` or direct PHP entry points. FPM limits concurrent children and request duration. PHP limits scripts to 30 seconds and uploads to 8 MiB, disables common process-execution functions, and uses ephemeral `/tmp` for uploads and sessions. Persistent writable application storage and CMS-specific rewrites or extensions require additional integration.

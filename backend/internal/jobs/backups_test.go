@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/agenttest"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/emanuele/hostkit/backend/internal/storage/sqlite"
@@ -97,7 +97,7 @@ func TestBackupJobsAndCredentials(t *testing.T) {
 	if err != nil || claimed.ID != job.ID || claimed.Attempts != 1 || claimed.Status != repository.JobRunning {
 		t.Fatalf("backup claim %+v: %v", claimed, err)
 	}
-	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	agent := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request agentclient.ExecuteRequest
 		if json.NewDecoder(r.Body).Decode(&request) != nil || request.Tenant != tenant.SystemID || request.JobID != job.ID ||
 			request.Action != repository.BackupRunJob || r.Header.Get("X-Agent-Signature") == "" {
@@ -158,7 +158,7 @@ func TestBackupJobsAndCredentials(t *testing.T) {
 	}
 	destination := fmt.Sprintf("sites/%d/public", site.ID)
 	const message = "The site will use the restored files when next started."
-	restoreAgent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	restoreAgent := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request agentclient.ExecuteRequest
 		var input struct {
 			Mode  string

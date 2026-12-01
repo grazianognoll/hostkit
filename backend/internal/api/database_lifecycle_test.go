@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/agenttest"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
@@ -45,7 +46,7 @@ func TestManagedDatabaseLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	const password = "encrypted-client-password"
-	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	agent := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var call agentclient.ExecuteRequest
 		if err := json.NewDecoder(r.Body).Decode(&call); err != nil {
 			t.Error(err)

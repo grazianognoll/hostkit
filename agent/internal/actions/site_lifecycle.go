@@ -177,6 +177,20 @@ func (e *Executor) siteCommand(action string, payload json.RawMessage) (string, 
 		}
 	}
 	if action == ActionSiteDelete {
+		if exists {
+			manifest, err := e.readSiteManifest(req.SiteID)
+			if err != nil {
+				return "", err
+			}
+			if manifest.Networks[fmt.Sprintf("site-%d-edge", req.SiteID)].External {
+				if err := e.removeSiteNetworks(ctx, req.Tenant, req.SiteID); err != nil {
+					return "", err
+				}
+			}
+		}
+		if err := e.files.RemoveAll(siteSocketPath(req.SiteID)); err != nil {
+			return "", err
+		}
 		if err := e.archiveSite(req.SiteID); err != nil {
 			return "", err
 		}
@@ -349,6 +363,9 @@ func (e *Executor) refreshSiteRouting(payload json.RawMessage) (string, error) {
 		one := req
 		one.Sites = []siteDeployment{site}
 		if _, err := e.siteComposeFiles(policy, one); err != nil {
+			return "", err
+		}
+		if err := e.ensureSiteNetworks(ctx, req.Tenant, site); err != nil {
 			return "", err
 		}
 		if _, err := e.host.run(ctx, home, nil, nil, "docker", append(siteComposeArgs(req.Tenant, home, site.ID),

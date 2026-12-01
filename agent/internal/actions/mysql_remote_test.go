@@ -32,6 +32,7 @@ func TestMySQLRemoteHosts(t *testing.T) {
 
 func TestMySQLRemoteAndQuotaFakeHost(t *testing.T) {
 	t.Setenv("HOSTKIT_MYSQL_REMOTE_ENABLED", "1")
+	t.Setenv("HOSTKIT_DB_ALLOW_UNVERIFIED_TLS", "1")
 	t.Setenv("HOSTKIT_MYSQL_ADMIN_PASSWORD", "admin-fake")
 	e := NewExecutor(NewRegistry(), t.TempDir(), nil)
 	const tenant = "t0000000000000001"

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/agenttest"
 	"github.com/emanuele/hostkit/backend/internal/auth"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
@@ -903,8 +904,6 @@ func TestMailcowDomainRequiresFeatureToggle(t *testing.T) {
 }
 
 func TestMailcowDomainAndMailboxCRUD(t *testing.T) {
-	t.Parallel()
-
 	db := mustOpenTestDB(t)
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
@@ -914,7 +913,7 @@ func TestMailcowDomainAndMailboxCRUD(t *testing.T) {
 
 	execSQL(t, db, `INSERT INTO sites (id, tenant_id, name, path) VALUES (21, 1, 'Mail', '/mail'), (22, 2, 'Foreign', '/foreign')`)
 	execSQL(t, db, `INSERT INTO domains (site_id, hostname, verified, verification_status, proof_checked_at) VALUES (21, 'test.example.com', TRUE, 'verified', unixepoch()), (22, 'foreign.example.com', TRUE, 'verified', unixepoch())`)
-	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	agent := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Agent-Signature") == "" {
 			t.Error("missing agent signature")
 		}
@@ -1269,8 +1268,6 @@ func TestAdminPasswordResetFlow(t *testing.T) {
 }
 
 func TestTenantSuspension(t *testing.T) {
-	t.Parallel()
-
 	db := mustOpenTestDB(t)
 	store := sqlite.NewStore(db)
 	seedAuthFixture(t, db)
@@ -1308,7 +1305,7 @@ func TestTenantSuspension(t *testing.T) {
 	}
 	ctx := context.Background()
 	var calls atomic.Int32
-	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	agent := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var input agentclient.ExecuteRequest
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Tenant != "t0000000000000001" || input.Action != "set_tenant_suspension" {
 			t.Errorf("unexpected suspension request: %+v %v", input, err)

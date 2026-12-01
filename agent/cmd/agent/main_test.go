@@ -34,3 +34,20 @@ func TestActionServerBoundsReadAndIdleTime(t *testing.T) {
 			server.ReadHeaderTimeout, server.ReadTimeout, server.IdleTimeout, server.WriteTimeout)
 	}
 }
+
+func TestAgentTLSRequiresExplicitDevelopmentOverride(t *testing.T) {
+	for _, name := range []string{"AGENT_TLS_CERT", "AGENT_TLS_KEY", "AGENT_TLS_CA", "AGENT_ALLOW_INSECURE_HTTP"} {
+		t.Setenv(name, "")
+	}
+	if _, err := agentTLSConfig(); err == nil {
+		t.Fatal("cleartext enabled by default")
+	}
+	t.Setenv("AGENT_ALLOW_INSECURE_HTTP", "1")
+	if config, err := agentTLSConfig(); err != nil || config != nil {
+		t.Fatalf("dev TLS = %v, %v", config, err)
+	}
+	t.Setenv("AGENT_TLS_CA", "bad.pem")
+	if _, err := agentTLSConfig(); err == nil {
+		t.Fatal("partial configuration fell back to cleartext")
+	}
+}

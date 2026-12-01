@@ -22,6 +22,7 @@ func TestSuspendTenantServicesAndRestore(t *testing.T) {
 	if err := os.Mkdir(home, 0700); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("HOSTKIT_DB_ALLOW_UNVERIFIED_TLS", "1")
 	t.Setenv("HOSTKIT_MYSQL_ADMIN_PASSWORD", "test-db-secret")
 	var mailMu sync.Mutex
 	mailCalls := map[string][]int{}
@@ -208,6 +209,7 @@ func TestSuspensionRejectsForeignAccountAndMailboxBeforeChangingServices(t *test
 }
 
 func TestMySQLSuspensionRejectsForeignAccount(t *testing.T) {
+	t.Setenv("HOSTKIT_DB_ALLOW_UNVERIFIED_TLS", "1")
 	t.Setenv("HOSTKIT_MYSQL_ADMIN_PASSWORD", "test-db-secret")
 	executor := NewExecutor(NewRegistry(), t.TempDir(), nil)
 	executor.host = fakeHost(func(_ context.Context, _ string, input io.Reader, _ []string, _ string, _ ...string) ([]byte, error) {

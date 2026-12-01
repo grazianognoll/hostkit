@@ -116,6 +116,18 @@ func TestTenantDeployChecksComposeAndProjectOwnership(t *testing.T) {
 		if args[0] == "ps" && args[1] == "-a" {
 			return json.Marshal(workingDir)
 		}
+		bridge := siteNetworkName(isolationTenant, 14, "edge")
+		if args[0] == "network" {
+			switch args[1] {
+			case "ls":
+				return []byte("site-edge-ID"), nil
+			case "inspect":
+				return json.Marshal(siteBridge{ID: "site-edge-ID", Driver: "bridge", Labels: map[string]string{siteNetworkOwner: bridge}})
+			}
+		}
+		if args[0] == "container" && args[1] == "inspect" {
+			return json.Marshal(map[string]any{bridge: struct{}{}})
+		}
 		if args[0] == "compose" && dir == tenant && slices.Equal(args[1:7], []string{"--project-name", "t0000000000000001", "--env-file", os.DevNull, "-f", manifestPath}) {
 			if slices.Contains(args, "ps") {
 				return []byte(`[{"Service":"site-14-web","State":"running"}]`), nil

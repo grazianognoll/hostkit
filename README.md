@@ -17,10 +17,10 @@ See [feature status](FEATURES_MISSING.md) for operator prerequisites and remaini
 
 ## Run locally
 
-From the repository root, run `scripts/gen-env.sh`, set `HOSTKIT_ACME_EMAIL`, and create the shared network once with `docker network create hostkit-edge`. Then run `docker compose up -d --build --wait`. Open `http://localhost:3000` and sign in as `admin` with `HOSTKIT_ADMIN_PASSWORD`. Enroll TOTP and sign in again. The development agent provisions test directories and skips host account, quota and sshd changes.
+From the repository root, run `scripts/gen-env.sh`, set `HOSTKIT_ACME_EMAIL`, and create the shared network once with `docker network create hostkit-edge`. Then run `docker compose up -d --build --wait`. Open `http://localhost:3000` and sign in as `admin` with `HOSTKIT_ADMIN_PASSWORD`. Enroll TOTP and sign in again. The development stack explicitly enables cleartext agent HTTP and unverified database transport. The development agent provisions test directories and skips host account, quota and sshd changes.
 
 Use `make lint`, `make test`, `make test-integration` and `make dev`. Run `make doctor` with the API environment exported, or `docker compose exec backend go run ./backend/cmd/doctor` in the development stack.
 
 ## Production
 
-Use the [Debian/Ubuntu installation guide](docs/INSTALL.md) to set up the root systemd agent, production Compose overlay, ingress, data stores and monitoring. Follow the [upgrade and rollback guide](docs/UPGRADE.md) for version changes.
+Use the [Debian/Ubuntu installation guide](docs/INSTALL.md) to set up the root systemd agent, production Compose overlay, ingress, data stores and monitoring. The production agent channel uses TLS 1.3 mutual authentication and signed responses. The agent verifies customer MySQL and PostgreSQL server identities. Follow the [upgrade and rollback guide](docs/UPGRADE.md) for version changes.

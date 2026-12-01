@@ -26,8 +26,7 @@ services:
             - -c
             - /etc/hostkit/nginx.conf
         networks:
-            - edge
-            - internal
+            - site-42-edge
         volumes:
             - type: bind
               source: ./sites/42/public
@@ -43,7 +42,7 @@ services:
                 create_host_path: false
         labels:
             hostkit.edge: hostkit-edge
-            traefik.docker.network: hostkit-edge
+            traefik.docker.network: hostkit-t0000000000000001-site-42-edge
             traefik.enable: "true"
             traefik.http.middlewares.t0000000000000001-site-42-d0-https.redirectregex.permanent: "true"
             traefik.http.middlewares.t0000000000000001-site-42-d0-https.redirectregex.regex: ^http://(?i:example\.test)\.?(?::[0-9]+)?([/?].*)?$$
@@ -71,8 +70,6 @@ services:
             traefik.http.routers.t0000000000000001-site-42-d1.tls.certresolver: hostkit
             traefik.http.services.t0000000000000001-site-42.loadbalancer.server.port: "8080"
 networks:
-    edge:
-        name: hostkit-edge
+    site-42-edge:
+        name: hostkit-t0000000000000001-site-42-edge
         external: true
-    internal:
-        internal: true

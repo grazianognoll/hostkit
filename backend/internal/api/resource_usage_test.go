@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/agenttest"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/emanuele/hostkit/backend/internal/storage/sqlite"
@@ -31,7 +32,7 @@ func TestTenantQuotaGuardsSiteCreation(t *testing.T) {
 	}
 	var disk atomic.Int64
 	disk.Store(1 << 20)
-	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	agent := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request agentclient.ExecuteRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Tenant != tenant.SystemID ||
 			request.Action != "collect_resource_usage" || r.Header.Get("X-Agent-Signature") == "" {
@@ -127,7 +128,7 @@ func TestResourceJobsResolvePlanAndSitesFromStorage(t *testing.T) {
 	if err := store.Plans().SetOverrides(ctx, 1, repository.LimitOverrides{"max_memory_mb": &maxMemory}); err != nil {
 		t.Fatal(err)
 	}
-	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	agent := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request agentclient.ExecuteRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Tenant != tenant.SystemID {
 			t.Errorf("wrong agent request tenant: %+v %v", request, err)

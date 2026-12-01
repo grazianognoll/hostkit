@@ -29,6 +29,12 @@ docker compose up -d --wait backend frontend traefik docker-api
 
 Verify admin MFA, readiness, a test tenant's site and database access, and backup listing. Check the agent journal and admin health during the first job runs. Resume client writes after verification.
 
+## Move existing sites to dedicated bridges
+
+Plan downtime for this cutover. Create the TLS files and update the host agent and Compose environment as described in the [installation guide](INSTALL.md#2-configure-the-panel-and-start-databases). Pause the worker and record which sites are running. Stop and remove the old website containers from their identified tenant Compose projects, preserving customer files and all data volumes. Check `docker network inspect hostkit-db` for leftover endpoints. Bring the old control stack down without volume removal so that Compose can recreate `hostkit-db` as `172.30.0.0/24`. Resolve any remaining attachments before recreating the bridge.
+
+Start the updated databases and Traefik, replace the agent and backend together, and run doctor. Redeploy the recorded sites to regenerate their manifests and attach the infrastructure endpoints. Start previously stopped sites through the panel when needed so that they also receive new manifests. Check both public routing and application database access before reopening the panel. Existing `172.30.%` MySQL grants cover the new per-site pool. Preserve the control, customer DB and ACME volumes throughout the cutover.
+
 ## Roll back
 
 Keep the old artifacts and the pre-upgrade backups until the new deployment is accepted. Schema changes are forward-only. To roll back after a migration, stop the new API and agent, recover the control database from the verified pre-upgrade copy, and restore matching tenant service data and agent state where new writes or migrations changed them. Restore the matching configuration, keys and previous images and binary. Confirm the old schema head and verify login, tenant mappings and jobs before reopening writes. Account explicitly for writes accepted after the recovery point and reconcile any external changes, such as DNS records or Mailcow state. Keep the original volumes or snapshots available while verifying the recovery.

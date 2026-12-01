@@ -175,6 +175,11 @@ func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate, 
 	if err != nil {
 		return "", err
 	}
+	for _, site := range req.Sites {
+		if err := e.ensureSiteNetworks(ctx, req.Tenant, site); err != nil {
+			return "", err
+		}
+	}
 	if err := atomicWrite(e.files, composePath, content, 0600); err != nil {
 		return "", err
 	}
@@ -451,11 +456,11 @@ func (e *Executor) mysqlExecContext(parent context.Context, sql string) (string,
 		"--no-defaults", "--batch", "--skip-column-names", "--binary-mode", "--skip-force",
 		"--default-character-set=utf8mb4", "--protocol=TCP", "--host=" + host, "--port=" + port, "--user=" + admin,
 	}
-	if ca := os.Getenv("HOSTKIT_MYSQL_ADMIN_CA"); ca != "" {
-		args = append(args, "--ssl-mode=VERIFY_IDENTITY", "--ssl-ca="+ca)
-	} else {
-		args = append(args, "--ssl-mode=REQUIRED")
+	tlsArgs, err := mysqlTLSArgs()
+	if err != nil {
+		return "", err
 	}
+	args = append(args, tlsArgs...)
 	output, err := e.host.run(ctx, "", strings.NewReader(sql), []string{"MYSQL_PWD=" + password}, "mysql", args...)
 	return string(output), err
 }

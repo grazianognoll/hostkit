@@ -21,6 +21,10 @@
 - [ ] Validate panel disaster recovery, customer PostgreSQL import and remote MySQL policy.
 - [ ] Complete acceptance and tag a release.
 
+## Completed security follow-ups
+
+- [x] Isolate generated site bridges and FastCGI, authenticate agent transport, and enforce verified production customer database administration.
+
 ## Open engineering work
 
 - [ ] Temporary PostgreSQL cleanup access, general database credential rotation and table-level PostgreSQL ACL drift.

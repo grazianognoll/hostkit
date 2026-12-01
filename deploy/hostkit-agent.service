@@ -8,6 +8,11 @@ Type=simple
 User=root
 Group=root
 Environment=AGENT_ADDR=127.0.0.1:8081
+Environment=AGENT_TLS_CA=/etc/hostkit/tls/agent/ca.crt
+Environment=AGENT_TLS_CERT=/etc/hostkit/tls/agent/server.crt
+Environment=AGENT_TLS_KEY=/etc/hostkit/tls/agent/server.key
+Environment=HOSTKIT_MYSQL_ADMIN_CA=/etc/hostkit/tls/database/ca.crt
+Environment=HOSTKIT_CUSTOMER_PG_CA=/etc/hostkit/tls/database/ca.crt
 Environment=CLIENTS_ROOT=/srv/clients
 Environment=HOSTKIT_SSHD_TENANTS_DIR=/etc/ssh/hostkit-tenants
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

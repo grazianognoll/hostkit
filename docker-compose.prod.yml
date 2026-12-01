@@ -2,15 +2,26 @@
 services:
   agent:
     profiles: [container-agent]
+    environment:
+      AGENT_ALLOW_INSECURE_HTTP: "0"
+      HOSTKIT_DB_ALLOW_UNVERIFIED_TLS: "0"
   mysql:
     restart: unless-stopped
+    command: ["--skip-name-resolve", "--partial-revokes=OFF", "--require-secure-transport=ON", "--ssl-ca=/etc/hostkit/ca.crt", "--ssl-cert=/etc/hostkit/server.crt", "--ssl-key=/etc/hostkit/server.key"]
+    volumes:
+      - ${HOSTKIT_TLS_DIR:?Set HOSTKIT_TLS_DIR}/database/ca.crt:/etc/hostkit/ca.crt:ro
+      - ${HOSTKIT_TLS_DIR:?Set HOSTKIT_TLS_DIR}/database/mysql.crt:/etc/hostkit/server.crt:ro
+      - ${HOSTKIT_TLS_DIR:?Set HOSTKIT_TLS_DIR}/database/mysql.key:/etc/hostkit/server.key:ro
     environment:
       HOSTKIT_MYSQL_AGENT_HOST: "172.31.250.1"
   postgres:
     restart: unless-stopped
   customer-postgres:
     restart: unless-stopped
+    command: ["postgres", "-c", "hba_file=/etc/hostkit/pg_hba.conf", "-c", "password_encryption=scram-sha-256", "-c", "ssl=on", "-c", "ssl_cert_file=/etc/hostkit/server.crt", "-c", "ssl_key_file=/etc/hostkit/server.key"]
     volumes:
+      - ${HOSTKIT_TLS_DIR:?Set HOSTKIT_TLS_DIR}/database/postgres.crt:/etc/hostkit/server.crt:ro
+      - ${HOSTKIT_TLS_DIR:?Set HOSTKIT_TLS_DIR}/database/postgres.key:/etc/hostkit/server.key:ro
       - ./deploy/customer-postgres/pg_hba.host.conf:/etc/hostkit/pg_hba.conf:ro
 
   backend:
@@ -22,7 +33,11 @@ services:
     command: ["hostkit-api"]
     restart: unless-stopped
     environment:
-      AGENT_URL: "http://172.31.251.1:8081"
+      AGENT_URL: "https://172.31.251.1:8081"
+      AGENT_ALLOW_INSECURE_HTTP: "0"
+      AGENT_TLS_CA: /etc/hostkit/agent-ca.crt
+      AGENT_TLS_CERT: /etc/hostkit/agent-client.crt
+      AGENT_TLS_KEY: /etc/hostkit/agent-client.key
       COOKIE_INSECURE: ""
       AUTH_REQUIRE_ADMIN_MFA: "true"
       AUTH_ALLOW_LEGACY_DEV_SHA256: "0"
@@ -35,7 +50,10 @@ services:
     depends_on: !override
       postgres:
         condition: service_healthy
-    volumes: !reset []
+    volumes: !override
+      - ${HOSTKIT_TLS_DIR:?Set HOSTKIT_TLS_DIR}/agent/ca.crt:/etc/hostkit/agent-ca.crt:ro
+      - ${HOSTKIT_TLS_DIR:?Set HOSTKIT_TLS_DIR}/agent/client.crt:/etc/hostkit/agent-client.crt:ro
+      - ${HOSTKIT_TLS_DIR:?Set HOSTKIT_TLS_DIR}/agent/client.key:/etc/hostkit/agent-client.key:ro
     ports: !reset []
     networks: [default, panel-ingress]
     labels:

@@ -5,13 +5,13 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/agenttest"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/emanuele/hostkit/backend/internal/storage/sqlite"
 	"github.com/emanuele/hostkit/backend/internal/storage/sqlite/migrator"
@@ -34,7 +34,7 @@ func TestReconciliationRecordsRepairsAndKeepsUnexpectedResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	var repaired atomic.Bool
-	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	agent := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request agentclient.ExecuteRequest
 		if json.NewDecoder(r.Body).Decode(&request) != nil || request.Tenant != tenant.SystemID || r.Header.Get("X-Agent-Signature") == "" {
 			t.Error("inventory lacked signed tenant identity")
@@ -239,7 +239,7 @@ func TestExpiredFinalClaimGoesToDeadWithoutDispatch(t *testing.T) {
 	if _, err := db.Exec("UPDATE jobs SET lease_until=datetime('now','-1 minute') WHERE id=?", job.ID); err != nil {
 		t.Fatal(err)
 	}
-	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("dispatched an exhausted job") }))
+	agent := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("dispatched an exhausted job") }))
 	defer agent.Close()
 	worker := NewWorker(store, agentclient.New(agent.URL, "test"), slog.Default(), nil)
 	if err := worker.ProcessOnce(ctx); err != nil {
