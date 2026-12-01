@@ -104,6 +104,24 @@ jobs:
           if [ -f .env ]; then docker compose down -v; fi
           if docker network inspect hostkit-edge >/dev/null 2>&1; then docker network rm hostkit-edge; fi
 
+  standalone-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check standalone profile selection and merged configuration
+        run: scripts/test-compose-pi.sh
+      - name: Build the standalone images for Linux arm64
+        run: |
+          docker buildx build --platform linux/arm64 -f deploy/backend.Dockerfile .
+          docker buildx build --platform linux/arm64 -f deploy/agent-standalone.Dockerfile .
+          docker buildx build --platform linux/arm64 -f deploy/frontend.Dockerfile \
+            --build-arg NEXT_PUBLIC_API_BASE=http://localhost:3000 \
+            --build-arg HOSTKIT_API_UPSTREAM=http://backend:8080 .
+          docker buildx build --platform linux/arm64 deploy/sftp
+          docker buildx build --platform linux/arm64 deploy/mysql
+          docker buildx build --platform linux/arm64 deploy/docker-mailserver
+
   standalone:
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -142,6 +142,37 @@ docker compose -f docker-compose.yml -f docker-compose.standalone.yml up -d --bu
 docker compose -f docker-compose.yml -f docker-compose.standalone.yml exec -T backend hostkit-doctor
 ```
 
+### Raspberry Pi / low-memory
+
+Use a Raspberry Pi 4 with **8 GB RAM**, **64-bit Raspberry Pi OS or Debian**, Docker Engine 28+ and Docker Compose 2.24.4+. Check that `uname -m` reports `aarch64`. A USB 3 SSD is strongly recommended. Put Docker's data root (including named database and restic volumes), tenant files, loop images and mail storage on SSD-backed filesystems. Avoid running MySQL, PostgreSQL, mail, restic or swap on an SD card.
+
+Follow the Compose-only setup above, then put `HOSTKIT_PROFILE=pi` in `.env` and run `make compose-standalone`. The helper applies `docker-compose.pi.yml` and requires a native Linux arm64 Docker Engine. Remove the setting to return to the regular Compose defaults.
+
+| Service | Container memory limit | Database settings |
+| --- | ---: | --- |
+| Control PostgreSQL | 512 MiB | `shared_buffers=128MB`, `work_mem=2MB`, `max_connections=40` |
+| Customer PostgreSQL | 1 GiB | `shared_buffers=256MB`, `work_mem=2MB`, `max_connections=60` |
+| MySQL | 1.5 GiB | 384 MiB InnoDB buffer pool, 16 MiB log buffer, 60 connections, 16 MiB per internal TempTable table, 64 MiB TempTable RAM pool, Performance Schema off |
+
+The database ceilings total 3 GiB. Budget the remaining memory for Linux and Docker, the API, frontend, agent (including restic), SFTP, Traefik and its HAProxy proxy, tenant containers and optional mail. The base stack starts Traefik and HAProxy for tenant ingress. Public panel TLS is enabled separately. Build images before adding workloads and stagger backups, restores and other memory-heavy jobs. Check `docker stats` during peak use. PostgreSQL can allocate `work_mem` multiple times per query, and busy tenants can exhaust connection limits or trigger container OOM kills.
+
+For mail on the Pi, use the separately deployed [Docker Mailserver](EMAIL.md#install-docker-mailserver) and allow extra memory for Postfix, Dovecot and Rspamd. Keep memory-heavy optional scanners disabled unless capacity has been measured. Mailcow is a poor fit alongside HostKit on an 8 GB Pi. It supports arm64 upstream, but its default stack alone calls for 6 GiB RAM plus swap. For HostKit's Mailcow integration, use a separate adequately sized host. [Mailcow system requirements](https://docs.mailcow.email/getstarted/prerequisite-system/)
+
+Compose builds the local images natively on the Pi. To pull the registry services and build the local images explicitly, use the same Compose files and `.env` as the standalone stack.
+
+```bash
+export DOCKER_DEFAULT_PLATFORM=linux/arm64
+export COMPOSE_FILE=docker-compose.yml:docker-compose.standalone.yml:docker-compose.pi.yml
+docker compose pull --ignore-buildable
+docker compose build backend agent frontend sftp mysql
+```
+
+The helper also selects loop, mail and public panel overlays as configured. If using public panel TLS, include its overlay when building the frontend so the public API origin is compiled in. For a direct build check from another arm64 Docker host, use `docker buildx build --platform linux/arm64 -f deploy/agent-standalone.Dockerfile .`. For the separate Docker Mailserver project, unset `COMPOSE_FILE` and keep `DOCKER_DEFAULT_PLATFORM=linux/arm64` before following the mail guide.
+
+The audited image manifests include Linux arm64 and amd64 for `postgres:16`, `mysql:8.4`, `traefik:v3.6`, `haproxy:3.2-alpine`, `docker:cli`, `restic/restic:0.20.0`, `golang:1.25` and its Trixie variant, `node:22` and its Bookworm Slim variant, Debian Trixie Slim (including the SFTP digest), and Docker Mailserver 17.0.0. The nginx, PHP and Node images in the shipped tenant templates also publish both architectures. Use native arm64 images for any additional workloads.
+
+Loop devices are usually available on 64-bit Raspberry Pi OS. Hard tenant disk limits require `SYS_ADMIN`, `/dev/loop-control`, mapped loop devices and shared mount propagation as described below. After boot, run `make doctor` to check the active quota mode and SFTP health.
+
 ### Loop disk limits
 
 `loop` is the default for container mode. Use a dedicated root-owned `HOSTKIT_CLIENTS_ROOT` directory (default `/srv/clients`) on the Docker Engine host. Export the path if calling the mount helper directly. The helper runs `scripts/prepare-standalone-mount.sh` on the Linux Docker host, via root or non-interactive sudo. It creates a bind mount if needed and marks it recursively shared. To prepare it yourself, run `sudo env CLIENTS_ROOT=/srv/clients scripts/prepare-standalone-mount.sh`. Reestablish shared propagation after a host reboot before starting the stack. A dedicated filesystem already mounted at that path can also be made recursively shared.

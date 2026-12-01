@@ -27,3 +27,5 @@ Use `make lint`, `make test`, `make test-integration` and `make dev`. Run `make 
 Use the [Debian/Ubuntu installation guide](docs/INSTALL.md) to set up the root systemd agent, production Compose overlay, ingress, data stores and monitoring. The production agent channel uses TLS 1.3 mutual authentication and signed responses. The agent verifies customer MySQL and PostgreSQL server identities. Follow the [upgrade and rollback guide](docs/UPGRADE.md) for version changes.
 
 For a Docker-only installation with a dedicated SFTP service, use the [Compose-only install](docs/INSTALL.md#compose-only-install). Generate standalone configuration with `scripts/gen-env.sh --standalone`, set `HOSTKIT_ACME_EMAIL` in `.env`, and start the stack with `make compose-standalone`. Run `make doctor` to confirm SFTP health and whether loop limits or measurement are active.
+
+For a Raspberry Pi 4 with 8 GB RAM and a 64-bit OS, enable `HOSTKIT_PROFILE=pi` in `.env` to use the smaller database settings. [Raspberry Pi installation](docs/INSTALL.md#raspberry-pi--low-memory)

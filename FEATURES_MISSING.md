@@ -13,6 +13,7 @@
 - Production installation and upgrade instructions, secret generation, doctor, SQLite/PostgreSQL migration parity and a disposable Compose smoke workflow.
 
 - Compose-only panel, database, agent and OpenSSH SFTP stack with loop-backed ext4 disk limits when the host supports them. The standalone smoke flow exercises SFTP, quota enforcement or panel fallback, and restic recovery.
+- Native Linux arm64 standalone image builds and an opt-in database memory overlay for Raspberry Pi 4 (8 GB). Physical Pi load and loop-quota testing is pending. [Raspberry Pi installation](docs/INSTALL.md#raspberry-pi--low-memory)
 
 ## Requires operator setup and verification
 

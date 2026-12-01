@@ -14,9 +14,30 @@ configured_quota=${HOSTKIT_QUOTA_BACKEND:-$(setting HOSTKIT_QUOTA_BACKEND)}
 configured_clients=${HOSTKIT_CLIENTS_ROOT:-$(setting HOSTKIT_CLIENTS_ROOT)}
 export HOSTKIT_CLIENTS_ROOT=${configured_clients:-/srv/clients}
 
+base=docker-compose.yml:docker-compose.standalone.yml
+case "${HOSTKIT_PROFILE:-$(setting HOSTKIT_PROFILE)}" in
+    "") ;;
+    pi)
+        base=$base:docker-compose.pi.yml
+        if [ "${1:-}" != --print-files ]; then
+            engine=$(docker info --format '{{.OSType}}/{{.Architecture}}')
+            case "$engine" in
+                linux/aarch64|linux/arm64) ;;
+                *) echo "The Pi profile requires a native linux/arm64 Docker Engine (found $engine)." >&2; exit 1 ;;
+            esac
+            if [ "${DOCKER_DEFAULT_PLATFORM:-linux/arm64}" != linux/arm64 ]; then
+                echo 'The Pi profile requires DOCKER_DEFAULT_PLATFORM=linux/arm64 or an unset platform.' >&2
+                exit 1
+            fi
+            export DOCKER_DEFAULT_PLATFORM=linux/arm64
+        fi
+        ;;
+    *) echo 'HOSTKIT_PROFILE must be unset or pi.' >&2; exit 1 ;;
+esac
+
 # Print the Compose file list for CI or an operator that needs subsequent commands.
 compose_files() {
-    files=docker-compose.yml:docker-compose.standalone.yml
+    files=$base
     if [ "${HOSTKIT_STANDALONE_LOOP:-auto}" != auto ] || [ "${configured_quota:-loop}" = measure ]; then
         printf '%s\n' "$files"
         return
@@ -49,7 +70,6 @@ compose_files() {
     printf '%s\n' "$files:deploy/compose.standalone-loop.yml:$nodes"
 }
 
-base=docker-compose.yml:docker-compose.standalone.yml
 if ! COMPOSE_FILE=$(compose_files); then
     echo 'Unable to prepare shared mounts or map loop devices. Starting with measured disk limits.' >&2
     COMPOSE_FILE=$base
