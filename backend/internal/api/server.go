@@ -362,7 +362,7 @@ func (s *Server) routes() *routeMux {
 func (s *Server) Handler() http.Handler {
 	mux := s.routes()
 	handler := s.auditMutations(s.withAPIKey(mux))
-	handler = s.v1HTTP(mux, handler)
+	handler = s.withMCP(s.v1HTTP(mux, handler))
 	if s.operations != nil {
 		handler = s.operations.instrument(mux, handler)
 	}
@@ -3229,6 +3229,9 @@ func (s *Server) audit(ctx context.Context, user *repository.User, action, targe
 				fields = make(map[string]json.RawMessage)
 			}
 			fields["via_api_key"], _ = json.Marshal(info.apiKey)
+			if info.viaMCP {
+				fields["via"] = json.RawMessage(`"mcp"`)
+			}
 			encoded, _ := json.Marshal(fields)
 			entry.Metadata = string(encoded)
 		}

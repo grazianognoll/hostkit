@@ -15,6 +15,7 @@ import (
 type requestAuditKey struct{}
 
 type requestAudit struct {
+	viaMCP        bool
 	id, ip, agent string
 	user          *repository.User
 	tenant        *int64

@@ -95,6 +95,7 @@ func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 			invalid()
 			return
 		}
+		versioned := isV1(r) || r.URL.Path == "/mcp"
 		now := time.Now().UTC()
 		auditUser := user
 		auditUser.TenantID = key.TenantID
@@ -103,7 +104,7 @@ func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 			requestID = w.Header().Get("X-Request-ID")
 		}
 		info := &requestAudit{id: requestID, ip: ip, user: &auditUser, tenant: key.TenantID,
-			apiKey: &repository.AuditAPIKey{ID: key.ID, Prefix: key.Prefix}}
+			viaMCP: r.URL.Path == "/mcp", apiKey: &repository.AuditAPIKey{ID: key.ID, Prefix: key.Prefix}}
 		w.Header().Set("X-Request-ID", info.id)
 		ctx = context.WithValue(ctx, requestAuditKey{}, info)
 		r = r.WithContext(ctx)
@@ -115,7 +116,7 @@ func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 		}
 		if status := key.Status(now); status != "active" {
 			reject(status)
-			if isV1(r) {
+			if versioned {
 				w.Header().Set("WWW-Authenticate", "Bearer")
 				keyError(w, 401, "key_"+status, "API key is "+status)
 				return
@@ -166,7 +167,7 @@ func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 
 		rate := max(1, min(key.RateLimit, s.cfg.APIKeys.MaxRate))
 		allowed, remaining := s.keyLimiter.TakePerMinute(strconv.FormatInt(key.ID, 10), now, rate)
-		if isV1(r) {
+		if versioned {
 			out.Header().Set("X-RateLimit-Limit", strconv.Itoa(rate))
 			out.Header().Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
 			resetSeconds := (60*(rate-remaining) + rate - 1) / rate
@@ -190,7 +191,7 @@ func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 			keyError(out, 403, "key_not_permitted", "API keys cannot access this operation")
 			return
 		}
-		if !slices.Contains(key.Scopes, scope) || !s.keyScopeEntitled(ctx, user, scope) {
+		if scope != keyIdentityScope && (!slices.Contains(key.Scopes, scope) || !s.keyScopeEntitled(ctx, user, scope)) {
 			if isV1(r) {
 				code := "scope_forbidden"
 				if slices.Contains(key.Scopes, scope) {
@@ -231,6 +232,16 @@ func (s *Server) auditKeyRequest(r *http.Request, action, result, metadata strin
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
 	defer cancel()
 	_ = s.audit(ctx, info.user, action, target, result, metadata)
+}
+
+func (s *Server) usableKeyScopes(ctx context.Context, principal Principal) []string {
+	scopes := make([]string, 0, len(principal.APIKey.Scopes))
+	for _, scope := range principal.APIKey.Scopes {
+		if s.keyScopeEntitled(ctx, principal.User, scope) {
+			scopes = append(scopes, scope)
+		}
+	}
+	return scopes
 }
 
 func (s *Server) keyScopeEntitled(ctx context.Context, user repository.User, scope string) bool {

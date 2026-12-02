@@ -20,6 +20,8 @@
 - Compose-only panel, database, agent and OpenSSH SFTP stack with loop-backed ext4 disk limits when the host supports them. The standalone smoke flow exercises SFTP, quota enforcement or panel fallback, and restic recovery.
 - Native Linux arm64 standalone image builds and an opt-in database memory overlay for Raspberry Pi 4 (8 GB). Physical Pi load and loop-quota testing is pending. [Raspberry Pi installation](docs/INSTALL.md#raspberry-pi--low-memory)
 
+- Customer MCP over the panel HTTPS endpoint or stdio, a scriptable Go CLI, and copyable agent configurations in API key settings. Binary deployment upload uses the CLI or API. [Agent setup](docs/AGENTS.md) · [CLI](docs/CLI.md)
+
 ## Requires operator setup and verification
 
 - Systemd installs require the host agent, SSH policy and configured quota filesystem. Compose-only hard limits require loop devices, shared mount propagation and agent mount capabilities. Measurement mode leaves SFTP writes to the filesystem.

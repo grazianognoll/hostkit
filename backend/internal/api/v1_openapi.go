@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"html"
 	"io"
 	"net/http"
@@ -27,7 +28,7 @@ func v1FieldSchema(kind string) v1Schema {
 	case "strings":
 		return v1Schema{"type": "array", "items": v1StringSchema()}
 	case "redirects":
-		return v1Schema{"type": "array", "items": v1Schema{"type": "object", "required": []string{"from", "to", "code"}, "properties": v1Schema{
+		return v1Schema{"type": "array", "items": v1Schema{"type": "object", "required": []string{"from", "to", "code"}, "additionalProperties": false, "properties": v1Schema{
 			"from": v1StringSchema(), "to": v1StringSchema(), "code": v1FieldSchema("integer"),
 		}}}
 	default:
@@ -121,6 +122,21 @@ func v1Operation(route v1Route) v1Schema {
 	operation := v1Schema{"description": route.description, "operationId": strings.ToLower(route.method) + "_" + slug, "x-required-scope": route.scope,
 		"x-destructive": route.destructive, "parameters": params, "responses": responses,
 		"x-error-codes": []string{"invalid_request", "unauthenticated", "key_expired", "key_revoked", "scope_forbidden", "ip_not_allowed", "not_found", "rate_limited", "feature_not_enabled", "tenant_suspended", "unavailable", "internal_error"}}
+	if route.scope == keyIdentityScope {
+		operation["x-customer-key-only"] = true
+		delete(operation, "x-required-scope")
+		operation["x-mcp-excluded"] = "Key metadata is consumed automatically during tool discovery."
+		properties["key"] = v1Schema{"type": "object", "required": []string{"prefix", "scopes", "expires_at"}, "properties": v1Schema{
+			"prefix": v1StringSchema(), "scopes": v1FieldSchema("strings"), "expires_at": v1Schema{"type": []string{"string", "null"}, "format": "date-time"},
+		}}
+	}
+	operation["x-async"] = route.async
+	if route.mcpDestructive {
+		operation["x-mcp-destructive"] = true
+	}
+	if route.artifact {
+		operation["x-mcp-excluded"] = "Binary streaming upload is available through the CLI and API."
+	}
 	if route.method == GET {
 		return operation
 	}
@@ -248,6 +264,14 @@ var v1ResourceFields = map[string]string{
 	"audit_log":              "action:string target:string result:string actor_id:id created_at:timestamp",
 }
 
+func v1Document(routes []v1Route) json.RawMessage {
+	data, err := json.Marshal(v1OpenAPI(routes))
+	if err != nil {
+		panic(err)
+	}
+	return data
+}
+
 func v1OpenAPI(routes []v1Route) v1Schema {
 	paths := v1Schema{}
 	for _, route := range routes {
@@ -264,7 +288,7 @@ func v1OpenAPI(routes []v1Route) v1Schema {
 			continue
 		}
 		paths[strings.TrimPrefix(endpoint.path, v1Base)] = v1Schema{"get": v1Schema{
-			"description": endpoint.description, "security": []any{},
+			"description": endpoint.description, "x-mcp-excluded": "Public API discovery document, available directly over HTTP.", "security": []any{},
 			"responses": v1Schema{"200": v1Schema{"description": endpoint.description, "content": v1Schema{
 				endpoint.contentType: v1Schema{"schema": v1FieldSchema(endpoint.schemaType)},
 			}}},
@@ -317,6 +341,7 @@ func v1LLMs(w http.ResponseWriter, r *http.Request) {
 
 Use the panel HTTPS origin with /api/v1/. Read [OpenAPI](/api/v1/openapi.json).
 Send Authorization: Bearer hk_live_… using a customer API key. Omit cookies.
+MCP clients can connect to /mcp with the same customer credential.
 IDs are JSON strings. Timestamps use RFC 3339. Read data and request_id.
 Lists accept limit (50 by default, up to 200) and the previous next_cursor.
 Read [error codes](/api/v1/errors). Follow the error hint and Retry-After when present.

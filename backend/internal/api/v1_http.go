@@ -56,6 +56,8 @@ func isV1DryRun(ctx context.Context) bool {
 
 func (s *Server) registerV1(mux *routeMux) {
 	routes := s.v1Routes()
+	document := v1Document(routes)
+	s.registerMCP(mux, document)
 	for _, route := range routes {
 		mux.HandleFunc(route.method+" "+v1Base+route.path, func(w http.ResponseWriter, r *http.Request) {
 			s.serveV1(w, r, route)
@@ -64,10 +66,9 @@ func (s *Server) registerV1(mux *routeMux) {
 	for _, endpoint := range v1DiscoveryEndpoints {
 		handler := endpoint.handler
 		if handler == nil {
-			doc := v1OpenAPI(routes)
 			handler = func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "public, max-age=300")
-				writeJSON(w, 200, doc)
+				writeJSON(w, 200, document)
 			}
 		}
 		mux.HandleFunc("GET "+endpoint.path, handler, sessionOnly)

@@ -1,0 +1,50 @@
+# HostKit CLI
+
+From the repository root, run `make cli` and place `bin/hostkit` on your PATH. The client builds with CGO disabled. CI builds it and `hostkit-mcp` for Linux amd64, Linux arm64 and macOS arm64.
+
+Supply `HOSTKIT_API_URL` and `HOSTKIT_API_KEY` securely through your environment for ephemeral use. Run `hostkit login` to validate and persist those settings. Alternatively, pipe a key from a secret manager to `hostkit login --api-url https://panel.example --key-stdin`. The CLI stores its configuration in `~/.config/hostkit/config.json` or under `$XDG_CONFIG_HOME` if set. The file must be a regular file with mode `0600`. HTTPS is required except for loopback development. The CLI rejects `--api-key` and refuses to follow redirects.
+
+```sh
+hostkit whoami
+hostkit sites create docs --runtime static
+hostkit sites list --json
+hostkit sites show 42
+hostkit domains add 42 docs.example.com
+hostkit domains verify 16 --wait
+hostkit deploy 42 --git https://git.example.com/team/docs.git --ref main --wait
+hostkit logs 42 --deployment 91 -f
+hostkit rollback 42 --release 2 --yes --wait
+```
+
+Use numeric resource IDs from the API. `deploy SITE` deploys existing site content. `deploy SITE --tar FILE` streams a gzip-compressed tar archive. Supply `--wait` for up to 60 seconds of inline job waiting. A queued response includes its identifier. Resume with `hostkit jobs wait JOB` using a key with `read` scope. For deployment status with a deploy-only key, use `hostkit api GET /sites/42/deployments/91`.
+
+`logs SITE` reads recent runtime logs. `-f` polls every five seconds. Runtime logs are bounded text snapshots and may overlap between polls. Deployment logs use API event cursors and finish when the deployment ends.
+
+| Area | Commands |
+| --- | --- |
+| Sites | `sites list`, `sites create NAME`, `sites show SITE`, `sites delete SITE --yes` |
+| Environment | `env list SITE`, `env set SITE NAME`, `env unset SITE NAME --yes` |
+| Databases | `db list`, `db create NAME --engine mysql`, `db user NAME --engine mysql`, `db grant DATABASE USER --privilege SELECT` |
+| Mail | `mail domain HOSTNAME`, `mail mailbox DOMAIN LOCAL_PART`, `mail alias SOURCE DESTINATION` |
+| Domains | `domains add SITE HOSTNAME`, `domains verify DOMAIN` |
+| Backups | `backups run`, `backups list`, `backups list --target local`, `backups restore KIND RESOURCE TARGET SNAPSHOT MODE --yes` |
+| Jobs | `jobs wait JOB --timeout 60s` |
+| Raw API | `api METHOD PATH [--data JSON|@FILE|-]` |
+
+Pipe database, mailbox and environment values on stdin. `env set` replaces an existing variable. Use `--create` to add a variable and `--public` if the value may be read back. Backups use `--destination ID` or `--mailbox ID` when required by the [restore mode](BACKUP.md). Review the release or snapshot before confirming a rollback or restore.
+
+The raw API command accepts v1-relative paths beginning with `/`, full `/api/v1/…` paths, and `/llms.txt`. For a request body containing secrets, use `--data -` for stdin or `--data @FILE` with a private file. Raw mutations and destructive commands need `--yes` in scripts. On destructive raw routes also supply the API's own `confirm` query or JSON argument. Writes receive a fresh idempotency key where supported. Before rerunning an interrupted write, check the resource or job first. A new invocation gets a new replay key.
+
+Human mode shows tables or log text. Pass `--json` for compact API envelopes on stdout and JSON errors on stderr. Log follow mode emits one JSON object per response. One-time credentials in API results require secure handling.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Successful response or queued without waiting |
+| 1 | API, transport, or terminal job error |
+| 2 | Invalid usage or missing confirmation |
+| 3 | Missing or rejected credential, scope, or permission |
+| 4 | Resource unavailable to this account |
+| 5 | Rate or quota limit |
+| 6 | The job was still running when the wait ended |
+
+Use `hostkit --help` for flags. Enable completion with `source <(hostkit completion bash)` in Bash or `source <(hostkit completion zsh)` in Zsh. [Customer API](API-V1.md)

@@ -1,0 +1,254 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+type command struct {
+	name, method, path, fields, options string
+	destructive                         bool
+}
+
+var commands = []command{
+	{"login", "", "", "", "api-url key-stdin", false},
+	{"whoami", "", "", "", "", false},
+	{"sites list", "GET", "/sites", "", "limit cursor", false},
+	{"sites create", "POST", "/sites", "name", "runtime", false},
+	{"sites show", "GET", "/sites/{1}", "", "", false},
+	{"sites delete", "DELETE", "/sites/{1}", "", "wait", true},
+	{"deploy", "POST", "/sites/{1}/deploy", "", "git ref tar wait", false},
+	{"logs", "GET", "/sites/{1}/logs", "", "f deployment tail", false},
+	{"rollback", "POST", "/sites/{1}/rollback", "", "release wait", true},
+	{"env set", "PATCH", "/sites/{1}/env/{2}", "", "public create wait", false},
+	{"env unset", "DELETE", "/sites/{1}/env/{2}", "", "wait", true},
+	{"env list", "GET", "/sites/{1}/env", "", "", false},
+	{"db create", "POST", "/databases", "name", "engine wait", false},
+	{"db list", "GET", "/databases", "", "limit cursor", false},
+	{"db user", "POST", "/database-users", "name", "engine wait", false},
+	{"db grant", "POST", "/database-grants", "database_id user_id", "privilege wait", false},
+	{"mail domain", "POST", "/mail-domains", "domain_name", "wait", false},
+	{"mail mailbox", "POST", "/mailboxes", "mailcow_domain_id local_part", "wait", false},
+	{"mail alias", "POST", "/mail/aliases", "source destination", "wait", false},
+	{"domains add", "POST", "/sites/{1}/domains", "hostname", "", false},
+	{"domains verify", "POST", "/domains/{1}/check", "", "wait", false},
+	{"backups run", "POST", "/backups/runs", "", "wait", false},
+	{"backups list", "GET", "/backups/runs", "", "target limit cursor", false},
+	{"backups restore", "POST", "/backups/restores", "kind resource_id target snapshot mode", "destination mailbox wait", true},
+	{"jobs wait", "GET", "/jobs/{1}/wait", "", "timeout", false},
+	{"api", "", "", "METHOD PATH", "data yes", false},
+	{"completion", "", "", "bash|zsh", "", false},
+}
+
+var switches = []string{"json", "yes", "wait", "f", "public", "create", "key-stdin"}
+var resourceID = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
+var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+var gitCommit = regexp.MustCompile(`^[a-fA-F0-9]{40}$`)
+
+func wordsContain(words, word string) bool { return slices.Contains(strings.Fields(words), word) }
+
+func parse(args []string) (command, []string, map[string]string, error) {
+	var positional []string
+	options := map[string]string{}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--":
+			positional = append(positional, args[i+1:]...)
+			i = len(args)
+			continue
+		case !strings.HasPrefix(arg, "-") || arg == "-":
+			positional = append(positional, arg)
+			continue
+		case !strings.HasPrefix(arg, "--") && arg != "-f":
+			return command{}, nil, nil, errors.New("unknown option")
+		}
+		name, value, provided := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if name == "api-key" {
+			return command{}, nil, nil, errors.New("API keys must come from the environment or stdin")
+		}
+		boolean := slices.Contains(switches, name)
+		known := boolean
+		for _, cmd := range commands {
+			known = known || wordsContain(cmd.options, name)
+		}
+		if !known {
+			return command{}, nil, nil, errors.New("unknown option")
+		}
+		if _, exists := options[name]; exists {
+			return command{}, nil, nil, errors.New("duplicate option")
+		}
+		if boolean {
+			if provided {
+				return command{}, nil, nil, errors.New("unexpected option value")
+			}
+			value = "true"
+		} else if !provided {
+			i++
+			if i == len(args) || strings.HasPrefix(args[i], "--") {
+				return command{}, nil, nil, errors.New("missing option value")
+			}
+			value = args[i]
+		}
+		options[name] = value
+	}
+	for _, cmd := range commands {
+		prefix := strings.Fields(cmd.name)
+		if len(positional) < len(prefix) || !slices.Equal(prefix, positional[:len(prefix)]) {
+			continue
+		}
+		for option := range options {
+			if option != "json" && !(option == "yes" && cmd.destructive) && !wordsContain(cmd.options, option) {
+				return command{}, nil, nil, errors.New("option is not valid for this command")
+			}
+		}
+		return cmd, positional[len(prefix):], options, nil
+	}
+	return command{}, nil, nil, errors.New("unknown command")
+}
+
+type operation struct {
+	method, path, archive         string
+	body                          []byte
+	destructive, idempotent, wait bool
+}
+
+func genericOperation(args []string) (operation, error) {
+	var op operation
+	if len(args) != 2 {
+		return op, errors.New("api requires METHOD and PATH")
+	}
+	op.method = strings.ToUpper(args[0])
+	switch op.method {
+	case "GET", "HEAD":
+	case "POST", "PUT", "PATCH", "DELETE":
+		op.destructive = true
+	default:
+		return op, errors.New("unsupported HTTP method")
+	}
+	path := args[1]
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return op, errors.New("invalid API path")
+	}
+	if path != "/llms.txt" && path != "/api/v1" && !strings.HasPrefix(path, "/api/v1/") {
+		path = "/api/v1" + path
+	}
+	op.path = path
+	op.idempotent = op.destructive && !(op.method == "PUT" && strings.HasSuffix(strings.Split(path, "?")[0], "/deploy-webhook"))
+	return op, nil
+}
+
+func (c command) operation(args []string, options map[string]string, readInput func(bool) (string, error)) (operation, error) {
+	if c.name == "api" {
+		return genericOperation(args)
+	}
+	op := operation{method: c.method, path: c.path, destructive: c.destructive, wait: options["wait"] != "" || c.name == "jobs wait"}
+	values := map[string]any{}
+	numPath := 0
+	for index, pattern := range []*regexp.Regexp{resourceID, envName} {
+		placeholder := fmt.Sprintf("{%d}", index+1)
+		if !strings.Contains(op.path, placeholder) {
+			continue
+		}
+		numPath++
+		if len(args) <= index || !pattern.MatchString(args[index]) {
+			return op, errors.New("invalid or missing resource identifier")
+		}
+		op.path = strings.ReplaceAll(op.path, placeholder, args[index])
+	}
+	fields := strings.Fields(c.fields)
+	if len(args) != numPath+len(fields) {
+		return op, errors.New("wrong number of arguments")
+	}
+	for i, field := range fields {
+		values[field] = args[numPath+i]
+	}
+	for option, field := range map[string]string{"runtime": "runtime", "engine": "engine", "privilege": "privilege", "destination": "destination_id", "mailbox": "mailbox_id"} {
+		if value, ok := options[option]; ok {
+			values[field] = value
+		}
+	}
+	query := url.Values{}
+	for _, name := range []string{"limit", "cursor", "tail", "timeout"} {
+		if value, ok := options[name]; ok {
+			query.Set(name, value)
+		}
+	}
+	switch c.name {
+	case "deploy":
+		git, ref, archive := options["git"], options["ref"], options["tar"]
+		if (git != "") != (ref != "") || git != "" && archive != "" {
+			return op, errors.New("use --git and --ref together, or --tar alone")
+		}
+		if git != "" {
+			if !strings.HasPrefix(ref, "refs/") && !gitCommit.MatchString(ref) {
+				ref = "refs/heads/" + ref
+			}
+			op.path = strings.TrimSuffix(op.path, "/deploy") + "/deployments"
+			values["source"] = map[string]string{"type": "git", "url": git, "ref": ref}
+		}
+		if archive != "" {
+			op.method = "PUT"
+			op.path = strings.TrimSuffix(op.path, "/deploy") + "/deployments"
+			op.archive = archive
+		}
+	case "logs":
+		if deployment := options["deployment"]; deployment != "" {
+			if !resourceID.MatchString(deployment) || options["tail"] != "" {
+				return op, errors.New("deployment logs require a numeric ID and do not accept --tail")
+			}
+			op.path = strings.TrimSuffix(op.path, "/logs") + "/deployments/" + deployment + "/logs"
+		}
+	case "rollback":
+		if release, ok := options["release"]; ok {
+			id, err := strconv.ParseInt(release, 10, 64)
+			if err != nil || id <= 0 {
+				return op, errors.New("release must be a positive integer")
+			}
+			values["release"] = id
+		}
+	case "env set":
+		value, err := readInput(true)
+		if err != nil {
+			return op, err
+		}
+		values["value"], values["secret"] = value, options["public"] == ""
+		if options["create"] != "" {
+			op.method = "POST"
+			op.path = strings.TrimSuffix(op.path, "/"+args[1])
+			values["name"] = args[1]
+		}
+	case "db user", "mail mailbox":
+		password, err := readInput(false)
+		if err != nil {
+			return op, err
+		}
+		values["password"] = password
+	case "backups list":
+		if target := options["target"]; target != "" {
+			op.path = "/backups/snapshots"
+			query.Set("target", target)
+		}
+	}
+	if op.destructive && c.name != "rollback" {
+		query.Set("confirm", "true")
+	}
+	if options["wait"] != "" {
+		query.Set("wait", "60s")
+	}
+	if len(query) > 0 {
+		op.path += "?" + query.Encode()
+	}
+	op.path = "/api/v1" + op.path
+	op.idempotent = op.method != "GET"
+	if len(values) > 0 {
+		op.body, _ = json.Marshal(values)
+	}
+	return op, nil
+}
