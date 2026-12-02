@@ -24,6 +24,7 @@ export async function mockApi(page, role) {
   const violations = [];
   const data = structuredClone({ ...customer, ...admin });
   const deletions = [];
+  const files = new Map([["index.html", "aGVsbG8K"]]);
   const keys = structuredClone(keyFixture.items);
   const origin = "http://127.0.0.1:3111";
   const cookie = { name: "hostkit_csrf", value: csrf, url: origin };
@@ -74,8 +75,9 @@ export async function mockApi(page, role) {
     ].includes(key);
     const keyRequest = /^\/api\/(?:me|admin)\/api-keys(?:\/\d+|\/revoke-all)?$/.test(url.pathname);
     const envMutation = method !== "GET" && /^\/api\/me\/sites\/1\/env(?:\/[A-Z0-9_]+)?$/.test(url.pathname);
+    const fileOperation = key === "POST /api/me/sites/1/files";
     const mutation = mutations[key] ?? mutations[template];
-    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || mutation || envMutation || loginFinish || keyRequest)) {
+    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || mutation || fileOperation || envMutation || loginFinish || keyRequest)) {
       unmocked.push(`${key}${url.search}`);
       return send(404, { error: "Unmocked API call" });
     }
@@ -94,6 +96,22 @@ export async function mockApi(page, role) {
       return send(403, { error: "Invalid CSRF token" });
     }
 
+    if (fileOperation) {
+      const input = request.postDataJSON();
+      call.body = input;
+      const { operation, path, data: encoded } = input;
+      if (operation === "list") {
+        const entries = [...files].filter(([name]) => path === "." && !name.includes("/"))
+          .map(([name, value]) => ({ name, directory: value === null, size: value ? Buffer.from(value, "base64").length : 0 }));
+        return send(200, { entries, truncated: false });
+      }
+      if (operation === "read" && files.has(path)) return send(200, { data: files.get(path) });
+      if (operation === "edit" || operation === "upload") files.set(path, encoded);
+      else if (operation === "mkdir") files.set(path, null);
+      else if (operation === "delete" && input.confirm) files.delete(path);
+      else return send(409, { error: "Operation refused" });
+      return send(200, {});
+    }
     if (envMutation) {
       const entries = data["GET /api/me/sites/1/env"].entries;
       const input = method === "DELETE" ? {} : request.postDataJSON();

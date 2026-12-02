@@ -12,6 +12,8 @@ In HostKit, open **Settings → API keys** and create a customer key for one int
 | Manage mail domains, mailboxes or aliases | `mail:write`, plus `read` for inventory and jobs |
 | Run backups or restore reviewed snapshots | `backups:write`, plus `read` to inspect snapshots and jobs |
 
+Use `sites:write` for the `post_sites_id_files` tool. The key grants access to the release 0 webroots of all sites in its tenant. Keep file contents out of tool logs and use `confirm: true` only after reviewing deletions. [File manager](FILES.md)
+
 Deploy credential configuration requires `sites:write`. Some operations also require an enabled plan feature. Every key with a write scope can access all tenant resources covered by that scope. Give agents separate keys and start with the scopes needed for the first workflow. [API key scopes and restrictions](API-KEYS.md)
 
 ## Claude Code

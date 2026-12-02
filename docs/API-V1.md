@@ -126,3 +126,7 @@ hk -X POST -H 'Content-Type: application/json' \
 Use `PUT /sites/{id}/deploy-credential` with `sites:write` to store a write-only HTTPS token or generate/import an SSH deploy key. `GET /sites/{id}/deploy-credential` accepts `deploy` and returns the public key and configuration only. Credential deletion requires `sites:write`.
 
 With `deploy`, `GET /sites/{id}/deploy-webhook` returns webhook configuration, `PUT` enables or rotates the hook with a one-time secret, and `DELETE` disables it. The PUT rejects idempotency keys. The provider posts to the returned `/hooks/deploy/...` path on the HTTPS API origin and authenticates with the configured webhook secret. [Git deployment and webhook setup](DEPLOYS.md)
+
+## Site files
+
+`POST /api/v1/sites/{id}/files` uses `sites:write` for release 0 browsing and file changes. A root listing takes `{"operation":"list","path":"."}` and returns `data.entries` and `data.truncated`. Read and download return base64 in `data.data`. Mutations require a relative path, and deletion also requires `confirm: true`. Requests with an `Idempotency-Key` are rejected for this endpoint. [Complete file operation contract](FILES.md)

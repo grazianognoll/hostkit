@@ -48,3 +48,13 @@ Human mode shows tables or log text. Pass `--json` for compact API envelopes on 
 | 6 | The job was still running when the wait ended |
 
 Use `hostkit --help` for flags. Enable completion with `source <(hostkit completion bash)` in Bash or `source <(hostkit completion zsh)` in Zsh. [Customer API](API-V1.md)
+
+## Site files
+
+Use the generic API command with a key that has `sites:write`. This example lists the release 0 webroot for site 42.
+
+```sh
+hostkit api POST /sites/42/files --data '{"operation":"list","path":"."}' --yes
+```
+
+Supply bodies with file content through `--data -` or `--data @path` to keep them out of command arguments. The generic CLI limits file and stdin JSON to 1 MiB. [File operations and limits](FILES.md)

@@ -141,6 +141,7 @@ func TestV1RouteScopeAndTenantMatrix(t *testing.T) {
 		return path
 	}
 	bodies := map[string]string{
+		"POST " + siteFilesPath:                      `{"operation":"list","path":"."}`,
 		"POST /sites/{id}/deployments":               `{"source":{"type":"git","url":"https://git.example.com/team/repo","ref":"main"}}`,
 		"PUT /sites/{id}/deploy-credential":          `{"kind":"ssh","url":"git@git.example.com:team/repo"}`,
 		"PUT /sites/{id}/deploy-webhook":             `{"provider":"github","url":"https://git.example.com/team/repo","branch":"main"}`,

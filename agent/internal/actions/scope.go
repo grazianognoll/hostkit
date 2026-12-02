@@ -56,7 +56,7 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 	ctx = context.WithValue(ctx, dmsTenantKey{}, tenant)
 
 	lock := &e.operations[crc32.ChecksumIEEE([]byte(tenant))%uint32(len(e.operations))]
-	if action == ActionSiteStatus || action == ActionSiteLogs || action == ActionBackupList || action == ActionBackupUsage {
+	if action == ActionSiteStatus || action == ActionSiteLogs || action == ActionSiteFiles || action == ActionBackupList || action == ActionBackupUsage {
 		if !lock.TryLock() {
 			return "", fmt.Errorf("tenant operation in progress")
 		}
@@ -145,6 +145,9 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		}
 		if action == ActionDeployRelease || action == ActionRollbackRelease {
 			return scoped.deployment(ctx, action, payload)
+		}
+		if action == ActionSiteFiles {
+			return scoped.siteFiles(ctx, tenant, payload)
 		}
 		if action == ActionSiteLogs {
 			return scoped.siteLogs(ctx, payload)

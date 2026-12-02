@@ -90,6 +90,7 @@ func NewRegistry() Registry {
 		ActionSiteApplyRuntime:     scopeFilesystem,
 		ActionSiteApplyEnvironment: scopeFilesystem,
 		ActionSiteDelete:           scopeFilesystem,
+		ActionSiteFiles:            scopeFilesystem,
 		ActionSiteLogs:             scopeFilesystem,
 		ActionSiteStatus:           scopeFilesystem,
 		ActionCPanelCopyWeb:        scopeFilesystem,
