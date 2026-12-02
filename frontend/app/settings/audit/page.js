@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "../../../components/ui/data";
 import { useState, useEffect } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { TableEmpty, TableLoading } from "../../../components/ui/table-status";
@@ -33,7 +34,7 @@ export default function AuditLogPage() {
       <div className="ui-card">
         <button className="ui-button" onClick={loadLogs}>Refresh</button>
         {error && <p className="status-text">{error}</p>}
-        <table className="table" style={{ marginTop: "0.75rem" }}>
+        <Table label="Activity log" style={{ marginTop: "0.75rem" }}>
           <thead>
             <tr>
               <th>Time</th>
@@ -54,7 +55,7 @@ export default function AuditLogPage() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       </div>
     </AppShell>
   );

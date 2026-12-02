@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "../../../components/ui/data";
 import { useEffect, useState } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { BackupPanel, backupBytes, backupDate, backupRequest } from "../../../components/backup-panel";
@@ -28,7 +29,7 @@ export default function AdminBackupsPage() {
       {error && <p role="alert">{error}</p>}
       {overview && !overview.enabled && <p>Tenant backups are disabled.</p>}
       <section className="card">
-        <table className="table">
+        <Table label="Tenant backups">
           <thead><tr><th>Tenant</th><th>Backup health</th><th>Last success</th><th>Repository data</th><th>Latest error</th><th>Action</th></tr></thead>
           <tbody>
             {overview?.tenants.map((item) => (
@@ -40,7 +41,7 @@ export default function AdminBackupsPage() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       </section>
       {tenantID && <><h2>{overview?.tenants.find((tenant) => tenant.tenant_id === tenantID)?.name}</h2><BackupPanel key={tenantID} tenantID={tenantID} /></>}
     </AppShell>

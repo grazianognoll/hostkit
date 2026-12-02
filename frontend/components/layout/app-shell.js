@@ -1,40 +1,121 @@
-import Link from "next/link";
+"use client";
 
-export function AppShell({ title, subtitle, children }) {
-  return (
-    <main className="page-wrap">
-      <div className="page-container">
-        <nav className="top-nav">
-          <Link href="/" className="brand">HostKit</Link>
-          <div className="top-nav__links">
-          <Link href="/settings/profile">Profile</Link>
-          <Link href="/settings/access">Access</Link>
-          <Link href="/settings/password">Password</Link>
-          <Link href="/settings/audit">Activity</Link>
-          <Link href="/sites/domains">Domains</Link>
-          <Link href="/email/forwarding">Forwarding</Link>
-          <Link href="/mail/mailboxes">Mailboxes</Link>
-          <Link href="/mail/domains">Mail Domains</Link>
-          <Link href="/databases">Databases</Link>
-          <Link href="/backups">Backups</Link>
-          <Link href="/billing">My Billing</Link>
-          <Link href="/admin/dashboard">Dashboard</Link>
-          <Link href="/admin/backups">Tenant Backups</Link>
-          <Link href="/admin/jobs">Jobs</Link>
-          <Link href="/admin/health">Operations Health</Link>
-          <Link href="/admin/tenants">Tenants</Link>
-          <Link href="/admin/plans">Plans</Link>
-          <Link href="/admin/billing">Billing</Link>
-          <Link href="/admin/features">Features</Link>
-          <Link href="/admin/agents">Agents</Link>
-        </div>
-      </nav>
-        <header className="hero">
-          <h1>{title}</h1>
-          {subtitle ? <p>{subtitle}</p> : null}
-        </header>
-        {children}
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
+import { useSession } from "../../hooks/use-session";
+import { canOpen, navigationFor } from "../../lib/nav.mjs";
+import { Button, IconButton } from "../ui/button";
+import { Dialog } from "../ui/dialog";
+import { Icon } from "../ui/icons";
+import { PageHeader } from "../ui/data";
+import { Alert, Skeleton } from "../ui/feedback";
+import { Brand } from "./auth-layout";
+import { PageTitle } from "./page-title";
+import { ThemePicker } from "./theme";
+
+function PrimaryNav({ groups, path, onNavigate }) {
+  return <nav aria-label="Primary" className="primary-nav">
+    {groups.map(([group, links]) => <div key={group || "overview"}>
+      {group && group !== links[0][0] && <p>{group}</p>}
+      <ul>{links.map(([label, href, icon]) => {
+        const active = path === href || (href !== "/" && path.startsWith(href + "/"));
+        return <li key={href}><Link href={href} onClick={onNavigate} data-active={active || undefined}
+          aria-current={path === href ? "page" : undefined}><Icon name={icon} />{label}</Link></li>;
+      })}</ul>
+    </div>)}
+  </nav>;
+}
+
+export function SessionGate({ children }) {
+  const path = usePathname();
+  const session = useSession();
+  if (path === "/login" || path === "/auth/reset-password" || path.startsWith("/mfa/")) return children;
+  const { loading, error, user, role, impersonating, refresh } = session;
+  if (loading || error?.status === 401) return <div className="app-frame shell-loading">
+    <aside className="app-sidebar"><Brand /><Skeleton label="Loading navigation" rows={7} /></aside>
+    <header className="app-topbar"><span>HostKit</span><ThemePicker /></header>
+    <main className="app-main"><Skeleton label="Checking your session" rows={4} /></main>
+  </div>;
+  if (error || !user) {
+    if (path === "/billing" && error?.status === 403 && error.message === "account suspended") return children;
+    const enrolling = error?.code === "mfa_enrollment_required";
+    return <AppShell title={enrolling ? "Two-factor setup required" : "Account unavailable"}>
+      <Alert tone={enrolling ? "info" : "danger"}>{error?.message || "Unable to load your account."}</Alert>
+      <div className="ui-actions">
+        {enrolling ? <Link href="/mfa/totp">Continue setup</Link> : <Button onClick={refresh}>Try again</Button>}
+        <Link href="/login">Return to sign in</Link>
       </div>
+    </AppShell>;
+  }
+  if (!canOpen(path, role, impersonating)) return <AppShell title="You don’t have access">
+    <Alert tone="warning">This page is unavailable for your current account.</Alert>
+    <Link href={role === "admin" && !impersonating ? "/admin/dashboard" : "/"}>Go to overview</Link>
+  </AppShell>;
+  return children;
+}
+
+export function AppShell({ title, subtitle, actions, children }) {
+  const path = usePathname();
+  const { role, username, profile, impersonating, logout, stopImpersonation } = useSession();
+  const groups = navigationFor(role, impersonating);
+  const [drawer, setDrawer] = useState(false);
+  const [userMenu, setUserMenu] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [leaveError, setLeaveError] = useState("");
+  useEffect(() => { setDrawer(false); setUserMenu(false); }, [path]);
+  useEffect(() => {
+    const desktop = matchMedia("(min-width: 1024px)");
+    function resize() { if (desktop.matches) setDrawer(false); }
+    desktop.addEventListener("change", resize);
+    return () => desktop.removeEventListener("change", resize);
+  }, []);
+  async function leave(action) {
+    setLeaving(true);
+    setLeaveError("");
+    try { await action(); }
+    catch (error) { setLeaveError(error.message); setLeaving(false); }
+  }
+  const roleName = role === "admin" && !impersonating ? "Administrator" : "Customer";
+  const home = role === "admin" && !impersonating ? "/admin/dashboard" : "/";
+  return <div className="app-frame">
+    <PageTitle title={title} />
+    <a className="skip-link" href="#main">Skip to content</a>
+    <aside className="app-sidebar">
+      <Link href={home}><Brand /></Link>
+      <PrimaryNav groups={groups} path={path} />
+    </aside>
+    <header className="app-topbar">
+      <div className="topbar-start">
+        {!!groups.length && <IconButton className="mobile-menu" icon="menu" label="Open navigation" aria-haspopup="dialog"
+          aria-expanded={drawer} onClick={() => setDrawer(true)} />}
+        <span className="topbar-title">{title}</span>
+      </div>
+      <div className="topbar-actions">
+        <ThemePicker />
+        {username && <Button className="account-trigger" variant="secondary" size="sm" title={username}
+          aria-haspopup="dialog" aria-expanded={userMenu} onClick={() => setUserMenu(true)}>
+          <Icon name="user" size={16} /><span>{username}</span><Icon name="chevron" size={14} />
+        </Button>}
+      </div>
+    </header>
+    <Dialog title="Navigation" open={drawer} onClose={() => setDrawer(false)} className="app-drawer">
+      <PrimaryNav groups={groups} path={path} onNavigate={() => setDrawer(false)} />
+    </Dialog>
+    <Dialog title="Account" open={userMenu} onClose={() => setUserMenu(false)}>
+      <div className="account-details"><strong>{username}</strong><span className="ui-badge tone-neutral">{roleName}</span></div>
+      {leaveError && <Alert tone="danger">{leaveError}</Alert>}
+      <div className="ui-actions"><Link href="/settings/profile" onClick={() => setUserMenu(false)}>Profile</Link>
+        <Button variant="secondary" loading={leaving} onClick={() => leave(logout)}>Sign out</Button></div>
+    </Dialog>
+    <main className="app-main" id="main" tabIndex={-1}>
+      {impersonating && <Alert tone="warning">
+        <div className="ui-actions">Viewing as {profile.tenant_name || username}
+          <Button size="sm" variant="secondary" loading={leaving} onClick={() => leave(stopImpersonation)}>Stop</Button></div>
+        {leaveError && <p>{leaveError}</p>}
+      </Alert>}
+      <PageHeader title={title} description={subtitle} actions={actions} />
+      <div className="app-content">{children}</div>
     </main>
-  );
+  </div>;
 }

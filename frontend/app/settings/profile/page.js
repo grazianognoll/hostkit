@@ -1,6 +1,8 @@
 "use client";
 
+import { Table } from "../../../components/ui/data";
 import { useState, useEffect } from "react";
+import { RecoveryCodes } from "../../../components/ui/recovery-codes";
 import { AppShell } from "../../../components/layout/app-shell";
 
 const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
@@ -36,7 +38,7 @@ export default function ProfilePage() {
       <div className="grid-2">
         <div className="ui-card">
           <h2>Account</h2>
-          <table className="table">
+          <Table label="Account information">
             <tbody>
               <tr><td><strong>Username</strong></td><td>{profile.username}</td></tr>
               <tr><td><strong>Role</strong></td><td><span className="ui-badge">{profile.role}</span></td></tr>
@@ -45,22 +47,22 @@ export default function ProfilePage() {
               {profile.tenant_status && <tr><td><strong>Tenant Status</strong></td><td><span className="ui-badge">{profile.tenant_status}</span></td></tr>}
               {profile.impersonating && <tr><td><strong>Impersonating</strong></td><td><span className="ui-badge ui-badge--danger">Yes</span></td></tr>}
             </tbody>
-          </table>
+          </Table>
         </div>
 
         <div className="ui-card">
           <h2>Security Score</h2>
           <div style={{ textAlign: "center", padding: "1rem 0" }}>
             <span style={{ fontSize: "2.5rem", fontWeight: "bold" }}>{profile.security_score ?? "—"}</span>
-            <span style={{ fontSize: "1.2rem", marginLeft: "0.3rem", opacity: 0.7 }}>/100</span>
+            <span style={{ fontSize: "1.2rem", marginLeft: "0.3rem" }}>/100</span>
             <div>
               <span className={`ui-badge ${(profile.security_grade === "A" || profile.security_grade === "B") ? "" : "ui-badge--danger"}`} style={{ fontSize: "1.1rem" }}>
                 Grade {profile.security_grade || "—"}
               </span>
             </div>
-            <a href="/settings/security" style={{ fontSize: "0.85rem", opacity: 0.7 }}>View detailed checks</a>
+            <a href="/settings/security" style={{ fontSize: "0.85rem" }}>View detailed checks</a>
           </div>
-          <table className="table">
+          <Table label="Security methods">
             <tbody>
               <tr>
                 <td><strong>TOTP (Authenticator App)</strong></td>
@@ -75,7 +77,7 @@ export default function ProfilePage() {
                 <td>{profile.recovery_codes_remaining > 0 ? `${profile.recovery_codes_remaining} remaining` : <span className="ui-badge ui-badge--danger">None — generate new codes</span>}</td>
               </tr>
             </tbody>
-          </table>
+          </Table>
           <div style={{ marginTop: "1rem", display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
             <a href="/settings/password" className="ui-button">Change Password</a>
             <a href="/mfa/totp" className="ui-button">TOTP Setup</a>
@@ -83,6 +85,8 @@ export default function ProfilePage() {
           </div>
         </div>
       </div>
+      {!profile.impersonating && (profile.totp_enabled || profile.passkey_enabled) &&
+        <div className="ui-card"><RecoveryCodes onSaved={loadProfile} /></div>}
     </AppShell>
   );
 }

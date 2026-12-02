@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "../../../components/ui/data";
 import Link from "next/link";
 import { useState, useEffect } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
@@ -65,7 +66,7 @@ export default function AdminTenantsPage() {
         <div className="ui-card">
           <h2>Tenants</h2>
           <button className="ui-button" onClick={loadTenants}>Refresh</button>
-          <table className="table">
+          <Table label="Tenants">
             <thead><tr><th>ID</th><th>Client Name</th><th>Linux User</th><th>Status</th></tr></thead>
             <tbody>
               {loading ? <TableLoading cols={4} /> :
@@ -79,7 +80,7 @@ export default function AdminTenantsPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       </div>
     </AppShell>

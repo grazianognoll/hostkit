@@ -1,104 +1,75 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { AppShell } from "../../../components/layout/app-shell";
+import Link from "next/link";
+import { useState } from "react";
+import { AuthLayout } from "../../../components/layout/auth-layout";
 import { Button } from "../../../components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../../components/ui/card";
-import { TableEmpty, TableLoading } from "../../../components/ui/table-status";
+import { EmptyState, Table } from "../../../components/ui/data";
+import { useConfirm } from "../../../components/ui/dialog";
+import { Alert, Skeleton, useToast } from "../../../components/ui/feedback";
+import { RecoveryCodes } from "../../../components/ui/recovery-codes";
+import { useApi } from "../../../hooks/use-api";
+import { api } from "../../../lib/api";
+import { formatDate } from "../../../lib/format.mjs";
 import { publicKeyForCreate, serializeRegistrationCredential } from "../../../lib/webauthn";
-import { useCsrf } from "../../../hooks/use-csrf";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
 
 export default function PasskeyMfaPage() {
-  const csrfToken = useCsrf();
-  const [result, setResult] = useState("");
-  const [passkeys, setPasskeys] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const passkeys = useApi("/api/auth/mfa/passkeys", { redirectOnUnauthorized: false });
+  const profile = useApi("/api/me/profile", { redirectOnUnauthorized: false });
+  const confirm = useConfirm();
+  const toast = useToast();
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [registered, setRegistered] = useState(false);
 
-  useEffect(() => { loadPasskeys(); }, []);
-
-  async function loadPasskeys() {
-    setLoading(true);
+  async function register() {
+    setBusy("register");
+    setError("");
     try {
-      const res = await fetch(`${API_BASE}/api/auth/mfa/passkeys`, { credentials: "include" });
-      if (!res.ok) return;
-      const data = await res.json();
-      setPasskeys(data.passkeys || []);
-    } catch { /* ignore */ }
-    finally { setLoading(false); }
+      if (!window.PublicKeyCredential) throw new Error("This browser does not support passkeys.");
+      const data = await api("/api/auth/mfa/passkey/register/begin", { method: "POST", redirectOnUnauthorized: false });
+      const credential = await navigator.credentials.create({ publicKey: publicKeyForCreate(data.public_key) });
+      await api("/api/auth/mfa/passkey/register/finish", { method: "POST", redirectOnUnauthorized: false, body: {
+        credential: serializeRegistrationCredential(credential),
+      } });
+      setRegistered(true);
+      toast("Passkey registered.");
+      void passkeys.refresh();
+    } catch (failure) { setError(failure.message); }
+    finally { setBusy(""); }
   }
 
-  async function setupPasskey() {
-    setResult("");
-    if (!window.PublicKeyCredential) { setResult("This browser does not support WebAuthn."); return; }
-
-    const beginResp = await fetch(`${API_BASE}/api/auth/mfa/passkey/register/begin`, {
-      method: "POST", credentials: "include",
-      headers: { "X-CSRF-Token": csrfToken }
-    });
-    const beginPayload = await beginResp.json();
-    if (!beginResp.ok) { setResult(`Begin failed: ${beginPayload.error}`); return; }
-
+  async function revoke(id) {
+    if (!await confirm({ title: "Revoke this passkey?", body: "This passkey will no longer work for signing in.", confirmLabel: "Revoke passkey", danger: true })) return;
+    setBusy(String(id));
+    setError("");
     try {
-      const credential = await navigator.credentials.create({ publicKey: publicKeyForCreate(beginPayload.public_key) });
-      const finishResp = await fetch(`${API_BASE}/api/auth/mfa/passkey/register/finish`, {
-        method: "POST", credentials: "include",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({ credential: serializeRegistrationCredential(credential) })
-      });
-      const finishPayload = await finishResp.json();
-      if (!finishResp.ok) { setResult(`Finish failed: ${finishPayload.error}`); return; }
-      setResult("Passkey registered.");
-      loadPasskeys();
-    } catch (error) { setResult(`WebAuthn error: ${error.message}`); }
+      await api(`/api/auth/mfa/passkeys/${id}`, { method: "DELETE", redirectOnUnauthorized: false });
+      toast("Passkey revoked.");
+      void passkeys.refresh();
+    } catch (failure) { setError(failure.message); }
+    finally { setBusy(""); }
   }
 
-  async function revokePasskey(id) {
-    setResult("");
-    const res = await fetch(`${API_BASE}/api/auth/mfa/passkeys/${id}`, {
-      method: "DELETE", credentials: "include",
-      headers: { "X-CSRF-Token": csrfToken }
-    });
-    const data = await res.json();
-    if (!res.ok) { setResult(`Revoke failed: ${data.error}`); return; }
-    setResult("Passkey revoked.");
-    loadPasskeys();
-  }
-
-  return (
-    <AppShell title="Passkey Setup" subtitle="Register and manage WebAuthn passkeys.">
-      <Card>
-        <CardHeader>
-          <CardTitle>Register Passkey</CardTitle>
-          <CardDescription>Complete the browser passkey ceremony to add a new credential.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Button onClick={setupPasskey}>Register New Passkey</Button>
-          {result && <p className="status-text" style={{ marginTop: "0.8rem" }}>{result}</p>}
-        </CardContent>
-      </Card>
-
-      <Card style={{ marginTop: "1rem" }}>
-        <CardHeader><CardTitle>Registered Passkeys</CardTitle></CardHeader>
-        <CardContent>
-          <table className="table">
-            <thead><tr><th>ID</th><th>Enabled</th><th>Created</th><th /></tr></thead>
-            <tbody>
-              {loading ? <TableLoading cols={4} /> :
-               (passkeys || []).length === 0 ? <TableEmpty cols={4} message="No passkeys registered yet" /> :
-               passkeys.map((pk) => (
-                <tr key={pk.id}>
-                  <td>{pk.id}</td>
-                  <td>{pk.enabled ? "Yes" : "No"}</td>
-                  <td>{pk.created_at ? new Date(pk.created_at).toLocaleDateString() : "—"}</td>
-                  <td><Button variant="danger" onClick={() => revokePasskey(pk.id)}>Revoke</Button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </CardContent>
-      </Card>
-    </AppShell>
-  );
+  const unavailable = passkeys.error || profile.error;
+  const canManage = passkeys.data && profile.data && !profile.data.impersonating;
+  return <AuthLayout title="Passkeys" subtitle="Use your device or security key to verify your identity at sign-in.">
+    {error && <Alert tone="danger">{error}</Alert>}
+    {unavailable && <Alert tone="danger">{unavailable.message}
+      {unavailable.status === 401 && <> <Link href="/login?next=%2Fmfa%2Fpasskey">Sign in</Link></>}
+    </Alert>}
+    {passkeys.loading ? <Skeleton label="Loading passkeys" /> : passkeys.data && <>
+      {canManage && <div><Button loading={busy === "register"} disabled={Boolean(busy)} onClick={register}>Register a passkey</Button></div>}
+      {passkeys.data.passkeys?.length ? <Table caption="Registered passkeys">
+        <thead><tr><th scope="col">ID</th><th scope="col">Status</th><th scope="col">Created</th><th scope="col">Actions</th></tr></thead>
+        <tbody>{passkeys.data.passkeys.map((key) => <tr key={key.id}>
+          <td><code>{key.id}</code></td><td>{key.enabled ? "Enabled" : "Disabled"}</td><td>{formatDate(key.created_at)}</td>
+          <td>{canManage && <Button size="sm" variant="danger" loading={busy === String(key.id)} disabled={Boolean(busy)}
+            onClick={() => revoke(key.id)}>Revoke</Button>}</td>
+        </tr>)}</tbody>
+      </Table> : <EmptyState icon="key" title="No passkeys registered" text="Register a passkey from a device you trust." />}
+    </>}
+    {canManage && (registered || profile.data.totp_enabled || profile.data.passkey_enabled) && <RecoveryCodes />}
+    <p className="auth-footer"><Link href="/settings/profile">Back to profile</Link></p>
+  </AuthLayout>;
 }

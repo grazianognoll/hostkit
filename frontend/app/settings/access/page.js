@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "../../../components/ui/data";
 import { useState, useEffect } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { Button } from "../../../components/ui/button";
@@ -134,7 +135,7 @@ export default function AccessSettingsPage() {
       <Card style={{ marginTop: "1rem" }}>
         <CardHeader><CardTitle>Current Keys</CardTitle></CardHeader>
         <CardContent>
-          <table className="table">
+          <Table label="SSH keys">
             <thead><tr><th>ID</th><th>Label</th><th>Fingerprint</th><th /></tr></thead>
             <tbody>
               {keysLoading ? <TableLoading cols={4} /> :
@@ -148,7 +149,7 @@ export default function AccessSettingsPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
           {status && <p className="status-text" style={{ marginTop: "0.8rem" }}>{status}</p>}
           {job.jobLabel() && <p className="status-text" style={{ marginTop: "0.5rem" }}>{job.jobLabel()}</p>}
         </CardContent>

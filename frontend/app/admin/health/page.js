@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "../../../components/ui/data";
 import { canRequestRecreation, recreationLabel } from "../../../components/drift-recreation.mjs";
 import { useEffect, useState } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
@@ -26,10 +27,10 @@ function Section({ title, children }) {
 function DataTable({ columns, rows, empty }) {
   if (!rows.length) return <p>{empty}</p>;
   return (
-    <table className="table">
+    <Table label="Service health">
       <thead><tr>{columns.map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead>
       <tbody>{rows.map(([key, ...cells]) => <tr key={key}>{cells.map((cell, i) => <td key={columns[i]}>{cell}</td>)}</tr>)}</tbody>
-    </table>
+    </Table>
   );
 }
 

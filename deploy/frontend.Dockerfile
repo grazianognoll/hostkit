@@ -6,6 +6,7 @@ COPY frontend/app ./app
 COPY frontend/components ./components
 COPY frontend/hooks ./hooks
 COPY frontend/lib ./lib
+COPY frontend/styles ./styles
 COPY frontend/next.config.mjs ./
 ARG NEXT_PUBLIC_API_BASE
 ARG HOSTKIT_API_UPSTREAM

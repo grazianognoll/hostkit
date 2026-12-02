@@ -1,16 +1,10 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
+import { readCsrf } from "../lib/api";
 
 export function useCsrf() {
-  const [csrfToken, setCsrfToken] = useState("");
-
-  useEffect(() => {
-    const stored = document.cookie
-      .split("; ")
-      .find((c) => c.startsWith("hostkit_csrf="));
-    if (stored) setCsrfToken(stored.split("=")[1]);
-  }, []);
-
-  return csrfToken;
+  const [csrf, setCsrf] = useState("");
+  useEffect(() => { setCsrf(readCsrf()); }, []);
+  return csrf;
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "../../../components/ui/data";
 import { useState, useEffect } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { TableEmpty, TableLoading } from "../../../components/ui/table-status";
@@ -38,7 +39,7 @@ export default function SecurityScorePage() {
 
       <div className="ui-card" style={{ marginTop: "1rem" }}>
         <h2>Security Checks</h2>
-        <table className="table">
+        <Table label="Security checks">
           <thead><tr><th>Check</th><th>Status</th><th>Detail</th><th>Points</th></tr></thead>
           <tbody>
             {(!data.checks || data.checks.length === 0) ? <TableEmpty cols={4} message="No checks available" /> :
@@ -51,7 +52,7 @@ export default function SecurityScorePage() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       </div>
 
       <div className="ui-card" style={{ marginTop: "1rem" }}>

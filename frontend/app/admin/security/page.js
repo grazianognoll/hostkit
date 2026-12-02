@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "../../../components/ui/data";
 import { useState, useEffect } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { TableEmpty, TableLoading } from "../../../components/ui/table-status";
@@ -40,21 +41,21 @@ export default function AdminSecurityReportPage() {
         </div>
         <div className="ui-card">
           <h2>Grade Distribution</h2>
-          <table className="table">
+          <Table label="Security summary">
             <tbody>
               <tr><td><span className="ui-badge">A</span></td><td>{s.grade_a || 0} tenants</td></tr>
               <tr><td><span className="ui-badge">B</span></td><td>{s.grade_b || 0} tenants</td></tr>
               <tr><td><span className="ui-badge ui-badge--warning">C</span></td><td>{s.grade_c || 0} tenants</td></tr>
               <tr><td><span className="ui-badge ui-badge--danger">D/F</span></td><td>{s.grade_d_f || 0} tenants</td></tr>
             </tbody>
-          </table>
+          </Table>
         </div>
       </div>
 
       <div className="ui-card" style={{ marginTop: "1rem" }}>
         <h2>Per-Tenant Scores</h2>
         <button className="ui-button" onClick={load}>Refresh</button>
-        <table className="table" style={{ marginTop: "0.5rem" }}>
+        <Table label="Tenant security scores" style={{ marginTop: "0.5rem" }}>
           <thead><tr><th>Tenant</th><th>Score</th><th>Grade</th><th>Status</th></tr></thead>
           <tbody>
             {loading ? <TableLoading cols={4} /> :
@@ -68,7 +69,7 @@ export default function AdminSecurityReportPage() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       </div>
     </AppShell>
   );

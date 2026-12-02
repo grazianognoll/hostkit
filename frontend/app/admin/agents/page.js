@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "../../../components/ui/data";
 import { useState, useEffect } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { TableEmpty, TableLoading } from "../../../components/ui/table-status";
@@ -118,7 +119,7 @@ export default function AdminAgentsPage() {
       <div className="ui-card" style={{ marginTop: "1rem" }}>
         <h2>Registered Agents</h2>
         <button className="ui-button" onClick={loadAgents}>Refresh</button>
-        <table className="table" style={{ marginTop: "0.5rem" }}>
+        <Table label="Agents" style={{ marginTop: "0.5rem" }}>
           <thead><tr><th>ID</th><th>Name</th><th>URL</th><th>Status</th><th>Last Seen</th><th /></tr></thead>
           <tbody>
             {loading ? <TableLoading cols={6} /> :
@@ -134,7 +135,7 @@ export default function AdminAgentsPage() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       </div>
     </AppShell>
   );

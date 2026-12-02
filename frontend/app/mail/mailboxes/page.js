@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "../../../components/ui/data";
 import { useState, useEffect } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { TableEmpty, TableLoading } from "../../../components/ui/table-status";
@@ -136,7 +137,7 @@ export default function MailMailboxesPage() {
         <div className="ui-card">
           <h2>Mailboxes</h2>
           <button className="ui-button" onClick={loadMailboxes}>Refresh</button>
-          <table className="table">
+          <Table label="Mailboxes">
             <thead><tr><th>Address</th><th>Name</th><th>Quota</th><th>Status</th><th>Actions</th></tr></thead>
             <tbody>
               {mbLoading ? <TableLoading cols={5} /> :
@@ -163,7 +164,7 @@ export default function MailMailboxesPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       </div>
     </AppShell>
