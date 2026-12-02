@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AuthLayout } from "../../../components/layout/auth-layout";
 import { Button } from "../../../components/ui/button";
 import { Alert } from "../../../components/ui/feedback";
@@ -18,6 +18,14 @@ export default function ResetPasswordPage() {
   const [success, setSuccess] = useState(false);
   const reset = useMutation("/api/auth/reset-password", { redirectOnUnauthorized: false });
 
+  useEffect(() => {
+    const tokenFromLink = new URLSearchParams(window.location.hash.slice(1)).get("token");
+    if (tokenFromLink) {
+      setToken(tokenFromLink);
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    }
+  }, []);
+
   async function submit(event) {
     event.preventDefault();
     const error = passwordError(password, confirmation);
@@ -29,7 +37,7 @@ export default function ResetPasswordPage() {
     } catch { /* The mutation exposes the error for the form. */ }
   }
 
-  return <AuthLayout title="Reset your password" subtitle="Use the reset token provided by your administrator.">
+  return <AuthLayout title="Reset your password" subtitle="Open the link from your email or enter the reset token provided by your administrator.">
     {success ? <Alert tone="success">Your password has been reset. You can sign in with your new password.</Alert> :
       <form onSubmit={submit}>
         {reset.error && <Alert tone="danger">{reset.error.message}</Alert>}

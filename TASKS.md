@@ -7,11 +7,15 @@
 - [x] Session auth, Argon2id, admin MFA, tenant identity and HMAC-signed agent actions.
 - [x] Tenant and administrator API keys with scoped authentication, session-only management, limits, and audit attribution.
 - [x] Tenant provisioning and suspension, SFTP policy, site runtimes and routing, disk quotas and per-tenant aggregate container limits.
+- [x] Release 0 [site file manager](docs/FILES.md) with bounded JSON transfers, webroot browsing, and file editing.
+- [ ] Streamed file transfers, archive creation and extraction, and [managed WordPress installation, updates, and staging](docs/WORDPRESS.md).
 - [x] Managed MySQL and PostgreSQL, quota enforcement, and opt-in remote MySQL.
 - [x] Optional Roundcube for Docker Mailserver, Mailcow SOGo links, and webmail diagnostics.
 - [x] Mailcow and Docker Mailserver lifecycle, managed aliases and manual or Cloudflare DNS.
 - [x] Control-plane follow-ups for tenant webhooks, credential revocation, impersonation, MFA rate limits, DNS ownership expiry and Mailcow deletion.
 - [x] Tenant restic backup, asset-level restore, history and retention, database staging and resumable mailbox import.
+- [x] Customer notification email, self-service account recovery, preferences and delivery history. [Configuration](docs/NOTIFICATIONS.md)
+- [x] Tenant and site cron jobs, isolated PHP and Node execution, latest run output, automation surfaces and opt-in disabled cPanel restore. [Cron jobs](docs/CRON.md)
 - [x] Leased jobs, audit, tenant drift, Prometheus metrics, readiness and alerts.
 - [x] Plans, tenant overrides, usage summaries and signed billing webhook outbox.
 - [x] Admin plans, tenant details, billing usage and delivery retry.

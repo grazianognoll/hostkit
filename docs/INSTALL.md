@@ -41,6 +41,19 @@ From the checkout run `scripts/gen-env.sh`. It creates a new mode-0600 `.env` wi
 | `HOSTKIT_MAIL_HOST` | API, agent, doctor, DMS Compose | Mail server DNS hostname. Mailcow webmail uses this host and the `/SOGo` path. |
 | `HOSTKIT_WEBMAIL_HOST` | API, agent, doctor, DMS Compose | Optional, unset by default. Sets the TLS hostname for the DMS Roundcube overlay and advertises the URL. |
 
+### Optional customer notification SMTP
+
+| Backend variable | Value |
+| --- | --- |
+| `HOSTKIT_SMTP_HOST`, `HOSTKIT_SMTP_PORT` | Mail submission host and port `587` or `465`. Empty host disables submission. |
+| `HOSTKIT_SMTP_USERNAME`, `HOSTKIT_SMTP_FROM` | Dedicated system mailbox login and authorized From address. |
+| `HOSTKIT_SMTP_PASSWORD`, `HOSTKIT_SMTP_PASSWORD_FILE` | Use one password source. Mount a file read-only in the backend when using the file option. |
+| `HOSTKIT_PUBLIC_URL` | HTTPS origin customers use to reach the panel. |
+| `HOSTKIT_NOTIFICATION_PRODUCT`, `HOSTKIT_NOTIFICATION_LOGO_URL`, `HOSTKIT_NOTIFICATION_SUPPORT` | Optional product, HTTPS logo, and support email. |
+| `HOSTKIT_SECRET_KEY` | Keep the existing stable key for queued links and job secrets. |
+
+Send a test and assign verified contact addresses before enabling emailed account setup. [Customer notification configuration](NOTIFICATIONS.md)
+
 The overlay uses `172.30.0.0/24` for database infrastructure, `172.30.128.0/17` for site database bridges, `172.31.250.0/24`, `172.31.251.0/24`, and `172.31.252.0/24`. Check them against Docker, LAN and VPN networks before boot. If you change subnets, update the service endpoints, MySQL source and tenant host patterns, PostgreSQL HBA, agent bind address, and proxy allowlist together. The database services have no published ports. The agent connects from the host to the two dedicated customer database addresses on the Docker bridges.
 
 ```sh

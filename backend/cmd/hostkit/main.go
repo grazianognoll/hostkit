@@ -66,7 +66,7 @@ func (c cli) usage() {
 	for _, line := range lines {
 		fmt.Fprintln(c.out, "  "+line)
 	}
-	fmt.Fprintln(c.out, "Use stdin for environment values and database or mailbox passwords.")
+	fmt.Fprintln(c.out, "Use stdin for cron commands, environment values, and database or mailbox passwords.")
 }
 
 func (c cli) run(ctx context.Context, args []string) int {

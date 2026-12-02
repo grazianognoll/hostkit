@@ -19,6 +19,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/agenttest"
 	"github.com/emanuele/hostkit/backend/internal/billing"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
+	"github.com/emanuele/hostkit/backend/internal/notify"
 	"github.com/emanuele/hostkit/backend/internal/storage/postgres"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/emanuele/hostkit/backend/internal/storage/sqlite"
@@ -201,7 +202,10 @@ func testStripeCheckoutAndLifecycle(t *testing.T, db *sql.DB, store repository.S
 		Client:       stripe.NewClient("stripe-sdk-test-placeholder", stripe.WithBackends(&stripe.Backends{API: stripeBackend})),
 		StripeConfig: billing.StripeConfig{WebhookSecret: testStripeSecret, SuccessURL: "https://panel.example/billing", CancelURL: "https://panel.example/billing", Grace: 7 * 24 * time.Hour},
 	}
-	s := NewServer(store, Config{Stripe: config, DisableAdminMFA: true})
+	notifications, _ := configureTestNotifications(t, keyFixture{store: store}, true)
+	updateTestContact(t, keyFixture{store: store}, sessions["owned"].UserID, "owner@example.test")
+	updateTestContact(t, keyFixture{store: store}, sessions["foreign"].UserID, "foreign@example.test")
+	s := NewServer(store, Config{Stripe: config, DisableAdminMFA: true, Notifications: notifications})
 	h := s.Handler()
 	nextRequest := func(want string) {
 		t.Helper()
@@ -280,7 +284,7 @@ func testStripeCheckoutAndLifecycle(t *testing.T, db *sql.DB, store repository.S
    "items":{"data":[{"price":%q,"quantity":1,"current_period_end":2000000000}],"has_more":false}}`, customer, status, key, price)
 	}
 	subObject := `{"id":"sub_Owned","customer":"cus_Owned"}`
-	invoiceObject := `{"customer":"cus_Owned","parent":{"subscription_details":{"subscription":"sub_Owned"}}}`
+	invoiceObject := `{"id":"in_Owned","hosted_invoice_url":"https://invoice.stripe.com/i/test_link","customer":"cus_Owned","parent":{"subscription_details":{"subscription":"sub_Owned"}}}`
 	assigned := func(tenantID, planID int64) {
 		t.Helper()
 		plan, err := store.Plans().ForTenant(ctx, tenantID)
@@ -356,6 +360,7 @@ func testStripeCheckoutAndLifecycle(t *testing.T, db *sql.DB, store repository.S
 	}))
 	t.Cleanup(agent.Close)
 	worker := jobs.NewWorker(store, agentclient.New(agent.URL, "token"), slog.Default(), nil)
+	worker.ConfigureNotifications(notifications)
 	transition := func(want bool) {
 		t.Helper()
 		if err := worker.ProcessOnce(ctx); err != nil {
@@ -380,6 +385,10 @@ func testStripeCheckoutAndLifecycle(t *testing.T, db *sql.DB, store repository.S
 	event("evt_paid", "invoice.paid", invoiceObject, http.StatusNoContent)
 	nextRequest("subscription")
 	transition(false)
+	event("evt_paid", "invoice.paid", invoiceObject, http.StatusNoContent)
+	stripeReply <- subJSON("cus_Owned", "active", "price_Plus", "")
+	event("evt_paid_again", "invoice.paid", invoiceObject, http.StatusNoContent)
+	nextRequest("subscription")
 
 	adminStatus := fmt.Sprintf(`{"tenant_id":%d,"status":"suspended"}`, owned.ID)
 	call("admin", http.MethodPost, "/api/admin/tenants/status", adminStatus, http.StatusAccepted)
@@ -399,6 +408,22 @@ func testStripeCheckoutAndLifecycle(t *testing.T, db *sql.DB, store repository.S
 	}
 	assigned(owned.ID, basic.ID)
 	assigned(foreign.ID, 1)
+	deliveries, err := store.Notifications().Recent(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, delivery := range deliveries {
+		if delivery.Recipient != "owner@example.test" || delivery.Status != "pending" {
+			t.Fatalf("unexpected delivery %+v", delivery)
+		}
+		counts[delivery.Template]++
+	}
+	for template, want := range map[string]int{notify.InvoicePaid: 1, notify.PaymentFailed: 2, notify.BillingGrace: 1, notify.Suspended: 2, notify.Restored: 1} {
+		if got := counts[template]; got != want {
+			t.Errorf("%s deliveries: %d, want %d", template, got, want)
+		}
+	}
 	var deduped, confirmed int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM stripe_events WHERE id='evt_checkout'`).Scan(&deduped); err != nil || deduped != 1 {
 		t.Fatalf("checkout dedupe = %d %v", deduped, err)

@@ -214,13 +214,21 @@ func (s *Server) serveV1(w http.ResponseWriter, r *http.Request, route v1Route) 
 
 	var body []byte
 	if r.Method != GET {
-		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, s.cfg.MaxBodyBytes))
+		limit := s.cfg.MaxBodyBytes
+		if route.path == siteFilesPath {
+			limit = siteFilesBodyBytes
+		}
+		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		if err != nil {
 			writeV1Error(w, 400, "invalid_request", nil)
 			return
 		}
 	}
 
+	if route.path == siteFilesPath && r.Header.Get("Idempotency-Key") != "" {
+		writeV1Error(w, 400, "invalid_request", map[string]any{"param": "Idempotency-Key"})
+		return
+	}
 	complete, ok := s.v1Reserve(w, r, tenantID, p.APIKey.ID, body)
 	if !ok {
 		return
@@ -288,7 +296,7 @@ func v1CheckQuery(w http.ResponseWriter, r *http.Request, route v1Route) bool {
 		case "timeout":
 			allowed = route.path == "/jobs/{id}/wait"
 		case "wait":
-			allowed = r.Method != GET
+			allowed = r.Method != GET && route.object != "cron_job"
 		case "confirm":
 			allowed = route.destructive
 		case "dry_run":

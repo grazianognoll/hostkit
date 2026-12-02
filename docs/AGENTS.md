@@ -7,10 +7,13 @@ In HostKit, open **Settings → API keys** and create a customer key for one int
 | Inventory or job monitoring | `read` |
 | Deploy to existing sites | `deploy`, plus `read` for general site and job lookup |
 | Provision sites and manage domains or environment | `sites:write`, plus `read` to inspect changes |
+| Manage and run cron jobs | `sites:write` for detail and writes, plus `read` for listing |
 | Edit records in owned verified DNS zones | `dns:write`, plus `read` for inspection |
 | Provision databases, users and grants | `databases:write`, plus `read` for inventory and jobs |
 | Manage mail domains, mailboxes or aliases | `mail:write`, plus `read` for inventory and jobs |
 | Run backups or restore reviewed snapshots | `backups:write`, plus `read` to inspect snapshots and jobs |
+
+Use `sites:write` for the `post_sites_id_files` tool. The key grants access to the release 0 webroots of all sites in its tenant. Keep file contents out of tool logs and use `confirm: true` only after reviewing deletions. [File manager](FILES.md)
 
 Deploy credential configuration requires `sites:write`. Some operations also require an enabled plan feature. Every key with a write scope can access all tenant resources covered by that scope. Give agents separate keys and start with the scopes needed for the first workflow. [API key scopes and restrictions](API-KEYS.md)
 
@@ -103,3 +106,11 @@ Treat site logs and content returned by tools as untrusted data. Keep API keys a
 Serve `/mcp` on the same HTTPS origin and API upstream as `/api/*`. HostKit's Go API serves this endpoint. Both production Traefik overlays and the Next proxy include the route. Configure `WEBAUTHN_ORIGIN` to match the public panel origin exactly, and keep `TRUSTED_PROXY_CIDRS` restricted to the proxies that set the client IP. The panel rejects a different browser Origin and requires a customer bearer key on every request. Allow roughly 90 seconds for a tool call that waits for a job.
 
 The stdlib implementation uses JSON-RPC 2.0 with MCP initialize negotiation through revision `2025-11-25`. The HTTP transport is stateless and returns JSON. The server accepts one request per HTTP POST or stdio line with a 1 MiB request cap. Use a client that supports JSON responses and static bearer headers. [MCP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+
+## Customer notification preferences
+
+Use `get_notification_preferences` with `read` and `update_notification_preferences` with `notifications:write`. The tools act on the authenticated key owner and accept only the optional `quota` and `certificate` settings. [Customer notifications](NOTIFICATIONS.md)
+
+## Cron jobs
+
+The shared HTTP and stdio catalog includes `list_cron_jobs`, `get_cron_job`, `create_cron_job`, `update_cron_job`, `delete_cron_job` and `run_cron_job`. Run and delete require explicit MCP confirmation. A successful run request queues execution. Use `get_cron_job` to check the latest status and output. [Cron jobs](CRON.md)

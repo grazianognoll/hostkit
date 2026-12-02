@@ -74,7 +74,7 @@ func TestV1RouteScopeAndTenantMatrix(t *testing.T) {
 	v1TestFeatures(t, f, tenant)
 	allowed := map[string]string{}
 	missing := map[string]string{}
-	scopes := []string{apikeys.Read, apikeys.SitesWrite, apikeys.Deploy, apikeys.DatabasesWrite, apikeys.MailWrite, apikeys.DNSWrite, apikeys.BackupsWrite, apikeys.BillingRead}
+	scopes := []string{apikeys.Read, apikeys.SitesWrite, apikeys.Deploy, apikeys.DatabasesWrite, apikeys.MailWrite, apikeys.DNSWrite, apikeys.BackupsWrite, apikeys.BillingRead, apikeys.NotificationsWrite}
 	for _, scope := range scopes {
 		_, allowed[scope] = f.issue(t, f.user, f.session, []string{scope}, 300, nil)
 		unrelated := apikeys.Read
@@ -141,6 +141,8 @@ func TestV1RouteScopeAndTenantMatrix(t *testing.T) {
 		return path
 	}
 	bodies := map[string]string{
+		"POST " + siteFilesPath:                      `{"operation":"list","path":"."}`,
+		"PATCH /notifications/preferences":           `{"quota":false}`,
 		"POST /sites/{id}/deployments":               `{"source":{"type":"git","url":"https://git.example.com/team/repo","ref":"main"}}`,
 		"PUT /sites/{id}/deploy-credential":          `{"kind":"ssh","url":"git@git.example.com:team/repo"}`,
 		"PUT /sites/{id}/deploy-webhook":             `{"provider":"github","url":"https://git.example.com/team/repo","branch":"main"}`,

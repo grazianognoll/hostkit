@@ -98,7 +98,7 @@ func scanResetToken(row *sql.Row) (PasswordResetToken, error) {
 }
 
 func (r SQLResetTokens) Create(ctx context.Context, token PasswordResetToken) (PasswordResetToken, error) {
-	return scanResetToken(r.DB.QueryRowContext(ctx, `INSERT INTO password_reset_tokens (user_id,token,expires_at)
+	return scanResetToken(DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `INSERT INTO password_reset_tokens (user_id,token,expires_at)
 		VALUES ($1,$2,$3) RETURNING id,user_id,expires_at,used,created_at`, token.UserID, TokenDigest(token.Token), token.ExpiresAt.UTC()))
 }
 

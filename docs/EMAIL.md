@@ -104,3 +104,7 @@ Roundcube publishes no host ports. Traefik terminates HTTPS, redirects HTTP, app
 Back up the `webmail-db` and `webmail-keys` Compose volumes together using protected operator storage. Stop Roundcube before taking a filesystem-level copy of SQLite and preserve ownership and modes on restore. First startup generates the session encryption key in `webmail-keys`. Restrict access to the backups because they contain private account metadata and session material. Continue to back up DMS Maildirs, configuration and state separately.
 
 Per-customer aliases such as `webmail.customer.example` are future work. They require a verified hostname, a certificate and routing lifecycle, and safe creation and removal of a HostKit-managed Cloudflare CNAME.
+
+## Panel customer notifications
+
+Use a dedicated system mailbox on either supported mail stack and configure its SMTP submission host in the panel API. Publish SPF, DKIM, and DMARC for that sender domain and verify delivery with an external test inbox. [System mailbox and SMTP setup](NOTIFICATIONS.md)

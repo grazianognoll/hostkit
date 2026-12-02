@@ -1,0 +1,10 @@
+{{.Product}}
+
+{{.Subject}}
+
+{{.Body}}
+{{if .Link}}
+{{.Action}}: {{.Link}}
+{{end}}{{if .Support}}
+Support: {{.Support}}
+{{end}}

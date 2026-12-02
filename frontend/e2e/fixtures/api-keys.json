@@ -4,7 +4,7 @@
     "max_rate_per_minute": 300,
     "allow_non_expiring": false
   },
-  "customerScopes": ["read", "sites:write", "deploy", "databases:write", "mail:write", "dns:write", "backups:write", "billing:read"],
+  "customerScopes": ["read", "sites:write", "deploy", "databases:write", "mail:write", "dns:write", "backups:write", "billing:read", "notifications:write"],
   "adminScopes": ["admin:read", "admin:write"],
   "items": [
     {

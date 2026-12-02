@@ -22,6 +22,7 @@ The panel provides self-service tools for clients and management/provisioning to
 - Self-hosted email forwarding management
 - Audit logs with 30-day retention
 - Job-based execution for infrastructure mutations
+- Synchronous signed agent operations for the [release 0 file manager](docs/FILES.md), using tenant credentials and filesystem quota enforcement for new allocations
 
 ### Out of Scope (v1)
 
@@ -94,6 +95,7 @@ All mutating infrastructure actions must execute as async jobs through the agent
   - Show DNS instructions and current verification checks
   - Verify ownership using DNS TXT or an administrator override. Only verified, active bindings receive proxy routes and ACME certificate requests.
   - Check public DNS pointing separately and configure HTTPS, canonical hostname, and path redirects.
+- Schedule tenant-wide and per-site cron jobs using leased worker ticks, plan quotas, and signed agent dispatch to a bounded nonroot PHP or Node runtime. The panel, API v1, CLI and MCP manage schedules and report the latest result. [Cron jobs](docs/CRON.md)
 - Deploy site archives and Git revisions through API v1 with tenant scope, isolated offline build presets, atomic release selection and rollback. The Deployments tab manages Git releases, repository credentials, and push webhook setup. Git requires an opted-in systemd agent. [Site deployments](docs/DEPLOYS.md)
 - Deploy, start, stop, and delete tenant-owned static Nginx, PHP-FPM, or Node.js 22 sites. Confirm panel deployment state from agent operations and show live container status.
 - Manage email forwarding rules for owned domains
@@ -265,3 +267,7 @@ Administrators can upload or pull cPanel full backups, review saved plans, and c
 Customer API keys authorize explicitly scoped resource operations under `/api/v1/`. The router and OpenAPI document share the same operation metadata. Mutations support idempotency, selected creation previews and explicit confirmation for destructive operations. Queue-backed operations expose tenant-scoped job status. See [Customer API v1](docs/API-V1.md) for the contract and operator setup. The API queues site configuration and restart operations, bounds Docker logs, writes verified-zone DNS records, manages mail aliases and password resets, and previews restore destinations. Site variables are stored in tenant- and site-bound encrypted envelopes.
 
 The panel exposes a stateless bearer-authenticated MCP endpoint at `/mcp`. It derives tools from the same OpenAPI document as API v1 and enforces the credential's effective scopes before executing the registered operation. MCP requires confirmation for destructive tools, records HTTP calls in the audit log, and supports bounded inline waits. The Go stdio bridge and customer CLI use the HTTPS v1 API. See [Agent setup](docs/AGENTS.md) and [CLI](docs/CLI.md).
+
+## Customer notification email
+
+The panel sends multipart notification email through authenticated TLS SMTP. An idempotent, leased outbox stores templates and parameters and encrypts sensitive links before persistence. Clients manage quota and certificate email preferences. An administrator assigns trusted account email addresses and monitors delivery. A public, rate-limited reset request queues a one-time password link without revealing account existence. Redemption atomically revokes sessions and maintains MFA policy. [Notification behavior and configuration](docs/NOTIFICATIONS.md)

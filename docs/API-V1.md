@@ -32,6 +32,18 @@ Add `?wait=30s` to a mutation to wait inline for a queued job using that mutatio
 
 The usage response includes measured disk and container counts when available, plus plan CPU and memory budgets. Current and remaining CPU or memory are null because the panel does not collect those measurements.
 
+## Cron jobs
+
+| Operation | Scope |
+| --- | --- |
+| `GET /cron` | `read` |
+| `POST /cron`, `GET /cron/{id}`, `PATCH /cron/{id}` | `sites:write` |
+| `DELETE /cron/{id}`, `POST /cron/{id}/run` | `sites:write` |
+
+Create with `schedule` and `command`. Optionally supply `site_id` (a string), `timezone` (default `UTC`), `timeout_seconds` (default 60) or `enabled` (default true). Patch the fields you want to change. Set `tenant_wide: true` on a patch to remove a site binding. List and mutation responses omit private command text and output. Read the individual resource to retrieve them.
+
+Delete requires `confirm=true`. The run endpoint returns 202 and the cron resource, with no general worker job ID or inline wait. Poll the cron resource for `requested_at` and the latest `last_status`, `last_run_at`, `last_exit_code` and `last_output`. Reuse the same idempotency key when retrying a run request. [Scheduling and runtime details](CRON.md)
+
 ## Examples
 
 Set `PANEL` to the panel's HTTPS origin. Load `HOSTKIT_API_KEY` through your secret manager. This shell function passes the credential to curl on stdin.
@@ -126,3 +138,11 @@ hk -X POST -H 'Content-Type: application/json' \
 Use `PUT /sites/{id}/deploy-credential` with `sites:write` to store a write-only HTTPS token or generate/import an SSH deploy key. `GET /sites/{id}/deploy-credential` accepts `deploy` and returns the public key and configuration only. Credential deletion requires `sites:write`.
 
 With `deploy`, `GET /sites/{id}/deploy-webhook` returns webhook configuration, `PUT` enables or rotates the hook with a one-time secret, and `DELETE` disables it. The PUT rejects idempotency keys. The provider posts to the returned `/hooks/deploy/...` path on the HTTPS API origin and authenticates with the configured webhook secret. [Git deployment and webhook setup](DEPLOYS.md)
+
+## Site files
+
+`POST /api/v1/sites/{id}/files` uses `sites:write` for release 0 browsing and file changes. A root listing takes `{"operation":"list","path":"."}` and returns `data.entries` and `data.truncated`. Read and download return base64 in `data.data`. Mutations require a relative path, and deletion also requires `confirm: true`. Requests with an `Idempotency-Key` are rejected for this endpoint. [Complete file operation contract](FILES.md)
+
+## Customer notification preferences
+
+`GET /api/v1/notifications/preferences` requires `read`. `PATCH /api/v1/notifications/preferences` requires `notifications:write` and accepts at least one of `quota` and `certificate` as Boolean fields. The authenticated key owner determines whose preferences are used. [Customer notifications](NOTIFICATIONS.md)

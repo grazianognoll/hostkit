@@ -19,6 +19,14 @@ type command struct {
 var commands = []command{
 	{"login", "", "", "", "api-url key-stdin", false},
 	{"whoami", "", "", "", "", false},
+	{"notifications get", "GET", "/notifications/preferences", "", "", false},
+	{"notifications set", "PATCH", "/notifications/preferences", "", "quota certificate", false},
+	{"cron list", "GET", "/cron", "", "limit cursor", false},
+	{"cron show", "GET", "/cron/{1}", "", "", false},
+	{"cron create", "POST", "/cron", "schedule", "site timezone timeout-seconds enabled", false},
+	{"cron update", "PATCH", "/cron/{1}", "", "schedule command-stdin site tenant-wide timezone timeout-seconds enabled", false},
+	{"cron delete", "DELETE", "/cron/{1}", "", "", true},
+	{"cron run", "POST", "/cron/{1}/run", "", "", false},
 	{"sites list", "GET", "/sites", "", "limit cursor", false},
 	{"sites create", "POST", "/sites", "name", "runtime", false},
 	{"sites show", "GET", "/sites/{1}", "", "", false},
@@ -47,7 +55,8 @@ var commands = []command{
 	{"completion", "", "", "bash|zsh", "", false},
 }
 
-var switches = []string{"json", "yes", "wait", "f", "public", "create", "key-stdin"}
+var switches = []string{"json", "yes", "wait", "f", "public", "create", "key-stdin", "command-stdin", "tenant-wide"}
+var fileRoute = regexp.MustCompile(`^/api/v1/sites/[1-9][0-9]{0,18}/files$`)
 var resourceID = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
 var gitCommit = regexp.MustCompile(`^[a-fA-F0-9]{40}$`)
@@ -141,7 +150,9 @@ func genericOperation(args []string) (operation, error) {
 		path = "/api/v1" + path
 	}
 	op.path = path
-	op.idempotent = op.destructive && !(op.method == "PUT" && strings.HasSuffix(strings.Split(path, "?")[0], "/deploy-webhook"))
+	endpoint, _, _ := strings.Cut(path, "?")
+	op.idempotent = op.destructive && !fileRoute.MatchString(endpoint) &&
+		!(op.method == "PUT" && strings.HasSuffix(endpoint, "/deploy-webhook"))
 	return op, nil
 }
 
@@ -182,6 +193,44 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		}
 	}
 	switch c.name {
+	case "cron create", "cron update":
+		if c.name == "cron create" || options["command-stdin"] != "" {
+			text, err := readInput(false)
+			if err != nil {
+				return op, err
+			}
+			values["command"] = text
+		}
+		for _, name := range []string{"schedule", "timezone"} {
+			if value, ok := options[name]; ok {
+				values[name] = value
+			}
+		}
+		if site, ok := options["site"]; ok {
+			if !resourceID.MatchString(site) || options["tenant-wide"] != "" {
+				return op, errors.New("provide a valid site ID or --tenant-wide")
+			}
+			values["site_id"] = site
+		}
+		if options["tenant-wide"] != "" {
+			values["tenant_wide"] = true
+		}
+		if timeout, ok := options["timeout-seconds"]; ok {
+			seconds, err := strconv.Atoi(timeout)
+			if err != nil || seconds < 1 || seconds > 3600 {
+				return op, errors.New("timeout must be 1 to 3600 seconds")
+			}
+			values["timeout_seconds"] = seconds
+		}
+		if enabled, ok := options["enabled"]; ok {
+			if enabled != "true" && enabled != "false" {
+				return op, errors.New("enabled must be true or false")
+			}
+			values["enabled"] = enabled == "true"
+		}
+		if len(values) == 0 {
+			return op, errors.New("provide a cron setting to update")
+		}
 	case "deploy":
 		git, ref, archive := options["git"], options["ref"], options["tar"]
 		if (git != "") != (ref != "") || git != "" && archive != "" {
@@ -205,6 +254,18 @@ func (c command) operation(args []string, options map[string]string, readInput f
 				return op, errors.New("deployment logs require a numeric ID and do not accept --tail")
 			}
 			op.path = strings.TrimSuffix(op.path, "/logs") + "/deployments/" + deployment + "/logs"
+		}
+	case "notifications set":
+		for _, name := range []string{"quota", "certificate"} {
+			if value, ok := options[name]; ok {
+				if value != "true" && value != "false" {
+					return op, fmt.Errorf("--%s must be true or false", name)
+				}
+				values[name] = value == "true"
+			}
+		}
+		if len(values) == 0 {
+			return op, errors.New("provide --quota or --certificate")
 		}
 	case "rollback":
 		if release, ok := options["release"]; ok {

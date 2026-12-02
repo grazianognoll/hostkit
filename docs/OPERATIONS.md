@@ -125,3 +125,7 @@ Use **Plans** to create or edit a plan, assign it to a tenant, and set numeric o
 Open a tenant from **Tenants** to manage service status and plan limits and check usage, recent drift and audit. After the provisioning job succeeds, click **Activate services** to complete onboarding. **Reconcile now** queues an inventory job. Review the job result and refresh the page to see updated drift. Tenant backup controls use the same permissions and confirmation as the global backup panel.
 
 Use **Billing** to see each tenant’s billing provider, subscription status and next renewal. Select a tenant, inspect daily usage for a UTC date range, or check delivery state and attempts. Clear the tenant selection to see all deliveries, including events for deleted tenants. The end date is exclusive. Missing measurements are absent from summary samples. **Retry** moves a pending failed delivery's next attempt to the current time, preserving its event ID and attempt count. The worker still handles delivery and can schedule later retries on failure.
+
+## Customer email delivery
+
+In **Admin → Notifications**, check recent delivery attempts, relay acceptance, skips and dead letters. SMTP mail uses a separate leased outbox from the operator alert and billing webhook queues. If SMTP acceptance is uncertain, the delivery is dead-lettered and the relay logs can establish whether it was accepted. [Delivery states and operator setup](NOTIFICATIONS.md)

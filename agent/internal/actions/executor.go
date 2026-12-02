@@ -26,6 +26,7 @@ type Executor struct {
 	files           *os.Root
 	mailcow         MailBackend
 	host            hostCommand
+	siteFileHost    siteFileRunner
 	gitResolver     gitdeploy.Resolver
 	dockerLogs      dockerLogReader
 	loops           *loopVolumes
@@ -40,6 +41,7 @@ func NewExecutor(registry Registry, clientsRoot string, mc MailBackend) *Executo
 		clientsRoot:     clientsRoot,
 		mailcow:         mc,
 		host:            linuxHost{},
+		siteFileHost:    linuxHost{},
 		gitResolver:     net.DefaultResolver,
 		dockerLogs:      dockerLogHTTP{},
 		postgres:        pgxHost{},

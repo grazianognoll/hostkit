@@ -5,11 +5,14 @@ HostKit is a multi-tenant hosting panel with a Go API, a Next.js frontend, and a
 ## Features
 
 - Tenant provisioning, service suspension, scoped admin and client tools, and default-required admin MFA.
+- Customer email for account setup, password recovery, Stripe billing, service status, quota and TLS expiry. [Notification setup](docs/NOTIFICATIONS.md)
 - Versioned customer API with OpenAPI discovery, replay-safe mutations, quota previews and bounded job waits. [Customer API v1](docs/API-V1.md)
 - Tenant-scoped API keys for automation with expiration, IP restrictions, rate limits, and audit attribution. [API keys](docs/API-KEYS.md)
+- [Site file manager](docs/FILES.md) for the SFTP webroot with UTF-8 editing, bounded transfers, and file operations.
 - SFTP chroots and hard filesystem limits in systemd and Compose-only deployments, and static, PHP and Node.js hosting with tenant-wide runtime budgets and per-service caps.
 - API uploads of ZIP and tar.gz site releases, isolated offline builds, rollback and deployment lifecycle events. [Artifact deployments](docs/DEPLOYS.md)
 - Recurring DNS ownership verification, website lifecycle and redirects, and Traefik routing and ACME on a configured edge. [Website hosting](docs/WEBSITES.md)
+- Tenant and site cron jobs for PHP and Node with isolated execution, plan limits, and API, CLI and MCP controls. [Cron jobs](docs/CRON.md)
 - Site environment secrets, restart and bounded logs in the panel and API, plus verified-zone record editing through the API. [Customer DNS records](docs/DNS-API.md)
 - Credential revocation on password reset, recent sign-in for factor changes, and guarded tenant job webhooks. [Security upgrade](docs/RUNBOOK.md#credential-and-webhook-security-upgrade)
 - Managed MySQL and PostgreSQL databases, users, grants, usage, size limit enforcement, and agent-mediated PostgreSQL quota cleanup. [Databases](docs/DATABASES.md)

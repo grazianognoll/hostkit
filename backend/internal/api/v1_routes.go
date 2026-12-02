@@ -26,17 +26,27 @@ type v1Route struct {
 func (s *Server) v1Routes() []v1Route {
 	const read, sites, deploy = apikeys.Read, apikeys.SitesWrite, apikeys.Deploy
 	const databases, mail, dns, backup = apikeys.DatabasesWrite, apikeys.MailWrite, apikeys.DNSWrite, apikeys.BackupsWrite
+	const cronFields = "site_id:id tenant_wide:boolean timezone:string timeout_seconds:integer enabled:boolean"
 	const siteFields = "runtime:string runtime_version:string"
 	return []v1Route{
 		{method: GET, path: "/{$}", scope: read, object: "api", description: "Discover the API contract and account routes.", handler: s.v1Index},
 		{method: GET, path: "/account", scope: keyIdentityScope, object: "account", description: "Read the authenticated tenant account and plan limits.", handler: s.v1Account},
+		{method: GET, path: "/notifications/preferences", scope: read, object: "notification_preferences", description: "Read your own optional email notification preferences.", handler: s.handleNotificationPreferences},
+		{method: PATCH, path: "/notifications/preferences", scope: apikeys.NotificationsWrite, object: "notification_preferences", description: "Update your own quota and certificate email preferences.", handler: s.handleNotificationPreferences, fields: "quota:boolean certificate:boolean"},
 		{method: GET, path: "/usage", scope: read, object: "usage", description: "Read usage, effective limits and remaining capacity.", handler: s.v1Usage},
 		{method: GET, path: "/billing", scope: apikeys.BillingRead, object: "billing", description: "Read subscription and plan information.", legacyPath: "/api/me/billing", handler: s.handleClientBilling},
+		{method: GET, path: "/cron", scope: read, object: "cron_job", description: "List this tenant's scheduled jobs.", handler: s.handleCron, list: "items"},
+		{method: POST, path: "/cron", scope: sites, object: "cron_job", description: "Create a cron job for an owned site or the tenant's sole active runtime.", handler: s.handleCron, fields: "!schedule:string !command:secret " + cronFields},
+		{method: GET, path: "/cron/{id}", scope: sites, object: "cron_job", description: "Read cron settings and the last run output.", handler: s.handleCron},
+		{method: PATCH, path: "/cron/{id}", scope: sites, object: "cron_job", description: "Update cron job settings.", handler: s.handleCron, fields: "schedule:string command:secret " + cronFields},
+		{method: DELETE, path: "/cron/{id}", scope: sites, object: "cron_job", description: "Delete a cron job.", handler: s.handleCron, destructive: true},
+		{method: POST, path: "/cron/{id}/run", scope: sites, object: "cron_job", description: "Queue an immediate run of an enabled cron job.", handler: s.handleCronRun, mcpDestructive: true},
 		{method: GET, path: "/sites", scope: read, object: "site", description: "List sites owned by this account.", handler: s.handleMeSites, list: "items"},
 		{method: POST, path: "/sites", scope: sites, object: "site", description: "Reserve a site. Upload content separately before deploying.", handler: s.handleMeSites, fields: "!name:string path:string " + siteFields, dryRun: true},
 		{method: GET, path: "/sites/{id}", scope: read, object: "site", description: "Read a site configuration.", handler: s.v1Site},
 		{method: PATCH, path: "/sites/{id}", scope: sites, object: "site", description: "Change the site runtime and supported version. Queue application without starting draft or stopped sites.", async: true, legacyPath: "/api/me/sites/{id}", handler: s.handleMeSiteSubpath, fields: "!" + siteFields},
 		{method: DELETE, path: "/sites/{id}", scope: sites, object: "site", description: "Queue removal of the site and its hosted files.", legacyPath: "/api/me/sites/{id}", handler: s.handleMeSiteSubpath, destructive: true, async: true},
+		{method: POST, path: siteFilesPath, scope: sites, object: "site_files", description: "Manage release 0 webroot files. Operations are list, read, download, mkdir, create, edit, upload, move, copy, chmod and delete. Use a relative path or . for the root listing, base64 data for writes, and confirm for deletion. Files are limited to 2 MiB per transfer.", handler: s.v1SiteFiles, fields: "!operation:string !path:string destination:string data:secret mode:string confirm:boolean"},
 		{method: GET, path: "/sites/{id}/status", scope: read, object: "site_status", description: "Read the site deployment and live container status.", legacyPath: "/api/me/sites/{id}/status", handler: s.handleMeSiteSubpath},
 		{method: POST, path: "/sites/{id}/start", scope: deploy, object: "site", description: "Queue startup of a deployed site.", legacyPath: "/api/me/sites/{id}/start", handler: s.handleMeSiteSubpath, async: true},
 		{method: POST, path: "/sites/{id}/restart", scope: deploy, object: "site", description: "Restart the active site's existing containers. Traffic may be interrupted.", legacyPath: "/api/me/sites/{id}/restart", handler: s.handleMeSiteSubpath, async: true},
