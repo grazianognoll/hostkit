@@ -249,6 +249,15 @@ func (s *Server) routes() *routeMux {
 	register("/api/me/jobs/", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeSiteJob), repository.RoleClient)), jobKeyPolicy)
 	registerFunc("POST /hooks/deploy/{token}", s.handleDeployHook, sessionOnly)
 	s.registerPanelDeployments(mux)
+	cronClient := func(handler http.HandlerFunc) http.Handler {
+		return s.withAuth(s.withCSRF(s.requireRoles(handler, repository.RoleClient)))
+	}
+	register("GET /api/me/cron", cronClient(s.handleCron), sessionOnly)
+	register("POST /api/me/cron", cronClient(s.handleCron), sessionOnly)
+	register("GET /api/me/cron/{id}", cronClient(s.handleCron), sessionOnly)
+	register("PATCH /api/me/cron/{id}", cronClient(s.handleCron), sessionOnly)
+	register("DELETE /api/me/cron/{id}", cronClient(s.handleCron), sessionOnly)
+	register("POST /api/me/cron/{id}/run", cronClient(s.handleCronRun), sessionOnly)
 	register("/api/me/sites", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSites), repository.RoleClient))), keyMethods(GET, apikeys.Read, POST, apikeys.SitesWrite))
 	register("/api/me/sites/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSiteSubpath), repository.RoleClient))), siteKeyPolicy)
 	register("/api/me/domains/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDomain), repository.RoleClient))), domainKeyPolicy)
@@ -277,6 +286,7 @@ func (s *Server) routes() *routeMux {
 	register("/api/admin/tenants/{tenant}", s.withBrowserOrigin(admin(s.handleTenantDetail), http.MethodGet), sessionOnly)
 	register("/api/admin/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet), sessionOnly)
 	register("/api/admin/tenants/{tenant}/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet, http.MethodPost), sessionOnly)
+	register("GET /api/admin/tenants/{tenant}/cron", admin(s.handleAdminCron), sessionOnly)
 	register("/api/admin/tenants/{tenant}/plan", admin(s.handleTenantPlan), sessionOnly)
 	register("/api/admin/tenants/{tenant}/billing/usage", admin(s.handleBillingUsage), sessionOnly)
 	cpanelAdmin := func(handler http.HandlerFunc) http.Handler {

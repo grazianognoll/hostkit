@@ -12,6 +12,7 @@
 - [x] Control-plane follow-ups for tenant webhooks, credential revocation, impersonation, MFA rate limits, DNS ownership expiry and Mailcow deletion.
 - [x] Tenant restic backup, asset-level restore, history and retention, database staging and resumable mailbox import.
 - [x] Customer notification email, self-service account recovery, preferences and delivery history. [Configuration](docs/NOTIFICATIONS.md)
+- [x] Tenant and site cron jobs, isolated PHP and Node execution, latest run output, automation surfaces and opt-in disabled cPanel restore. [Cron jobs](docs/CRON.md)
 - [x] Leased jobs, audit, tenant drift, Prometheus metrics, readiness and alerts.
 - [x] Plans, tenant overrides, usage summaries and signed billing webhook outbox.
 - [x] Admin plans, tenant details, billing usage and delivery retry.

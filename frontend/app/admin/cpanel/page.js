@@ -23,6 +23,7 @@ export default function CPanelImportsPage() {
   const [planID, setPlanID] = useState("");
   const [restoreMySQL, setRestoreMySQL] = useState(false);
   const [restoreMail, setRestoreMail] = useState(false);
+  const [restoreCron, setRestoreCron] = useState(false);
   const [restoreTLS, setRestoreTLS] = useState(false);
   const detail = useApi(selection ? `${endpoint}/${selection}` : null, { interval: 5000 });
   const upload = useMutation(endpoint);
@@ -62,7 +63,8 @@ export default function CPanelImportsPage() {
       if (restoreMySQL) body.confirm_restore_mysql = true;
       if (restoreMail) body.confirm_restore_mail = true;
       if (restoreTLS) body.confirm_restore_tls = true;
-      if (!restoreMySQL && !restoreMail && !restoreTLS) body.confirm_web_only = true;
+      if (restoreCron) body.confirm_restore_cron = true;
+      if (!restoreMySQL && !restoreMail && !restoreTLS && !restoreCron) body.confirm_web_only = true;
     }
     try {
       await change.mutate(body);
@@ -72,7 +74,7 @@ export default function CPanelImportsPage() {
       setPlanID("");
       setRestoreMySQL(false);
       setRestoreMail(false);
-      setRestoreTLS(false);
+      setRestoreTLS(false); setRestoreCron(false);
     } catch {}
   }
 
@@ -117,7 +119,7 @@ export default function CPanelImportsPage() {
             <div><AdminLink href="/admin/jobs">Open jobs</AdminLink></div>
           </div>}
           <div className="admin-actions">
-            {item.status === "planned" && <Button disabled={Boolean(item.plan?.conflicts?.length)} onClick={() => { setRestoreMySQL(false); setRestoreMail(false); setRestoreTLS(false); setOperation("confirm"); }}>Import draft websites</Button>}
+            {item.status === "planned" && <Button disabled={Boolean(item.plan?.conflicts?.length)} onClick={() => { setRestoreMySQL(false); setRestoreMail(false); setRestoreTLS(false); setRestoreCron(false); setOperation("confirm"); }}>Import draft websites</Button>}
             {(item.status === "planned" || item.job_status === "pending") &&
               <Button variant="secondary" onClick={() => setOperation("cancel")}>Cancel import</Button>}
             {item.status === "queued" && item.job_status === "dead" &&
@@ -138,6 +140,7 @@ export default function CPanelImportsPage() {
             {restoreMail && <p>Mail provisioning enables local delivery before public DNS cutover.</p>}
             {Boolean(detail.data?.plan?.certificates?.length) &&
               <label><input type="checkbox" checked={restoreTLS} onChange={(event) => setRestoreTLS(event.target.checked)} /> Use a compatible archived TLS certificate when the hostname is verified</label>}
+            {detail.data?.plan?.cron && <label><input type="checkbox" checked={restoreCron} onChange={(event) => setRestoreCron(event.target.checked)} /> Import compatible crontab entries as disabled jobs</label>}
             <label htmlFor="cpanel-plan">HostKit service plan ID (optional)</label>
             <Input id="cpanel-plan" type="number" min="1" step="1" value={planID} onChange={(event) => setPlanID(event.target.value)} />
           </>}

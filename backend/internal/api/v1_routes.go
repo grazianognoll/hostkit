@@ -26,6 +26,7 @@ type v1Route struct {
 func (s *Server) v1Routes() []v1Route {
 	const read, sites, deploy = apikeys.Read, apikeys.SitesWrite, apikeys.Deploy
 	const databases, mail, dns, backup = apikeys.DatabasesWrite, apikeys.MailWrite, apikeys.DNSWrite, apikeys.BackupsWrite
+	const cronFields = "site_id:id tenant_wide:boolean timezone:string timeout_seconds:integer enabled:boolean"
 	const siteFields = "runtime:string runtime_version:string"
 	return []v1Route{
 		{method: GET, path: "/{$}", scope: read, object: "api", description: "Discover the API contract and account routes.", handler: s.v1Index},
@@ -34,6 +35,12 @@ func (s *Server) v1Routes() []v1Route {
 		{method: PATCH, path: "/notifications/preferences", scope: apikeys.NotificationsWrite, object: "notification_preferences", description: "Update your own quota and certificate email preferences.", handler: s.handleNotificationPreferences, fields: "quota:boolean certificate:boolean"},
 		{method: GET, path: "/usage", scope: read, object: "usage", description: "Read usage, effective limits and remaining capacity.", handler: s.v1Usage},
 		{method: GET, path: "/billing", scope: apikeys.BillingRead, object: "billing", description: "Read subscription and plan information.", legacyPath: "/api/me/billing", handler: s.handleClientBilling},
+		{method: GET, path: "/cron", scope: read, object: "cron_job", description: "List this tenant's scheduled jobs.", handler: s.handleCron, list: "items"},
+		{method: POST, path: "/cron", scope: sites, object: "cron_job", description: "Create a cron job for an owned site or the tenant's sole active runtime.", handler: s.handleCron, fields: "!schedule:string !command:secret " + cronFields},
+		{method: GET, path: "/cron/{id}", scope: sites, object: "cron_job", description: "Read cron settings and the last run output.", handler: s.handleCron},
+		{method: PATCH, path: "/cron/{id}", scope: sites, object: "cron_job", description: "Update cron job settings.", handler: s.handleCron, fields: "schedule:string command:secret " + cronFields},
+		{method: DELETE, path: "/cron/{id}", scope: sites, object: "cron_job", description: "Delete a cron job.", handler: s.handleCron, destructive: true},
+		{method: POST, path: "/cron/{id}/run", scope: sites, object: "cron_job", description: "Queue an immediate run of an enabled cron job.", handler: s.handleCronRun, mcpDestructive: true},
 		{method: GET, path: "/sites", scope: read, object: "site", description: "List sites owned by this account.", handler: s.handleMeSites, list: "items"},
 		{method: POST, path: "/sites", scope: sites, object: "site", description: "Reserve a site. Upload content separately before deploying.", handler: s.handleMeSites, fields: "!name:string path:string " + siteFields, dryRun: true},
 		{method: GET, path: "/sites/{id}", scope: read, object: "site", description: "Read a site configuration.", handler: s.v1Site},

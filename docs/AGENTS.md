@@ -7,6 +7,7 @@ In HostKit, open **Settings → API keys** and create a customer key for one int
 | Inventory or job monitoring | `read` |
 | Deploy to existing sites | `deploy`, plus `read` for general site and job lookup |
 | Provision sites and manage domains or environment | `sites:write`, plus `read` to inspect changes |
+| Manage and run cron jobs | `sites:write` for detail and writes, plus `read` for listing |
 | Edit records in owned verified DNS zones | `dns:write`, plus `read` for inspection |
 | Provision databases, users and grants | `databases:write`, plus `read` for inventory and jobs |
 | Manage mail domains, mailboxes or aliases | `mail:write`, plus `read` for inventory and jobs |
@@ -107,3 +108,7 @@ The stdlib implementation uses JSON-RPC 2.0 with MCP initialize negotiation thro
 ## Customer notification preferences
 
 Use `get_notification_preferences` with `read` and `update_notification_preferences` with `notifications:write`. The tools act on the authenticated key owner and accept only the optional `quota` and `certificate` settings. [Customer notifications](NOTIFICATIONS.md)
+
+## Cron jobs
+
+The shared HTTP and stdio catalog includes `list_cron_jobs`, `get_cron_job`, `create_cron_job`, `update_cron_job`, `delete_cron_job` and `run_cron_job`. Run and delete require explicit MCP confirmation. A successful run request queues execution. Use `get_cron_job` to check the latest status and output. [Cron jobs](CRON.md)

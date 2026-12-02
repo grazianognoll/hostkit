@@ -74,8 +74,9 @@ export async function mockApi(page, role) {
     ].includes(key);
     const keyRequest = /^\/api\/(?:me|admin)\/api-keys(?:\/\d+|\/revoke-all)?$/.test(url.pathname);
     const envMutation = method !== "GET" && /^\/api\/me\/sites\/1\/env(?:\/[A-Z0-9_]+)?$/.test(url.pathname);
+    const cronItem = url.pathname.match(/^\/api\/me\/cron\/(\d+)(\/run)?$/);
     const mutation = mutations[key] ?? mutations[template];
-    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || mutation || envMutation || loginFinish || keyRequest)) {
+    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || cronItem || mutation || envMutation || loginFinish || keyRequest)) {
       unmocked.push(`${key}${url.search}`);
       return send(404, { error: "Unmocked API call" });
     }
@@ -105,6 +106,27 @@ export async function mockApi(page, role) {
         created_at: 1767355200, template: "test", status: "pending", attempts: 0, error: "",
       });
       return send(...mutation);
+    }
+    if (key === "GET /api/me/cron" || key === "POST /api/me/cron" || cronItem) {
+      const jobs = data["GET /api/me/cron"].items;
+      const safe = (job) => ({ ...job, command: "", last_output: "" });
+      if (key === "GET /api/me/cron") return send(200, { items: jobs.map(safe) });
+      if (key === "POST /api/me/cron") {
+        const item = { ...request.postDataJSON(), id: Math.max(7, ...jobs.map(({ id }) => id)) + 1 };
+        jobs.push(item);
+        return send(mutation[0], safe(item));
+      }
+      const index = jobs.findIndex(({ id }) => id === Number(cronItem[1]));
+      if (index < 0) return send(404, { error: "Cron job not found" });
+      const job = jobs[index];
+      if (method === "GET") return send(200, job);
+      if (method === "DELETE") {
+        jobs.splice(index, 1);
+        return send(mutation[0]);
+      }
+      if (method === "PATCH") Object.assign(job, request.postDataJSON());
+      if (method === "POST") Object.assign(job, { last_status: "succeeded", last_exit_code: 0, last_output: "Command complete", last_run_at: 1767355200 });
+      return send(mutation[0], safe(job));
     }
     if (envMutation) {
       const entries = data["GET /api/me/sites/1/env"].entries;

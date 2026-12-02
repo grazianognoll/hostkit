@@ -251,6 +251,7 @@ func main() {
 	}
 
 	go worker.Start(ctx, 2*time.Second)
+	go worker.StartCron(ctx)
 	go worker.StartCPanelImports(ctx, 2*time.Second)
 	go worker.StartCPanelPulls(ctx, 2*time.Second)
 	go worker.RunBackupWorker(ctx, backupsEnabled)

@@ -1,5 +1,6 @@
 {
   "GET /api/me/notifications/preferences": {"quota":true,"certificate":true},
+  "GET /api/me/cron": {"items":[{"id":7,"site_id":1,"schedule":"@hourly","timezone":"UTC","timeout_seconds":60,"enabled":true,"command":"php task.php","last_status":"succeeded","last_output":"Finished cleanup","last_exit_code":0,"last_run_at":1767355200}]},
   "GET /api/me/sites": {"items":[{"ID":1,"Name":"fixture-site","Runtime":"php","RuntimeVersion":"8.4","DeploymentStatus":"active"},{"ID":2,"Name":"new-landing-page","Runtime":"static","DeploymentStatus":"draft"}]},
   "GET /api/me/sites/1/env": {"entries":[{"name":"API_TOKEN","secret":true,"fingerprint":"54321abcde12","updated_at":"2026-01-02T12:00:00Z"},{"name":"APP_ENV","secret":false,"value":"production","fingerprint":"123456abcdef","updated_at":"2026-01-02T12:00:00Z"}]},
   "GET /api/me/sites/1/logs": {"text":"GET / HTTP/1.1 200\nApplication ready\n"},

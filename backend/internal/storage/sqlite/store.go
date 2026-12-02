@@ -198,3 +198,4 @@ func (s *Store) CPanelSources() repository.CPanelSources {
 func (s *Store) Notifications() repository.NotificationRepository {
 	return repository.SQLNotifications{DB: s.db}
 }
+func (s *Store) Cron() repository.CronRepository { return repository.SQLCron{DB: s.db} }

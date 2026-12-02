@@ -221,7 +221,7 @@ func (s *Server) v1Render(w http.ResponseWriter, r *http.Request, route v1Route,
 	if status == 0 || status == 204 {
 		status = 200
 	}
-	if status == 202 && jobID == 0 {
+	if status == 202 && jobID == 0 && route.path != "/cron/{id}/run" {
 		status = 200
 	}
 	if route.dryRun && r.URL.Query().Get("dry_run") == "true" {
