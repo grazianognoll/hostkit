@@ -79,6 +79,9 @@ func TestCLIFlagsAndOperations(t *testing.T) {
 		{"env create", "value", []string{"env", "set", "12", "APP_ENV", "--create", "--public", "--json"}, "POST", "/api/v1/sites/12/env", `"secret":false`},
 		{"env replace", "value", []string{"--json", "env", "set", "12", "APP_ENV"}, "PATCH", "/api/v1/sites/12/env/APP_ENV", `"secret":true`},
 		{"env unset", "", []string{"env", "unset", "12", "APP_ENV", "--yes"}, "DELETE", "/api/v1/sites/12/env/APP_ENV?confirm=true", ""},
+		{"PHP get", "", []string{"php", "get", "12"}, "GET", "/api/v1/sites/12/php", ""},
+		{"PHP set", "", []string{"php", "set", "12", "runtime_version=8.3", "memory_limit=32M", "date.timezone="}, "PATCH", "/api/v1/sites/12/php", `{"runtime_version":"8.3","settings":{"date.timezone":null,"memory_limit":"32M"}}`},
+		{"runtime log filters", "", []string{"logs", "12", "--stream", "php", "--since", "2026-01-01T00:00:00Z", "--grep", "literal +"}, "GET", "/api/v1/sites/12/logs?grep=literal+%2B&since=2026-01-01T00%3A00%3A00Z&stream=php", ""},
 		{"deployment logs", "", []string{"logs", "12", "--deployment=42", "-f"}, "GET", "/api/v1/sites/12/deployments/42/logs", ""},
 		{"notifications get", "", []string{"notifications", "get"}, "GET", "/api/v1/notifications/preferences", ""},
 		{"notifications set", "", []string{"notifications", "set", "--quota=false"}, "PATCH", "/api/v1/notifications/preferences", `"quota":false`},
@@ -119,6 +122,23 @@ func TestCLIFlagsAndOperations(t *testing.T) {
 		if code, _, _ := runTestCLI(t, "", args...); code != 2 {
 			t.Errorf("invalid command accepted (exit %d)", code)
 		}
+	}
+}
+
+func TestCLIMailDomainsDisplaysWebmail(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/mail-domains" || r.URL.Query().Get("limit") != "5" {
+			t.Errorf("unexpected mail domain request: %s %s", r.Method, r.URL)
+		}
+		io.WriteString(w, `{"data":[{"id":"1","domain_name":"customer.example.test","webmail_url":"https://mail.example.test/SOGo"}]}`)
+	}))
+	defer server.Close()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOSTKIT_API_URL", server.URL)
+	t.Setenv("HOSTKIT_API_KEY", canaryKey)
+	code, out, stderr := runTestCLI(t, "", "mail", "domains", "--limit", "5")
+	if code != 0 || !strings.Contains(out, "https://mail.example.test/SOGo") {
+		t.Fatalf("mail domains exited %d, stdout %q, stderr %q", code, out, stderr)
 	}
 }
 
@@ -175,6 +195,33 @@ func TestPrivateFileRejectsSymlinks(t *testing.T) {
 	}
 	if _, err := panelclient.ReadSecret(path + ".link"); err == nil {
 		t.Fatal("symlink was accepted")
+	}
+}
+
+func TestTenantDeleteRequiresExactNameOption(t *testing.T) {
+	for _, tc := range []struct {
+		args       []string
+		path, body string
+	}{
+		{[]string{"--confirm", "Example Studio"}, "/api/v1/admin/tenants/deletion", `{"confirm":true,"name":"Example Studio"}`},
+		{[]string{"123", "--confirm", "Example Studio", "--purge-backups"}, "/api/v1/admin/tenants/123/deletion", `{"backups":"purge","confirm":true,"name":"Example Studio"}`},
+		{[]string{"123"}, "", ""},
+		{[]string{"../123", "--confirm", "Example Studio"}, "", ""},
+	} {
+		cmd, args, options, err := parse(append([]string{"tenants", "delete"}, tc.args...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		op, err := cmd.operation(args, options, nil)
+		if tc.path == "" {
+			if err == nil {
+				t.Fatalf("accepted %v", tc.args)
+			}
+			continue
+		}
+		if err != nil || op.method != "POST" || op.path != tc.path || string(op.body) != tc.body {
+			t.Fatalf("%v produced %s %s %s: %v", tc.args, op.method, op.path, op.body, err)
+		}
 	}
 }
 

@@ -166,6 +166,9 @@ func TestV1RouteScopeAndTenantMatrix(t *testing.T) {
 		"POST /backups/restores":                     fmt.Sprintf(`{"kind":"postgres","resource_id":"99999","target":"s3","snapshot":%q,"mode":"export"}`, strings.Repeat("a", 64)),
 	}
 	for _, route := range s.v1Routes() {
+		if route.object == "tenant_deletion" {
+			continue
+		} // Covered by the administrator credential matrix.
 		name := route.method + " " + route.path
 		// Administrator billing routes use separately issued administrator keys.
 		if strings.HasPrefix(route.scope, "admin:") {
@@ -229,6 +232,25 @@ func TestV1RouteScopeAndTenantMatrix(t *testing.T) {
 	expectKeyStatus(t, session, 401, "unauthenticated")
 	both := f.call(GET, v1Base+"/sites", &f.session, allowed[apikeys.Read], "", "")
 	expectKeyStatus(t, both, 400, "ambiguous_credentials")
+}
+
+func TestV1AdminDiscovery(t *testing.T) {
+	f := setupAPIKeyTest(t, false)
+	_, customer := f.issue(t, f.user, f.session, []string{apikeys.Read}, 300, nil)
+	for _, scope := range []string{apikeys.AdminRead, apikeys.AdminWrite} {
+		_, admin := f.issue(t, f.admin, f.adminSession, []string{scope}, 300, nil)
+		for _, path := range []string{"/account", "/admin/account"} {
+			out := v1TestCall(f, GET, path, admin, "", "")
+			expectKeyStatus(t, out, 200, "")
+			data, _ := v1TestEnvelope(t, out)["data"].(map[string]any)
+			if len(data) != 4 || data["id"] != "0" || data["object"] != "account" || data["links"] == nil || data["key"] == nil || !strings.Contains(out.Body.String(), scope) {
+				t.Fatalf("%s leaked tenant account data or omitted key metadata: %s", path, out.Body.String())
+			}
+		}
+		expectKeyStatus(t, v1TestCall(f, GET, "/sites", admin, "", ""), 403, "key_not_permitted")
+	}
+	expectKeyStatus(t, v1TestCall(f, GET, "/admin/account", customer, "", ""), 403, "key_not_permitted")
+	expectKeyStatus(t, v1TestCall(f, GET, "/admin/billing/invoices", customer, "", ""), 403, "key_not_permitted")
 }
 
 func TestV1IdempotencyPaginationAndDryRun(t *testing.T) {
@@ -371,12 +393,12 @@ func TestV1OpenAPIMatchesRouter(t *testing.T) {
 		Info    struct{ Title, Version string }
 		Servers []struct{ URL string }
 		Paths   map[string]map[string]struct {
-			Description     string
-			Scope           string `json:"x-required-scope"`
-			CustomerKeyOnly bool   `json:"x-customer-key-only"`
-			AdminKeyOnly    bool   `json:"x-admin-key-only"`
-			Responses       map[string]json.RawMessage
-			Parameters      []struct {
+			Description  string
+			Scope        string `json:"x-required-scope"`
+			KeyMetadata  bool   `json:"x-key-metadata"`
+			AdminKeyOnly bool   `json:"x-admin-key-only"`
+			Responses    map[string]json.RawMessage
+			Parameters   []struct {
 				Name, In string
 				Required bool
 				Schema   map[string]any
@@ -409,10 +431,11 @@ func TestV1OpenAPIMatchesRouter(t *testing.T) {
 			if operation.Description == "" || len(operation.Responses) == 0 {
 				t.Errorf("incomplete operation %s", pattern)
 			}
-			if operation.CustomerKeyOnly {
+			if operation.KeyMetadata {
 				operation.Scope = keyIdentityScope
-			} else if operation.AdminKeyOnly {
-				operation.Scope = adminIdentityScope
+				if operation.AdminKeyOnly {
+					operation.Scope = adminIdentityScope
+				}
 			}
 			if operation.Scope != policy(httptest.NewRequest(strings.ToUpper(method), v1Base+"/", nil)) {
 				t.Errorf("policy drift for %s", pattern)

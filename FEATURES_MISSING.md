@@ -2,14 +2,18 @@
 
 ## Implemented
 
+- Administrator customer deletion with preview, resumable cleanup including cron and notifications, and backup retention or purge. [Customer deletion](docs/TENANT-DELETION.md)
+
 - Bearer-only customer API v1 for sites, domains, databases, mail, backups, jobs, audit, account, and usage. OpenAPI discovery, job waits, mutation idempotency, destructive confirmations, and creation previews. [Customer API v1](docs/API-V1.md)
 
 - Session authentication with Argon2id, admin MFA by default, optional client MFA, TOTP and passkeys, recovery codes, atomic password resets with credential revocation, recent sign-in for factor changes, access audit and tenant-scoped client APIs.
 - Tenant provisioning and suspension, SFTP keys and password controls, static/PHP/Node site lifecycle, renewable DNS ownership checks, DNS pointing diagnostics and per-domain redirects.
 - API artifact deployment with ZIP and tar.gz uploads, offline build presets, numbered releases, rollback and structured lifecycle logs. [Artifact deployments](docs/DEPLOYS.md)
 - Tenant and site cron jobs with a read-only PHP or Node runtime, timeout, latest run output, and opt-in disabled cPanel cron restore. [Cron jobs](docs/CRON.md)
+- Per-site PHP versions and allow-listed settings and modules, with a leased apply job. The viewer splits web access, web errors and PHP-FPM errors and supports time and literal text filters and text download. [Website operations](docs/WEBSITES.md#php-settings)
 - Per-site environment variables with write-only secrets, queued runtime changes and restart, bounded site logs, and verified-zone DNS records through the customer API. [Site operations](docs/WEBSITES.md#environment-and-logs) · [Customer DNS records](docs/DNS-API.md)
 - Private customer MySQL and PostgreSQL with agent-confirmed lifecycle, scoped users and grants, usage collection and size-limit enforcement. MySQL remote allowlists require a separate TLS-enabled deployment.
+- Optional Roundcube webmail for Docker Mailserver and Mailcow SOGo links. Customer vanity webmail hostnames remain future work.
 - Mailcow and Docker Mailserver ownership-checked domain deletion and mailbox lifecycle, alias sync, quotas and health, manual DNS instructions and Cloudflare mail DNS publishing and verification.
 - Admin cPanel backup upload, SSH or WHM API pull, saved dry-run plans, resumable restores, and confirmed Cloudflare DNS cutover with managed-record rollback. [cPanel migration](docs/MIGRATION-CPANEL.md)
 - Restic backup runs, retention, history and restore for managed webroots, customer database dumps and Maildir. Web replacement automatically recreates and verifies active site containers and rolls back on failure. Database imports stage into a fresh managed database. Mail import records per-mailbox completion and reports partial results.
@@ -36,14 +40,17 @@
 
 ## Still missing
 
+- Reseller accounts, white-label panels, and reseller billing. Capacity-aware node placement and managed moves are also unimplemented. See the [reseller and multi-server design](docs/design/RESELLERS-MULTISERVER.md).
+
 - Automatic cPanel application configuration rewrites, PostgreSQL restore, and archive downloads using only a cPanel account token. Direct DNS mutation requires a configured Cloudflare zone and applies to HostKit-managed changes. Other providers and conflicting unmanaged records require operator action. [cPanel migration](docs/MIGRATION-CPANEL.md)
 
 - Online shrink of Compose-only loop-backed filesystems and automatic migration from measured homes. The standalone agent uses the raw Docker socket.
 
 - Automated end-to-end inbox delivery probes, a general DNS records editor in the panel, and certificate issuance.
-- Stripe metered billing and HostKit-generated invoices remain outside scope. HostKit displays Stripe-issued invoices in My Billing and Admin Billing, supports Stripe Tax or manual rates, and manages coupons and promotion codes through Stripe. [Stripe billing](docs/BILLING.md)
+- Stripe metered billing and HostKit-generated invoices remain outside scope. HostKit displays Stripe-issued invoices in My Billing and Admin Billing, supports Stripe Tax or manual rates, and manages coupons and promotion codes through Stripe. Tenant deletion clears the local invoice cache. Historical invoices remain available through Stripe. [Stripe billing](docs/BILLING.md)
 - An automated database rename or swap after a staged restore, and a general managed database credential-rotation workflow.
 - Automatic recovery of quota-blocked databases and remaining unmanaged drift, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
+- Customer self-service deletion.
 - Tenant team roles, searchable archival access logs, one-click WordPress installation and updates, and staging workflows. [WordPress status](docs/WORDPRESS.md)
 - Streamed file transfers, recursive file operations, ZIP creation and ZIP or tar.gz extraction. [File manager](docs/FILES.md)
 

@@ -266,10 +266,14 @@ func (s *Service) deliver(ctx context.Context) error {
 	if slot > 0 {
 		return repo.Finish(ctx, n, "pending", "", slot)
 	}
-	if err := repo.BeginSubmission(ctx, n, time.Now().Unix()); err != nil {
+	submission := time.Now()
+	if err := repo.BeginSubmission(ctx, n, submission.Unix()); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
 		return err
 	}
-	sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	sendCtx, cancel := context.WithDeadline(ctx, submission.Add(20*time.Second))
 	err = s.transport.Send(sendCtx, n.Recipient, data)
 	cancel()
 	// Record a known result even when shutdown interrupted the submission.

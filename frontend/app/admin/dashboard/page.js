@@ -44,6 +44,7 @@ export default function DashboardPage() {
               ["Mail service", <><HealthPill value={health.mail?.status} /> {["degraded", "down"].includes(healthState(health.mail?.status)) && "Check the agent and mail service configuration."}</>],
               ["Tenant backups", <><HealthPill value={!health.backups_enabled ? "disabled" : backupAvailable && !health.backup_alerts.failed && !health.backup_alerts.missing ? "ok" : "degraded"} /> {backupAvailable && (health.backup_alerts.failed + health.backup_alerts.missing > 0) && <Link href="/admin/backups">Review affected tenants</Link>}</>],
             ]} />
+            {health.mail?.webmail_url && <p><a href={health.mail.webmail_url}>Webmail</a></p>}
             {Object.entries(health.mail?.checks ?? {}).filter(([, value]) => value !== "ok").map(([check, detail]) => <p key={check}>{words(check)} · {detail}</p>)}
           </AdminSection>
         </>;

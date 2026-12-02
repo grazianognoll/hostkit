@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import { credentials, test } from "./mock-api.mjs";
 
@@ -265,12 +266,48 @@ test("manage site environment and read logs", async ({ page, apiMock }) => {
   await page.getByRole("switch", { name: "Wrap lines" }).click();
   await expect(logs).toHaveCSS("white-space", "pre");
   await expect(page.getByRole("button", { name: "Copy logs" })).toBeEnabled();
-  await page.getByLabel("Stream").selectOption("stderr");
+  await page.getByLabel("Stream").selectOption("error");
   await expect(logs).toContainText("Application ready");
-  const seen = page.waitForRequest((request) => request.url().includes("/logs?tail=200&stream=stderr"));
+  const seen = page.waitForRequest((request) => request.url().includes("/logs?tail=200&stream=error"));
   await page.getByRole("button", { name: "Refresh logs" }).click();
   await seen;
   expect(mock.calls.some(({method, path}) => method === "PATCH" && path.endsWith("/env/NEW_TOKEN"))).toBe(true);
+});
+
+test("configure PHP and download filtered logs", async ({ page, apiMock }) => {
+  const mock = await apiMock("client");
+  await page.goto("/sites/domains");
+  await page.getByRole("tab", { name: "PHP", exact: true }).click();
+  await page.getByLabel("PHP version").selectOption("8.3");
+  await page.getByLabel("PHP memory limit (MiB)").fill("40");
+  await page.getByRole("checkbox", { name: "intl", exact: true }).check();
+  await page.getByRole("button", { name: "Save PHP settings" }).click();
+  await expect.poll(() => mock.calls.find(({ method, path }) => method === "PATCH" && path.endsWith("/php"))?.body).toEqual({
+    runtime_version: "8.3", settings: { memory_limit: "40", extensions: "intl" },
+  });
+  await page.getByRole("tab", { name: "Logs", exact: true }).click();
+  await page.getByLabel("Stream").selectOption("php");
+  await page.getByLabel("Since (local time)").fill("2026-01-02T12:00");
+  await page.getByLabel("Until (local time)").fill("2026-01-02T13:00");
+  await page.getByLabel("Server filter").fill("Application");
+  const filtered = page.waitForRequest((request) => {
+    const query = new URL(request.url()).searchParams;
+    return query.get("stream") === "php" && query.get("grep") === "Application" &&
+      query.has("since") && query.has("until");
+  });
+  await page.getByRole("button", { name: "Apply filters" }).click();
+  await filtered;
+  const log = page.getByRole("region", { name: "Site logs" });
+  await expect(log).toHaveText("Application ready");
+  const local = page.getByLabel("Search displayed logs");
+  await local.fill("missing");
+  await expect(log).toHaveCount(0);
+  await local.clear();
+  const downloaded = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download logs" }).click();
+  const file = await downloaded;
+  expect(file.suggestedFilename()).toBe("site-php.log");
+  expect(await readFile(await file.path(), "utf8")).toBe("Application ready");
 });
 
 test("customer can copy an agent configuration with the current panel URL", async ({ page, context, apiMock }) => {

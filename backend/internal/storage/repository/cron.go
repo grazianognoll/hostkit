@@ -42,6 +42,8 @@ type CronRepository interface {
 	Expire(context.Context, int64) error
 }
 
+const cronTenantAvailable = "EXISTS (SELECT 1 FROM tenants WHERE tenants.id=cron_jobs.tenant_id AND tenants.status NOT IN ('deleting','deletion_failed','deleted'))"
+
 type SQLCron struct{ DB *sql.DB }
 
 const cronFields = "id,tenant_id,site_id,schedule,command,timezone,timeout_seconds,enabled,next_at,requested_at,lease_until,last_run_at,last_status,last_exit_code,last_output,created_at,updated_at"
@@ -132,7 +134,7 @@ func (s SQLCron) Advance(ctx context.Context, j CronJob, next, request, now int6
 
 func (s SQLCron) Pending(ctx context.Context, now int64) ([]CronJob, error) {
 	return s.list(ctx, `requested_at>0 AND requested_at<=$1 AND (request_deadline=0 OR request_deadline>$1)
-		AND lease_until=0 AND NOT EXISTS (
+		AND enabled AND `+cronTenantAvailable+` AND lease_until=0 AND NOT EXISTS (
 		SELECT 1 FROM cron_jobs active WHERE active.tenant_id=cron_jobs.tenant_id AND active.lease_until>0)
 		ORDER BY requested_at,id LIMIT 16`, now)
 }
@@ -141,7 +143,7 @@ func (s SQLCron) Claim(ctx context.Context, tenant, id, now int64) (CronJob, err
 	return scanCron(DatabaseConn(ctx, s.DB).QueryRowContext(ctx, `UPDATE cron_jobs SET requested_at=0, request_deadline=0, lease_until=CAST($3 AS BIGINT)+timeout_seconds+180,
 		last_run_at=$3,last_status='running',last_exit_code=NULL,last_output=''
 		WHERE tenant_id=$1 AND id=$2 AND requested_at>0 AND requested_at<=$3 AND (request_deadline=0 OR request_deadline>$3)
-		AND lease_until=0 AND NOT EXISTS (
+		AND enabled AND `+cronTenantAvailable+` AND lease_until=0 AND NOT EXISTS (
 		SELECT 1 FROM cron_jobs active WHERE active.tenant_id=$1 AND active.lease_until>0) RETURNING `+cronFields,
 		tenant, id, now))
 }

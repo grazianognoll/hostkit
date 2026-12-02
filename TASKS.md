@@ -7,9 +7,11 @@
 - [x] Session auth, Argon2id, admin MFA, tenant identity and HMAC-signed agent actions.
 - [x] Tenant and administrator API keys with scoped authentication, session-only management, limits, and audit attribution.
 - [x] Tenant provisioning and suspension, SFTP policy, site runtimes and routing, disk quotas and per-tenant aggregate container limits.
+- [x] Administrator customer deletion with preview, checkpoints, cron cancellation, notification cleanup, backup retention or purge, and audited tombstones. [Customer deletion](docs/TENANT-DELETION.md)
 - [x] Release 0 [site file manager](docs/FILES.md) with bounded JSON transfers, webroot browsing, and file editing.
 - [ ] Streamed file transfers, archive creation and extraction, and [managed WordPress installation, updates, and staging](docs/WORDPRESS.md).
 - [x] Managed MySQL and PostgreSQL, quota enforcement, and opt-in remote MySQL.
+- [x] Optional Roundcube for Docker Mailserver, Mailcow SOGo links, and webmail diagnostics.
 - [x] Mailcow and Docker Mailserver lifecycle, managed aliases and manual or Cloudflare DNS.
 - [x] Control-plane follow-ups for tenant webhooks, credential revocation, impersonation, MFA rate limits, DNS ownership expiry and Mailcow deletion.
 - [x] Tenant restic backup, asset-level restore, history and retention, database staging and resumable mailbox import.
@@ -26,6 +28,8 @@
 
 ## Operator acceptance
 
+- [ ] Exercise customer deletion with a disposable tenant on the Linux deployment, including the configured DNS, mail, billing, and backup providers.
+
 - Verify the cPanel workflow on a real WHM and UAPI source, including restricted SSH authorization and revocation, Debian or Ubuntu staging mounts, and a live test Cloudflare cutover and rollback.
 
 - [ ] Run the production guide with the systemd agent on Debian or Ubuntu and validate host firewall, SFTP, quotas and public HTTPS.
@@ -39,6 +43,8 @@
 
 ## Open engineering work
 
+- [ ] Implement reseller accounts and managed multi-server hosting in phases. See the [design and implementation sequence](docs/design/RESELLERS-MULTISERVER.md).
+
 - [x] Agent-mediated PostgreSQL cleanup windows for hard-blocked databases.
 - [ ] General database credential rotation and table-level PostgreSQL ACL drift.
 - [ ] Certificate status and automated SMTP delivery probes.
@@ -49,6 +55,7 @@
 
 - [x] Versioned customer automation API, OpenAPI discovery, idempotency, confirmation, dry-run and job waiting. See [Customer API v1](docs/API-V1.md).
 - [x] Customer MCP over HTTP and stdio, a scriptable CLI, and copyable agent setup on the API keys page. See [Agent setup](docs/AGENTS.md) and [CLI](docs/CLI.md).
+- [x] Per-site PHP version, settings and optional modules with validated job application and rollback. Split access, web errors and PHP-FPM logs with time and text filters. [Website operations](docs/WEBSITES.md#php-settings)
 - [x] Customer site environment, restart, runtime apply and logs, verified DNS zone records, managed aliases and mailbox resets, and backup run details and restore previews.
 
 ## Artifact deployment follow-up

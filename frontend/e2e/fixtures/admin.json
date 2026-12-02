@@ -22,6 +22,7 @@
         "failed": 0
       },
       "mail": {
+        "webmail_url": "https://mail.example.test/SOGo",
         "status": "ok",
         "backend": "Docker Mailserver",
         "version": "15"

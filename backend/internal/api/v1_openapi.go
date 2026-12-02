@@ -2,11 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
 	"sort"
 	"strings"
+
+	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
 
 type v1Schema = map[string]any
@@ -18,9 +21,30 @@ func v1FieldSchema(kind string) v1Schema {
 	switch kind {
 	case "id":
 		return v1Schema{"type": "string", "pattern": v1ID.String()}
+	case "php_settings":
+		props := v1Schema{}
+		for key, bounds := range repository.PHPNumeric {
+			units := ""
+			if key == "memory_limit" || key == "post_max_size" || key == "upload_max_filesize" {
+				units = " MiB (optional M suffix)"
+			}
+			props[key] = v1Schema{"anyOf": []v1Schema{{"type": "string"}, {"type": "null"}}, "description": fmt.Sprintf("%d–%d%s", bounds[0], bounds[1], units)}
+		}
+		for _, key := range []string{"display_errors", "short_open_tag", "opcache.enable", "error_reporting", "date.timezone", "extensions"} {
+			props[key] = v1Schema{"anyOf": []v1Schema{{"type": "string"}, {"type": "null"}}}
+		}
+		for _, key := range []string{"display_errors", "short_open_tag", "opcache.enable"} {
+			props[key].(v1Schema)["enum"] = []any{"on", "off", nil}
+		}
+		props["error_reporting"].(v1Schema)["enum"] = []any{"all", "production", "fatal", nil}
+		props["date.timezone"].(v1Schema)["description"] = "IANA timezone."
+		props["extensions"].(v1Schema)["description"] = "Comma-separated selection from " + strings.Join(repository.PHPExtensions, ", ") + "."
+		return v1Schema{"type": "object", "properties": props, "additionalProperties": false}
 	case "git_source":
 		return v1Schema{"type": "object", "required": []string{"type", "url", "ref"}, "additionalProperties": false,
 			"properties": v1Schema{"type": v1Schema{"type": "string", "enum": []string{"git"}}, "url": v1StringSchema(), "ref": v1StringSchema(), "subdir": v1StringSchema()}}
+	case "uri":
+		return v1Schema{"type": "string", "format": "uri"}
 	case "secret":
 		return v1Schema{"type": "string", "format": "password", "writeOnly": true}
 	case "objects":
@@ -89,7 +113,9 @@ func v1Operation(route v1Route) v1Schema {
 		params = append(params,
 			v1Param("tail", "query", false, v1Schema{"type": "integer", "minimum": 1, "maximum": 5000, "default": 200}, "Maximum lines returned."),
 			v1Param("since", "query", false, v1Schema{"type": "string", "format": "date-time"}, "Only logs since this RFC3339 timestamp."),
-			v1Param("stream", "query", false, v1Schema{"type": "string", "enum": []string{"stdout", "stderr", "all"}, "default": "all"}, "Container stream to read."))
+			v1Param("until", "query", false, v1Schema{"type": "string", "format": "date-time"}, "Only logs before this RFC3339 timestamp."),
+			v1Param("grep", "query", false, v1Schema{"type": "string", "maxLength": 256}, "Case-sensitive literal substring of redacted log lines."),
+			v1Param("stream", "query", false, v1Schema{"type": "string", "enum": []string{"access", "error", "php", "stdout", "stderr", "all"}, "default": "all"}, "Nginx access (stdout), web errors (stderr), or PHP-FPM errors. Legacy streams combine containers."))
 	}
 	if route.path == deploymentCollection+"/{dep}/logs" {
 		params = append(params, v1Param("cursor", "query", false, v1StringSchema(), "Next event cursor from the previous response."))
@@ -134,6 +160,15 @@ func v1Operation(route v1Route) v1Schema {
 		} else {
 			properties["has_more"] = v1FieldSchema("boolean")
 		}
+	case "tenant_deletion":
+		properties["name"] = v1StringSchema()
+		properties["status"] = v1Schema{"type": "string", "enum": []string{"provisioning", "active", "suspended", "deleting", "deletion_failed", "deleted"}}
+		properties["inventory"] = v1Schema{"type": "object", "additionalProperties": v1FieldSchema("strings")}
+		properties["deletion"] = v1Schema{"type": "object", "properties": v1Schema{
+			"job_id": v1FieldSchema("integer"), "name": v1StringSchema(), "completed": v1FieldSchema("strings"),
+			"backups": v1Schema{"type": "string", "enum": []string{"keep", "purge"}}, "failed_step": v1StringSchema(),
+			"reserved_until": v1FieldSchema("integer"), "backups_expire_at": v1FieldSchema("integer"), "backups_purged_at": v1FieldSchema("integer"),
+		}}
 	}
 	if route.dryRun {
 		properties["dry_run"] = v1FieldSchema("boolean")
@@ -160,9 +195,8 @@ func v1Operation(route v1Route) v1Schema {
 		"x-destructive": route.destructive, "parameters": params, "responses": responses,
 		"x-error-codes": []string{"invalid_request", "unauthenticated", "key_expired", "key_revoked", "scope_forbidden", "ip_not_allowed", "not_found", "rate_limited", "feature_not_enabled", "tenant_suspended", "unavailable", "internal_error"}}
 	if route.scope == keyIdentityScope || route.scope == adminIdentityScope {
-		if route.scope == keyIdentityScope {
-			operation["x-customer-key-only"] = true
-		} else {
+		operation["x-key-metadata"] = true
+		if route.scope == adminIdentityScope {
 			operation["x-admin-key-only"] = true
 		}
 		delete(operation, "x-required-scope")
@@ -172,8 +206,14 @@ func v1Operation(route v1Route) v1Schema {
 		}}
 	}
 	operation["x-async"] = route.async
+	if route.object == "tenant_deletion" && route.method == POST {
+		operation["x-destructive"] = true
+	}
 	if route.mcpDestructive {
 		operation["x-mcp-destructive"] = true
+	}
+	if route.path == "/admin/tenants/deletion" {
+		operation["x-mcp-excluded"] = "Use the ID-based tool after reviewing the targeted customer."
 	}
 	if route.artifact {
 		operation["x-mcp-excluded"] = "Binary streaming upload is available through the CLI and API."
@@ -193,10 +233,12 @@ func v1Operation(route v1Route) v1Schema {
 	}
 	if route.method == PUT && route.path == "/sites/{id}/deploy-webhook" {
 		properties["secret"] = v1StringSchema()
-	} else if route.path != siteFilesPath {
+	} else if route.object != "tenant_deletion" && route.path != siteFilesPath {
 		params = append(params, v1Param("Idempotency-Key", "header", false, v1Schema{"type": "string", "pattern": v1IdempotencyKey.String()}, "Replay an identical mutation for 24 hours."))
 	}
-	if route.object != "cron_job" && !route.stripeRequired {
+	if route.object == "tenant_deletion" {
+		responses["202"] = v1JSONResponse("Deletion queued.", envelope)
+	} else if route.object != "cron_job" && !route.stripeRequired {
 		params = append(params, v1Param("wait", "query", false, v1StringSchema(), "Wait for a queued job with a positive Go duration up to 60s."))
 	}
 	if route.dryRun {
@@ -212,6 +254,11 @@ func v1Operation(route v1Route) v1Schema {
 		}
 		schema := v1FieldSchema(kind)
 		switch name {
+		case "confirm":
+			schema["const"] = true
+		case "backups":
+			schema["enum"] = []string{"keep", "purge"}
+			schema["default"] = "keep"
 		case "engine":
 			schema["enum"] = []string{"mysql", "postgres"}
 		case "runtime":
@@ -250,6 +297,10 @@ func v1Operation(route v1Route) v1Schema {
 			schema["minimum"], schema["maximum"] = 1, 3600
 		case "ttl":
 			schema["minimum"], schema["maximum"] = 60, 86400
+		case "runtime_version":
+			if route.object == "site_php" {
+				schema["enum"] = []string{"8.2", "8.3", "8.4"}
+			}
 		case "build_preset":
 			schema["enum"] = []string{"none", "npm", "composer"}
 		case "provider":
@@ -308,6 +359,7 @@ var v1ResourceFields = map[string]string{
 	"deployment_settings":      "retain_releases:integer build_preset:string working_dir:string output_dir:string",
 	"release":                  "number:integer source:string git_url:string git_ref:string git_commit:string trigger_kind:string artifact_sha256:string status:string created_at:timestamp activated_at:timestamp size_bytes:integer pruned:boolean",
 	"cron_job":                 "tenant_id:id site_id:nullable_id schedule:string command:string timezone:string timeout_seconds:integer enabled:boolean next_at:timestamp requested_at:timestamp last_run_at:timestamp last_status:string last_exit_code:nullable_integer last_output:string created_at:timestamp updated_at:timestamp",
+	"site_php":                 "runtime_version:string settings:php_settings",
 	"site_logs":                "text:string",
 	"site_environment":         "entries:objects",
 	"site_environment_entry":   "site_id:id name:string value:string secret:boolean updated_at:timestamp fingerprint:string",
@@ -320,7 +372,7 @@ var v1ResourceFields = map[string]string{
 	"database_user":            "username:string engine:string status:string remote_cidrs:string",
 	"database_grant":           "database_id:id user_id:id privilege:string status:string",
 	"cleanup_window":           "remaining_opens:integer",
-	"mail_domain":              "domain_name:string mailcow_active:boolean max_mailboxes:integer quota_mb:integer",
+	"mail_domain":              "domain_name:string mailcow_active:boolean max_mailboxes:integer quota_mb:integer webmail_url:uri",
 	"mailbox":                  "mailcow_domain_id:id local_part:string display_name:string quota_mb:integer active:boolean",
 	"mailbox_usage":            "bytes:integer",
 	"forwarding_rule":          "source:string destination:string enabled:boolean",
@@ -407,6 +459,7 @@ func v1LLMs(w http.ResponseWriter, r *http.Request) {
 Use the panel HTTPS origin with /api/v1/. Read [OpenAPI](/api/v1/openapi.json).
 Send Authorization: Bearer hk_live_… using a customer API key. Omit cookies.
 MCP clients can connect to /mcp with the same customer credential.
+Administrators with admin:write can preview, queue and retry deletion at /api/v1/admin/tenants/{id}/deletion or via MCP. POST requires JSON confirm: true and the exact customer name.
 IDs are JSON strings. Timestamps use RFC 3339. Read data and request_id.
 Lists accept limit (50 by default, up to 200) and the previous next_cursor.
 Read [error codes](/api/v1/errors). Follow the error hint and Retry-After when present.
@@ -434,7 +487,7 @@ Paths below are relative to /api/v1.
 - Static site: POST /sites with {"name":"docs","runtime":"static"}. Upload files through the existing SFTP workflow, add and verify a hostname, then POST /sites/{id}/deploy and wait for the job.
 - Domain: POST /sites/{site}/domains with {"hostname":"docs.example.com"}. Publish verification_token as TXT at _hostkit-challenge.docs.example.com, POST /domains/{id}/check and inspect GET /domains/{id}/dns-status.
 - Database: POST /databases with name and engine. POST /database-users with name, matching engine and password. After both jobs succeed, POST /database-grants with database_id, user_id and the least privilege needed.
-- Site operations: POST /sites/{id}/restart to restart existing containers. GET /sites/{id}/logs with tail, since and stream. Manage variables using /sites/{id}/env. Secret values are write-only.
+- Site operations: POST /sites/{id}/restart to restart existing containers. GET /sites/{id}/logs with tail, since, until, stream and grep. Read or update PHP settings and version at /sites/{id}/php. Manage variables using /sites/{id}/env. Secret values are write-only.
 - Cron: GET /cron with read. With sites:write, POST /cron with schedule and command, POST /cron/{id}/run for an enabled job, and GET /cron/{id} to poll its latest result. MCP run and delete require confirmation.
 - DNS: Use /dns/zones/{domain}/records for a verified zone. Apply instructions at the provider for manual zones.
 - Mailbox: Provision a verified hostname via POST /mail-domains and check DNS via POST /mail-domains/{id}/dns. POST /mailboxes with mailcow_domain_id, local_part and password. Use /mail/aliases for forwarding and POST /mailboxes/{id}/reset-password to rotate a mailbox password.

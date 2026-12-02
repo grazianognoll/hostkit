@@ -71,17 +71,28 @@ func TestCronWorkerLeaseAndDispatch(t *testing.T) {
 	var calls atomic.Int32
 	started := make(chan struct{})
 	release := make(chan struct{})
+	deletionRun := make(chan struct{})
+	releaseDeletionRun := make(chan struct{})
+	defer close(releaseDeletionRun)
 	server := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if calls.Add(1) == 1 {
+		var request agentclient.ExecuteRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+		}
+		switch calls.Add(1) {
+		case 1:
 			close(started)
 			select {
 			case <-release:
 			case <-r.Context().Done():
 			}
-		}
-		var request agentclient.ExecuteRequest
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			t.Error(err)
+		case 3:
+			close(deletionRun)
+			select {
+			case <-r.Context().Done():
+			case <-releaseDeletionRun:
+			}
+			return
 		}
 		var input struct {
 			Tenant  string `json:"tenant_linux_user"`
@@ -164,6 +175,42 @@ func TestCronWorkerLeaseAndDispatch(t *testing.T) {
 	if err != nil || len(audit) != 2 || strings.Contains(fmt.Sprint(audit), "node task.js") {
 		t.Fatal("run audit missing or contained command text")
 	}
+	if err := repo.Request(ctx, tenant.ID, first.ID, now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	runContext, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	go func() { result <- a.processCron(runContext) }()
+	select {
+	case <-deletionRun:
+	case err := <-result:
+		t.Fatalf("run was not dispatched before deletion: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("cron dispatch did not start")
+	}
+	actor, err := store.Users().Create(ctx, repository.User{Username: "cron-admin", Role: repository.RoleAdmin, Status: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Deletions().Begin(ctx, tenant.ID, actor.ID, tenant.ClientName, "keep"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("deletion did not cancel the in-flight agent call")
+	}
+	stopped, err := repo.Get(ctx, tenant.ID, first.ID)
+	if err != nil || stopped.LastStatus != "interrupted" || stopped.LeaseUntil != 0 {
+		t.Fatalf("canceled run left an incorrect result: %+v, %v", stopped, err)
+	}
+	if err := b.processCron(ctx); err != nil || calls.Load() != 3 {
+		t.Fatalf("unexpected dispatch after deletion: %v", err)
+	}
+
 }
 
 func TestCronExpiredLeaseIsNeverReplayed(t *testing.T) {
@@ -179,7 +226,7 @@ func TestCronExpiredLeaseIsNeverReplayed(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := store.Cron()
-	job, err := repo.Create(ctx, repository.CronJob{TenantID: tenant.ID, Schedule: "@daily", Timezone: "UTC", Timeout: 1})
+	job, err := repo.Create(ctx, repository.CronJob{TenantID: tenant.ID, Schedule: "@daily", Timezone: "UTC", Timeout: 1, Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}

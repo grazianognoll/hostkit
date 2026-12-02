@@ -12,20 +12,25 @@ hostkit sites show 42
 hostkit domains add 42 docs.example.com
 hostkit domains verify 16 --wait
 hostkit deploy 42 --git https://git.example.com/team/docs.git --ref main --wait
+hostkit logs 42 --stream php --since 1h --grep "Fatal error"
 hostkit logs 42 --deployment 91 -f
+hostkit php get 42
+hostkit php set 42 runtime_version=8.4 memory_limit=32M display_errors=off --wait
 hostkit rollback 42 --release 2 --yes --wait
 ```
 
 Use numeric resource IDs from the API. `deploy SITE` deploys existing site content. `deploy SITE --tar FILE` streams a gzip-compressed tar archive. Supply `--wait` for up to 60 seconds of inline job waiting. A queued response includes its identifier. Resume with `hostkit jobs wait JOB` using a key with `read` scope. For deployment status with a deploy-only key, use `hostkit api GET /sites/42/deployments/91`.
 
-`logs SITE` reads recent runtime logs. `-f` polls every five seconds. Runtime logs are bounded text snapshots and may overlap between polls. Deployment logs use API event cursors and finish when the deployment ends.
+`logs SITE` reads recent runtime logs. `-f` polls every five seconds. Runtime logs are bounded text snapshots and may overlap between polls. Use `--stream access|error|php`, `--since` and `--until` with RFC3339 timestamps or relative durations such as `1h`, and `--grep` for literal matching. Redirect the command output to save a text file. Deployment logs use API event cursors and finish when the deployment ends.
+
+`php set SITE key=value ...` updates the listed overrides. Leave the value empty to reset an override, for example `hostkit php set 42 memory_limit=`. Use `extensions=intl,gd,zip` to set the optional module list and `extensions=` to clear it. `--wait` can return a pending job if application takes longer than the wait window. Check the job before assuming a live site has changed. [PHP settings](WEBSITES.md#php-settings)
 
 | Area | Commands |
 | --- | --- |
 | Sites | `sites list`, `sites create NAME`, `sites show SITE`, `sites delete SITE --yes` |
 | Environment | `env list SITE`, `env set SITE NAME`, `env unset SITE NAME --yes` |
 | Databases | `db list`, `db create NAME --engine mysql`, `db user NAME --engine mysql`, `db grant DATABASE USER --privilege SELECT` |
-| Mail | `mail domain HOSTNAME`, `mail mailbox DOMAIN LOCAL_PART`, `mail alias SOURCE DESTINATION` |
+| Mail | `mail domains` (includes webmail URL when configured), `mail domain HOSTNAME`, `mail mailbox DOMAIN LOCAL_PART`, `mail alias SOURCE DESTINATION` |
 | Domains | `domains add SITE HOSTNAME`, `domains verify DOMAIN` |
 | Backups | `backups run`, `backups list`, `backups list --target local`, `backups restore KIND RESOURCE TARGET SNAPSHOT MODE --yes` |
 | Cron | `cron list`, `cron show ID`, `cron create SCHEDULE`, `cron update ID`, `cron run ID`, `cron delete ID --yes` |
@@ -65,6 +70,10 @@ Omit `--site` on create for a tenant-wide job, or pass `--tenant-wide` on update
 | 6 | The job was still running when the wait ended |
 
 Use `hostkit --help` for flags. Enable completion with `source <(hostkit completion bash)` in Bash or `source <(hostkit completion zsh)` in Zsh. [Customer API](API-V1.md)
+
+### Customer deletion
+
+Use an administrator key with `admin:write`. Run `hostkit tenants preview TENANT_ID` to review the inventory or check progress. Run `hostkit tenants delete TENANT_ID --confirm NAME` with the exact customer name. The ID is optional when selecting by exact name. Use the ID to pin a previously reviewed customer on retry. Backups are kept for the retention window by default. Add `--purge-backups` to forget and prune them during deletion. Retry with the same name and backup choice after resolving a failed step. [Customer deletion](TENANT-DELETION.md)
 
 ## Site files
 

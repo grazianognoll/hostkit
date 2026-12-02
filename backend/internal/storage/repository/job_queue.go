@@ -51,6 +51,10 @@ func (r SQLJobs) ByID(ctx context.Context, id int64) (Job, error) {
 func (r SQLJobs) ClaimNextPending(ctx context.Context) (Job, error) { return r.claim(ctx, "general") }
 func (r SQLJobs) ClaimBackup(ctx context.Context) (Job, error)      { return r.claim(ctx, "backup") }
 
+func (r SQLJobs) ClaimTenantDeletion(ctx context.Context) (Job, error) {
+	return r.claim(ctx, "tenant_deletion")
+}
+
 func (r SQLJobs) ClaimCPanelImport(ctx context.Context) (Job, error) { return r.claim(ctx, "cpanel") }
 
 func (r SQLJobs) ClaimCPanelPull(ctx context.Context) (Job, error) {
@@ -85,6 +89,7 @@ func (r SQLJobs) claim(ctx context.Context, lane string) (Job, error) {
 		attempts=attempts+1, worker_id=$1, lease_until=$2, started_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP
 		WHERE id=(SELECT id FROM jobs
 			WHERE (CASE WHEN type IN ('backup_run','backup_restore') THEN 'backup'
+				WHEN type IN ('tenant_deletion','tenant_backup_expiry') THEN 'tenant_deletion'
 				WHEN type = 'cpanel_import_web' THEN 'cpanel'
 				WHEN type = 'cpanel_source_pull' THEN 'cpanel_pull' ELSE 'general' END) = $3
 			AND ((status='pending' AND `+due+`) OR (status='running' AND (lease_until IS NULL OR `+leaseAge+`)))

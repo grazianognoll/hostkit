@@ -8,6 +8,7 @@ import (
 
 // Store groups repository interfaces so implementations can be swapped.
 type Store interface {
+	Deletions() DeletionRepository
 	Notifications() NotificationRepository
 	Cron() CronRepository
 	APIIdempotency() APIIdempotencyRepository
@@ -100,6 +101,8 @@ type SSHKeyRepository interface {
 }
 
 type SiteRepository interface {
+	PHPSettings(ctx context.Context, tenantID, siteID int64) (version, settings string, err error)
+	SetPHPSettings(ctx context.Context, tenantID, siteID int64, settings string) error
 	ConfirmDeployment(ctx context.Context, tenantID, siteID int64, status string) error
 	DeleteConfirmed(ctx context.Context, tenantID, siteID int64) error
 	DueRouting(ctx context.Context, now int64) ([]Site, error)
@@ -139,6 +142,7 @@ type JobRepository interface {
 	Create(context.Context, Job) (Job, error)
 	ByID(context.Context, int64) (Job, error)
 	ClaimNextPending(context.Context) (Job, error)
+	ClaimTenantDeletion(context.Context) (Job, error)
 	ClaimBackup(context.Context) (Job, error)
 	ClaimCPanelImport(context.Context) (Job, error)
 	ClaimCPanelPull(context.Context) (Job, error)

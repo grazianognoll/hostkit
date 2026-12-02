@@ -96,7 +96,7 @@ func (r *tenantRepo) Update(ctx context.Context, t repository.Tenant) (repositor
 	return scanTenant(row)
 }
 func (r *tenantRepo) ConfirmServiceStatus(ctx context.Context, tenantID, jobID int64, status string) error {
-	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `UPDATE tenants SET status = $1, service_status_job_id = $2, updated_at = NOW() WHERE id = $3 AND service_status_job_id <= $2`, status, jobID, tenantID)
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `UPDATE tenants SET status = $1, service_status_job_id = $2, updated_at = NOW() WHERE id = $3 AND service_status_job_id <= $2 AND status NOT IN ('deleting','deletion_failed','deleted')`, status, jobID, tenantID)
 	return err
 }
 
@@ -774,7 +774,7 @@ func (r *resourceUsageRepo) DeleteOlderThanDays(ctx context.Context, days int) (
 // --- Webhook ---
 func (r *webhookRepo) Create(ctx context.Context, w repository.Webhook) (repository.Webhook, error) {
 	var out repository.Webhook
-	row := r.db.QueryRowContext(ctx, `INSERT INTO webhooks (tenant_id,url,events,secret,active) VALUES ($1,$2,$3,$4,$5) RETURNING id,tenant_id,url,events,secret,active,created_at,updated_at`, w.TenantID, w.URL, w.Events, w.Secret, w.Active)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `INSERT INTO webhooks (tenant_id,url,events,secret,active) VALUES ($1,$2,$3,$4,$5) RETURNING id,tenant_id,url,events,secret,active,created_at,updated_at`, w.TenantID, w.URL, w.Events, w.Secret, w.Active)
 	err := row.Scan(&out.ID, &out.TenantID, &out.URL, &out.Events, &out.Secret, &out.Active, &out.CreatedAt, &out.UpdatedAt)
 	return out, err
 }

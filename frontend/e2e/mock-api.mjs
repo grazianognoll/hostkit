@@ -18,11 +18,15 @@ export const credentials = {
   admin: { username: accounts.admin.profile.username, password, totp_code: "123456" },
 };
 
-export async function mockApi(page, role, { stripeBilling = true } = {}) {
+export async function mockApi(page, role, { stripeBilling = true, webmail = true } = {}) {
   const unmocked = [];
   const calls = [];
   const violations = [];
   const data = structuredClone({ ...customer, ...admin });
+  if (!webmail) {
+    for (const domain of data["GET /api/me/mailcow/domains"].domains) delete domain.webmail_url;
+    delete data["GET /api/admin/dashboard"].health.mail.webmail_url;
+  }
   const deletions = [];
   if (!stripeBilling) {
     Object.assign(data["GET /api/me/billing"], { stripe_enabled: false, portal_available: false, checkout_available: false });
@@ -31,6 +35,7 @@ export async function mockApi(page, role, { stripeBilling = true } = {}) {
   data["GET /api/admin/billing/invoices"] = data["GET /api/me/billing/invoices"];
   data["GET /api/admin/tenants/1/billing/invoices"] = data["GET /api/me/billing/invoices"];
   data["GET /api/admin/tenants/2/billing/invoices"] = { items: [], next_offset: null };
+  let tenantDeletion;
   const files = new Map([["index.html", "aGVsbG8K"]]);
   const keys = structuredClone(keyFixture.items);
   const origin = `http://127.0.0.1:${Number(process.env.HOSTKIT_E2E_PORT ?? 3111)}`;
@@ -81,11 +86,13 @@ export async function mockApi(page, role, { stripeBilling = true } = {}) {
       "GET /api/admin/tenants/1/billing/outbox",
     ].includes(key);
     const keyRequest = /^\/api\/(?:me|admin)\/api-keys(?:\/\d+|\/revoke-all)?$/.test(url.pathname);
+    const phpMutation = key === "PATCH /api/me/sites/1/php";
     const envMutation = method !== "GET" && /^\/api\/me\/sites\/1\/env(?:\/[A-Z0-9_]+)?$/.test(url.pathname);
+    const tenantDeletionRequest = url.pathname === "/api/admin/tenants/1/deletion";
     const fileOperation = key === "POST /api/me/sites/1/files";
     const cronItem = url.pathname.match(/^\/api\/me\/cron\/(\d+)(\/run)?$/);
     const mutation = mutations[key] ?? mutations[template];
-    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || cronItem || mutation || fileOperation || envMutation || loginFinish || keyRequest)) {
+    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || cronItem || mutation || fileOperation || envMutation || phpMutation || loginFinish || keyRequest || tenantDeletionRequest)) {
       unmocked.push(`${key}${url.search}`);
       return send(404, { error: "Unmocked API call" });
     }
@@ -104,7 +111,20 @@ export async function mockApi(page, role, { stripeBilling = true } = {}) {
       return send(403, { error: "Invalid CSRF token" });
     }
 
-
+    if (tenantDeletionRequest) {
+      const tenant = data["GET /api/admin/tenants/1"];
+      const name = tenant.ClientName;
+      if (method === "GET") {
+        return send(200, { name, status: tenant.Status, ...(tenantDeletion ? { deletion: tenantDeletion } :
+          { inventory: { sites: ["Main website"], "local backup snapshots": ["snapshot-1"], "cron jobs": ["7"], "pending notifications": ["quota"], "cached Stripe invoices": data["GET /api/admin/tenants/1/billing/invoices"].items.map(({ id }) => id) } }) });
+      }
+      const input = request.postDataJSON();
+      if (input.confirm !== true || input.name !== name) return send(400, { error: "Confirmation required" });
+      tenant.Status = tenantDeletion ? "deleted" : "deletion_failed";
+      tenantDeletion = { job_id: 9, backups: input.backups, completed: ["suspend services"],
+        ...(tenant.Status === "deletion_failed" ? { failed_step: "mail" } : {}) };
+      return send(202, { name, status: "deleting", deletion: tenantDeletion });
+    }
     if (method === "POST" && /^\/api\/admin\/(?:billing\/(?:coupons|promotion-codes)|tenants\/\d+\/billing\/apply-coupon)/.test(url.pathname)) {
       call.body = request.postDataJSON();
       if (!request.headers()["idempotency-key"]) violations.push(`Missing Stripe mutation idempotency key: ${key}`);
@@ -157,6 +177,22 @@ export async function mockApi(page, role, { stripeBilling = true } = {}) {
       if (method === "PATCH") Object.assign(job, request.postDataJSON());
       if (method === "POST") Object.assign(job, { last_status: "succeeded", last_exit_code: 0, last_output: "Command complete", last_run_at: 1767355200 });
       return send(mutation[0], safe(job));
+    }
+    if (phpMutation) {
+      const input = request.postDataJSON();
+      call.body = input;
+      const php = data["GET /api/me/sites/1/php"];
+      if (input.runtime_version) php.runtime_version = input.runtime_version;
+      for (const [name, value] of Object.entries(input.settings || {})) {
+        if (value === null) delete php.settings[name];
+        else php.settings[name] = value;
+      }
+      return send(202, { job_id: 8, job_status: "queued" });
+    }
+    if (key === "GET /api/me/sites/1/logs") {
+      const log = data[key].text;
+      const grep = url.searchParams.get("grep");
+      return send(200, { text: grep ? log.split("\n").filter((line) => line.includes(grep)).join("\n") : log });
     }
     if (envMutation) {
       const entries = data["GET /api/me/sites/1/env"].entries;

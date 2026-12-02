@@ -278,3 +278,39 @@ func writeWebsiteFile(root *os.Root, paths []string, data io.Reader, size int64)
 	}
 	return nil
 }
+
+// RemoveTenantImport removes only the stored archive and delivery for a
+// validated import belonging to the caller's tenant.
+func RemoveTenantImport(tenant, id string) error {
+	if !validTenantID(tenant) || !ValidID(id) {
+		return ErrStage
+	}
+	dir, _, err := Config()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(dir); os.IsNotExist(err) {
+		return nil
+	}
+	if err := validateSpool(dir); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return ErrStage
+	}
+	defer root.Close()
+	for _, folder := range []string{"deliveries", filepath.Join("deliveries", tenant)} {
+		info, err := root.Lstat(folder)
+		if os.IsNotExist(err) {
+			return RemoveStage(dir, id)
+		}
+		if err != nil || !info.IsDir() || !ownedSpool(info) || info.Mode().Perm() != 0700 {
+			return ErrStage
+		}
+	}
+	if err := root.RemoveAll(filepath.Join("deliveries", tenant, id)); err != nil {
+		return err
+	}
+	return RemoveStage(dir, id)
+}

@@ -1,0 +1,74 @@
+# Apply after compose.yml and enable the webmail profile.
+services:
+  mailserver:
+    networks:
+      default:
+      webmail-mail:
+        aliases: ["${HOSTKIT_MAIL_HOST:?Set HOSTKIT_MAIL_HOST}"]
+
+  webmail:
+    profiles: [webmail]
+    image: roundcube/roundcubemail:1.6.16-apache@sha256:ac3fb7cd2a7a6e21603002b9a045e65e980af185eef62b7e3507c0e5e78d296f
+    container_name: hostkit-webmail
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    environment:
+      HOSTKIT_MAIL_HOST: "${HOSTKIT_MAIL_HOST:?Set HOSTKIT_MAIL_HOST}"
+      HOSTKIT_WEBMAIL_HOST: "${HOSTKIT_WEBMAIL_HOST:?Set HOSTKIT_WEBMAIL_HOST}"
+      HOSTKIT_PANEL_HOST: "${HOSTKIT_PANEL_HOST:-}"
+      ROUNDCUBEMAIL_DB_TYPE: sqlite
+      ROUNDCUBEMAIL_UPLOAD_MAX_FILESIZE: 10M
+    networks: [webmail-mail, webmail-ingress]
+    depends_on:
+      mailserver:
+        condition: service_started
+    volumes:
+      - webmail-db:/var/roundcube/db
+      - webmail-keys:/var/roundcube/keys
+      - ./webmail/config.php:/var/roundcube/config/hostkit.php:ro
+      - ./webmail/bootstrap.php:/entrypoint-tasks/pre-setup/hostkit:ro
+      - ./webmail/health.php:/usr/local/lib/hostkit-webmail-health.php:ro
+    healthcheck:
+      test: [CMD, php, /usr/local/lib/hostkit-webmail-health.php]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    labels:
+      org.hostkit.service: webmail
+      traefik.enable: "true"
+      hostkit.edge: hostkit-edge
+      traefik.docker.network: hostkit-webmail-ingress
+      traefik.http.services.hostkit-webmail.loadbalancer.server.port: "80"
+      traefik.http.routers.hostkit-webmail.rule: "Host(`${HOSTKIT_WEBMAIL_HOST:?Set HOSTKIT_WEBMAIL_HOST}`)"
+      traefik.http.routers.hostkit-webmail.priority: "20000"
+      traefik.http.routers.hostkit-webmail.service: hostkit-webmail
+      traefik.http.routers.hostkit-webmail.entrypoints: websecure
+      traefik.http.routers.hostkit-webmail.tls.certresolver: hostkit
+      traefik.http.routers.hostkit-webmail.middlewares: hostkit-webmail-headers,hostkit-webmail-rate
+      traefik.http.routers.hostkit-webmail-redirect.rule: "Host(`${HOSTKIT_WEBMAIL_HOST:?Set HOSTKIT_WEBMAIL_HOST}`)"
+      traefik.http.routers.hostkit-webmail-redirect.priority: "20000"
+      traefik.http.routers.hostkit-webmail-redirect.entrypoints: web
+      traefik.http.routers.hostkit-webmail-redirect.service: noop@internal
+      traefik.http.routers.hostkit-webmail-redirect.middlewares: hostkit-webmail-https
+      traefik.http.middlewares.hostkit-webmail-https.redirectscheme.scheme: https
+      traefik.http.middlewares.hostkit-webmail-https.redirectscheme.permanent: "true"
+      traefik.http.middlewares.hostkit-webmail-headers.headers.contentsecuritypolicy: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'"
+      traefik.http.middlewares.hostkit-webmail-headers.headers.contenttypenosniff: "true"
+      traefik.http.middlewares.hostkit-webmail-headers.headers.referrerpolicy: no-referrer
+      traefik.http.middlewares.hostkit-webmail-headers.headers.stsseconds: "31536000"
+      traefik.http.middlewares.hostkit-webmail-headers.headers.customresponseheaders.Server: ""
+      traefik.http.middlewares.hostkit-webmail-headers.headers.customresponseheaders.X-Powered-By: ""
+      traefik.http.middlewares.hostkit-webmail-rate.ratelimit.average: "20"
+      traefik.http.middlewares.hostkit-webmail-rate.ratelimit.burst: "60"
+
+networks:
+  webmail-mail:
+    internal: true
+  webmail-ingress:
+    name: hostkit-webmail-ingress
+    external: true
+
+volumes:
+  webmail-db:
+  webmail-keys:

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -50,7 +51,16 @@ func (d *dmsBackend) Health(ctx context.Context, host string) mailcow.Health {
 			conn.Close()
 		}
 	}
+	if os.Getenv("HOSTKIT_WEBMAIL_HOST") != "" {
+		check("webmail_container", d.webmailHealthy(ctx))
+	}
 	return report
+}
+
+func (d *dmsBackend) webmailHealthy(ctx context.Context) bool {
+	raw, err := d.host.run(ctx, "", nil, nil, "docker", "inspect", "--type=container",
+		"--format", "{{.State.Health.Status}} {{index .Config.Labels \"org.hostkit.service\"}}", "--", "hostkit-webmail")
+	return err == nil && strings.TrimSpace(string(raw)) == "healthy webmail"
 }
 
 func (d *dmsBackend) EnsureDKIM(ctx context.Context, domain string) (mailcow.DKIM, error) {

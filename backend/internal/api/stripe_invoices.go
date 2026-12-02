@@ -73,6 +73,12 @@ func (s *Server) syncInvoiceEvent(ctx context.Context, event stripe.Event) error
 		return err
 	}
 	return s.store.WithDatabaseTransaction(ctx, tenant, func(ctx context.Context) error {
+		if err := s.requireTenantMutation(ctx, tenant); err != nil {
+			if errors.Is(err, repository.ErrTenantDeletionConflict) {
+				return nil
+			}
+			return err
+		}
 		state, err := store.StripeState(ctx, tenant)
 		if err != nil || state.CustomerID != ref.Customer.ID {
 			return err
@@ -172,6 +178,9 @@ func (s *Server) handleStripeInvoices(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		count := 0
 		err := s.store.WithDatabaseTransaction(ctx, tenant, func(ctx context.Context) error {
+			if err := s.requireTenantMutation(ctx, tenant); err != nil {
+				return err
+			}
 			state, err := s.store.Billing().StripeState(ctx, tenant)
 			if err != nil {
 				return err

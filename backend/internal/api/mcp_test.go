@@ -55,7 +55,7 @@ func TestMCPRegistryCoverage(t *testing.T) {
 		if covered[op] == (catalog.Excluded[op] != "") {
 			t.Errorf("%s needs exactly one tool or exclusion", op)
 		}
-		if !covered[op] && route.scope != keyIdentityScope && route.scope != adminIdentityScope && !route.artifact {
+		if !covered[op] && route.scope != keyIdentityScope && route.scope != adminIdentityScope && !route.artifact && route.path != "/admin/tenants/deletion" {
 			t.Errorf("unexpected exclusion for %s", op)
 		}
 	}
@@ -117,6 +117,7 @@ func TestMCPHTTP(t *testing.T) {
 		{"customer cannot call admin coupons", billingRead, "", POST, mcpCall("list_coupons", `{}`), 200, "scope_forbidden", ""},
 
 		{"admin key", adminKey, "", POST, list, 200, `"name":"list_coupons"`, `"name":"list_invoices"`},
+		{"admin cannot call customer invoices", adminKey, "", POST, mcpCall("list_invoices", `{}`), 200, "scope_forbidden", ""},
 		{"IP-restricted key", restricted, "", POST, ping, 403, "ip_not_allowed", ""},
 		{"get without streaming", readKey, "", GET, "", 405, "", ""},
 		{"parse error", readKey, "", POST, `{"jsonrpc":`, 400, "-32700", ""},

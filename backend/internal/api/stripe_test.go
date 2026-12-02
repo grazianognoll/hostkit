@@ -19,6 +19,7 @@ import (
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
 	"github.com/emanuele/hostkit/backend/internal/agenttest"
+	"github.com/emanuele/hostkit/backend/internal/apikeys"
 	"github.com/emanuele/hostkit/backend/internal/billing"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/notify"
@@ -493,6 +494,46 @@ func testStripeCheckoutAndLifecycle(t *testing.T, db *sql.DB, store repository.S
 	}
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM billing_outbox WHERE event_type='billing.service.confirmed' AND tenant_id=$1`, owned.ID).Scan(&confirmed); err != nil || confirmed != 2 {
 		t.Fatalf("confirmed billing transitions = %d %v", confirmed, err)
+	}
+}
+
+func TestStripeInvoiceAccessByTenantStatus(t *testing.T) {
+	f := setupAPIKeyTest(t, false)
+	_, key := f.issue(t, f.user, f.session, []string{apikeys.BillingRead}, 300, nil)
+	s := NewServer(f.store, Config{APIKeys: f.cfg, Stripe: &billing.Stripe{}, DisableAdminMFA: true})
+	f.handler = s.Handler()
+	id := *f.user.TenantID
+	if err := f.store.Billing().SaveStripeState(t.Context(), repository.StripeState{TenantID: id, Provider: "stripe", CustomerID: "cus_Deleting", SuspensionJob: 42}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		status string
+		code   int
+	}{
+		{"suspended", http.StatusOK},
+		{"deleting", http.StatusForbidden},
+		{"deletion_failed", http.StatusForbidden},
+		{"deleted", http.StatusForbidden},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			// Keep the key and session live to exercise the status guard itself.
+			if _, err := f.db.Exec("UPDATE tenants SET status=$1, service_status_job_id=42 WHERE id=$2", tc.status, id); err != nil {
+				t.Fatal(err)
+			}
+			expectKeyStatus(t, v1TestCall(f, GET, "/billing/invoices", key, "", ""), tc.code, "")
+			expectKeyStatus(t, f.call(GET, "/api/me/billing/invoices", &f.session, "", "", ""), tc.code, "")
+			if repository.TenantDeleting(tc.status) {
+				path := fmt.Sprintf("/api/admin/tenants/%d/billing", id)
+				expectKeyStatus(t, f.call(POST, path+"/invoices/resync", &f.adminSession, "", "", ""), http.StatusConflict, "")
+				expectKeyStatus(t, f.call(POST, path+"/apply-coupon", &f.adminSession, "", `{"coupon_id":"offer","confirm":true}`, ""), http.StatusConflict, "")
+				event := stripe.Event{ID: "evt_LateInvoice", Type: stripe.EventType("invoice.updated"), Data: &stripe.EventData{
+					Raw: json.RawMessage(`{"id":"in_Late","customer":"cus_Deleting"}`),
+				}}
+				if err := s.syncInvoiceEvent(t.Context(), event); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
 }
 

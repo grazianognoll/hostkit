@@ -17,6 +17,7 @@ The panel provides self-service tools for clients and management/provisioning to
 - Authentication with password + optional TOTP + optional WebAuthn passkeys
 - Client self-service for SFTP password/auth mode, SSH keys, domains, email forwarding
 - Admin provisioning of new client accounts and feature toggles
+- Administrator customer deletion with typed confirmation, tenant-scoped cleanup including cron and notification data, backup retention, and audit-preserving tombstones
 - Admin-managed plans and tenant overrides, daily usage snapshots and signed billing events
 - Optional Stripe Checkout and Customer Portal with subscription plan assignment and billing-specific suspension
 - Tenant-scoped Stripe invoice history and admin resync, Stripe Tax or manual rates, and audited Stripe coupon and promotion-code administration. [Stripe billing](docs/BILLING.md)
@@ -27,6 +28,8 @@ The panel provides self-service tools for clients and management/provisioning to
 
 ### Out of Scope (v1)
 
+- Customer self-service account deletion
+- Reseller accounts, reseller billing and managed multi-server placement and migration. See the [reseller and multi-server design](docs/design/RESELLERS-MULTISERVER.md).
 - HostKit-generated invoices and metered payments
 - Domain ownership blocking, approval and periodic DNS revalidation
 - Multi-user client accounts (exactly one panel user per client in v1)
@@ -98,6 +101,7 @@ All mutating infrastructure actions must execute as async jobs through the agent
   - Check public DNS pointing separately and configure HTTPS, canonical hostname, and path redirects.
 - Schedule tenant-wide and per-site cron jobs using leased worker ticks, plan quotas, and signed agent dispatch to a bounded nonroot PHP or Node runtime. The panel, API v1, CLI and MCP manage schedules and report the latest result. [Cron jobs](docs/CRON.md)
 - Deploy site archives and Git revisions through API v1 with tenant scope, isolated offline build presets, atomic release selection and rollback. The Deployments tab manages Git releases, repository credentials, and push webhook setup. Git requires an opted-in systemd agent. [Site deployments](docs/DEPLOYS.md)
+- Manage per-site PHP version, allow-listed limits and extensions. The agent checks the deployed service budget, validates generated PHP/FPM configuration and restores the previous deployment configuration after a failed live recreation. Logs expose bounded web access, web errors and PHP-FPM errors with time and literal text filters. [Website operations](docs/WEBSITES.md#php-settings)
 - Deploy, start, stop, and delete tenant-owned static Nginx, PHP-FPM, or Node.js 22 sites. Confirm panel deployment state from agent operations and show live container status.
 - Manage email forwarding rules for owned domains
 - Customer hostnames use ASCII DNS labels, including Punycode, with at least two labels and a maximum length of 253 bytes. The API normalizes case and rejects wildcards and trailing dots. Website claims must also leave enough space for the DNS challenge label.
@@ -138,6 +142,7 @@ All mutating infrastructure actions must execute as async jobs through the agent
 
 - Mailcow and Docker Mailserver run as separate Compose projects. Mailcow remains the default. The DMS driver uses the local container, watched FILE accounts and aliases, and a private ownership journal. Signed tenant-scoped agent actions use its HTTPS API for domain and mailbox management, alias reconciliation, DKIM and usage.
 - Mail domain activation requires confirmed mail provisioning and a website hostname claim proved within 24 hours. Verified claims are rechecked daily, and expired proofs withdraw routes and block mail operations.
+- Docker Mailserver supports opt-in Roundcube on an operator-owned HTTPS hostname with verified IMAPS and STARTTLS submission. Roundcube uses separate SQLite and session-key volumes. Mailcow uses its bundled SOGo. The panel, customer API, MCP and CLI expose the configured webmail URL.
 - Mailcow mutations require the matching tenant and reservation marker. Ordinary domain deletion refuses unmanaged mailboxes and aliases. An audited admin force operation still requires the marker. Alias reconciliation mutates only aliases whose Mailcow ID and source are recorded for that domain. Quotas are capped by tenant feature limits and enforced by Mailcow for domains and mailboxes and by Dovecot for DMS mailboxes.
 - Manual DNS and Cloudflare publishing share the expected mail records and resolver checks. Customer Cloudflare tokens are stored encrypted. The agent polls the selected backend version, container status and SMTP/IMAP TCP ports on request from the API's periodic monitor.
 - Deployment, configuration and upgrade steps are in [Email hosting](docs/EMAIL.md).

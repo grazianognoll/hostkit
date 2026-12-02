@@ -38,7 +38,9 @@ func (c cli) usage() {
 		if strings.Contains(cmd.path, "{2}") {
 			fields = "NAME " + fields
 		}
-		if strings.Contains(cmd.path, "{1}") {
+		if cmd.name == "tenants delete" {
+			fields = "[ID] " + fields
+		} else if strings.Contains(cmd.path, "{1}") {
 			fields = "ID " + fields
 		}
 		options := ""

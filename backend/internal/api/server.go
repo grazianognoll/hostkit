@@ -307,6 +307,7 @@ func (s *Server) routes() *routeMux {
 	register("/api/admin/tenants/{tenant}", s.withBrowserOrigin(admin(s.handleTenantDetail), http.MethodGet), sessionOnly)
 	register("/api/admin/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet), sessionOnly)
 	register("/api/admin/tenants/{tenant}/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet, http.MethodPost), sessionOnly)
+	register("/api/admin/tenants/{tenant}/deletion", s.withBrowserOrigin(admin(s.handleTenantDeletion), GET, POST), sessionOnly)
 	register("GET /api/admin/tenants/{tenant}/cron", admin(s.handleAdminCron), sessionOnly)
 	register("/api/admin/tenants/{tenant}/plan", admin(s.handleTenantPlan), sessionOnly)
 	register("/api/admin/tenants/{tenant}/billing/usage", admin(s.handleBillingUsage), sessionOnly)
@@ -459,7 +460,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	user, err := s.store.Users().ByUsername(ctx, req.Username)
-	if err != nil {
+	if err != nil || user.Status != "active" {
 		s.recordLoginFailure(key, ip)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 		return
@@ -603,7 +604,7 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 		return
 	}
 	user, err := s.store.Users().ByID(r.Context(), pending.UserID)
-	if err != nil || repository.TokenDigest(user.PasswordHash) != pending.PasswordVersion {
+	if err != nil || user.Status != "active" || repository.TokenDigest(user.PasswordHash) != pending.PasswordVersion {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired mfa ticket"})
 		return
 	}
@@ -928,6 +929,9 @@ func (s *Server) handleMeSites(w http.ResponseWriter, r *http.Request) {
 		tenantID := *p.User.TenantID
 		var item repository.Site
 		err := s.store.WithDatabaseTransaction(r.Context(), tenantID, func(ctx context.Context) error {
+			if err := s.requireTenantMutation(ctx, tenantID); err != nil {
+				return err
+			}
 			existing, err := s.store.Sites().ListByTenantID(ctx, tenantID)
 			if err != nil {
 				return err
@@ -1028,6 +1032,10 @@ func (s *Server) handleMeSiteDomains(w http.ResponseWriter, r *http.Request) {
 		hostname, err := normalizeHostname(req.Hostname)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if mailconfig.Backend() == "docker-mailserver" && hostname == os.Getenv("HOSTKIT_WEBMAIL_HOST") {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "hostname is reserved for webmail"})
 			return
 		}
 		if len(domainChallengePrefix)+len(hostname) > 253 {
@@ -1648,6 +1656,12 @@ func (s *Server) handleAdminTenantFeatures(w http.ResponseWriter, r *http.Reques
 		var results []repository.FeatureToggle
 		response := map[string]any{}
 		err := s.store.WithDatabaseTransaction(r.Context(), tenantID, func(ctx context.Context) error {
+			if err := s.requireTenantMutation(ctx, tenantID); err != nil {
+				if errors.Is(err, repository.ErrTenantDeletionConflict) {
+					return mailRequestError{http.StatusConflict, "customer deletion is in progress or complete"}
+				}
+				return err
+			}
 			before, err := s.store.Plans().ForTenant(ctx, tenantID)
 			if err != nil {
 				return err
@@ -1720,7 +1734,7 @@ func (s *Server) handleAdminImpersonationStart(w http.ResponseWriter, r *http.Re
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "target user not found"})
 		return
 	}
-	if target.Role != repository.RoleClient {
+	if target.Role != repository.RoleClient || target.Status != "active" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "can only impersonate client users"})
 		return
 	}
@@ -2115,6 +2129,10 @@ func (s *Server) handleAdminTenantStatus(w http.ResponseWriter, r *http.Request)
 	tenant, err := s.store.Tenants().ByID(r.Context(), req.TenantID)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
+		return
+	}
+	if repository.TenantDeleting(tenant.Status) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "customer deletion is in progress or complete"})
 		return
 	}
 	setAuditTenant(r.Context(), &tenant.ID)
@@ -2768,12 +2786,17 @@ func (s *Server) handleMeWebhooks(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "generate webhook secret failed"})
 			return
 		}
-		item, err := s.store.Webhooks().Create(r.Context(), repository.Webhook{
-			TenantID: *p.User.TenantID,
-			URL:      strings.TrimSpace(req.URL),
-			Events:   req.Events,
-			Secret:   secret,
-			Active:   true,
+		var item repository.Webhook
+		tenantID := *p.User.TenantID
+		err = s.store.WithDatabaseTransaction(r.Context(), tenantID, func(ctx context.Context) error {
+			if err := s.requireTenantMutation(ctx, tenantID); err != nil {
+				return err
+			}
+			var err error
+			item, err = s.store.Webhooks().Create(ctx, repository.Webhook{
+				TenantID: tenantID, URL: strings.TrimSpace(req.URL), Events: req.Events, Secret: secret, Active: true,
+			})
+			return err
 		})
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create webhook failed"})
@@ -2869,7 +2892,11 @@ func (s *Server) handleMeMailcowDomains(w http.ResponseWriter, r *http.Request) 
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list mailcow domains failed"})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"domains": items})
+		var domains []mailDomainResponse
+		for _, item := range items {
+			domains = append(domains, withWebmail(item))
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"domains": domains})
 	case http.MethodPost:
 		s.createMailDomain(w, r, *tenantID, p.User, false)
 	case http.MethodPatch:
@@ -3180,6 +3207,10 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "session user not found"})
 			return
 		}
+		if user.Status != "active" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "account unavailable"})
+			return
+		}
 		setAuditUser(r.Context(), user)
 		if session.Impersonate {
 			setAuditImpersonator(r.Context(), session.ImpersonatorID, user.TenantID)
@@ -3198,7 +3229,7 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 		// Block suspended tenants
 		if user.TenantID != nil && user.Role == repository.RoleClient {
 			tenant, tErr := s.store.Tenants().ByID(r.Context(), *user.TenantID)
-			if tErr == nil && tenant.Status == "suspended" && !s.allowSuspendedBilling(r, tenant) {
+			if tErr != nil || repository.TenantDeleting(tenant.Status) || (tenant.Status == "suspended" && !s.allowSuspendedBilling(r, tenant)) {
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "account suspended"})
 				return
 			}

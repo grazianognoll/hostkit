@@ -201,14 +201,14 @@ func (s *Server) handleNotificationContact(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	u, err := s.store.Users().ByUsername(r.Context(), input.Username)
-	if errors.Is(err, sql.ErrNoRows) {
-		writeJSON(w, 404, map[string]string{"error": "user not found"})
-		return
-	}
 	if err == nil {
 		err = s.store.WithDatabaseTransaction(r.Context(), 0, func(ctx context.Context) error {
 			return s.store.Notifications().SetContact(ctx, u.ID, *input.Address)
 		})
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		writeJSON(w, 404, map[string]string{"error": "user not found"})
+		return
 	}
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": "notification contact update failed"})

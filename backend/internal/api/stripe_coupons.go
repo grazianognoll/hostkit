@@ -321,6 +321,9 @@ func (s *Server) applyStripeCoupon(ctx context.Context, r *http.Request, key str
 
 	var subscription string
 	err = s.store.WithDatabaseTransaction(ctx, tenant, func(ctx context.Context) error {
+		if err := s.requireTenantMutation(ctx, tenant); err != nil {
+			return err
+		}
 		state, err := s.store.Billing().StripeState(ctx, tenant)
 		if err != nil {
 			return err

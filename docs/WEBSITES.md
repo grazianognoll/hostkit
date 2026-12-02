@@ -78,10 +78,44 @@ Add up to 32 exact, case-sensitive path redirects per hostname. Use a path such 
 All website containers run as the tenant UID and GID with a read-only root filesystem, no added capabilities, no-new-privileges, local log rotation, and memory, swap, CPU, and PID limits. Docker restarts these services after a host restart unless they were explicitly stopped. The agent generates the full manifest and the runtime configs inside the root-controlled `.hostkit` directory. Published content is mounted read-only. Keep credentials and private data out of document roots.
 
 - **Static** serves `index.html` via Nginx. Dotfiles, symlinks, and PHP-like source extensions are denied.
-- **PHP** uses Nginx and a versioned PHP-FPM image. Publish an `index.php` or direct PHP entry points. FPM limits concurrent children and request duration. PHP limits scripts to 30 seconds and uploads to 8 MiB, disables common process-execution functions, and uses ephemeral `/tmp` for uploads and sessions. Persistent writable application storage and CMS-specific rewrites or extensions require additional integration.
+- **PHP** uses Nginx and a versioned PHP-FPM image. Publish an `index.php` or direct PHP entry points. FPM limits concurrent children and request duration. By default PHP limits scripts to 30 seconds and uploads to 8 MiB. Common process-execution functions are disabled, and uploads and sessions use ephemeral `/tmp`. Persistent writable application storage and CMS-specific rewrites require additional integration.
 - **Node.js** requires `package.json`, a matching `package-lock.json`, a `start` script, and a listener on `0.0.0.0:$PORT` (8080). On startup the container copies the source into a memory-backed workspace and invokes `npm ci --omit=dev` followed by `npm start`. Allow registry access for dependencies and size the memory limit for the app, its scratch workspace (up to 256 MiB), and npm. Deploy after uploading changes. Scratch data is ephemeral; omit local `node_modules` and generated build caches from uploads.
 
 Runtime image tags are maintained in `agent/internal/actions/site_config.go`. Use supported release tags and pull approved image updates on the host as part of maintenance. Containers without site records still use the legacy, operator-controlled tenant manifest. For disk quota enrollment on an existing tenant, include the site's content in the offline migration described in the [isolation guide](ISOLATION.md).
+
+## PHP settings
+
+Open the **PHP** tab on a PHP site to choose PHP 8.2, 8.3 or 8.4 and set overrides. Blank fields inherit defaults. **Display errors** defaults to off. Turning it on can expose application details to visitors. Leave it off in production and read the PHP-FPM error log.
+
+| Setting | Values and default |
+| --- | --- |
+| `memory_limit` | MiB, with optional `M`. At least 8 MiB. Defaults to up to 128 MiB per worker within the available PHP budget. |
+| `max_execution_time`, `max_input_time` | 1–300 seconds each. Default 30 each. FPM terminates a request at their sum. |
+| `max_input_vars` | 1–10,000. Default 1,000. |
+| `post_max_size`, `upload_max_filesize` | 1–256 MiB, with optional `M`. Defaults are 10 MiB and 8 MiB respectively. Upload must fit within POST, and POST must fit within the planned service memory. Nginx uses the POST limit. |
+| `display_errors`, `short_open_tag` | `on` or `off`. Both default to off. |
+| `error_reporting` | `production` (default), `all`, or `fatal`. Production excludes `E_STRICT` and `E_DEPRECATED`. |
+| `date.timezone` | IANA name, default `UTC`. |
+| `opcache.enable`, `opcache.memory_consumption` | `on` or `off` (default), with 8–256 MiB of shared cache (default 32 MiB). Enabling the cache requires selecting the `opcache` extension. |
+| `session.gc_maxlifetime` | 60–86,400 seconds. Default 1,440. |
+| `output_buffering` | 0–65,536 bytes. Default 0. |
+| `pm.max_children`, `pm.max_requests` | 1–64 workers and 1–10,000 requests per worker. Defaults are 1–4 workers based on memory and 500 requests. |
+
+HostKit reserves half of the FPM container memory for overhead. The remaining half must cover worker memory and the configured OPcache allocation. The FPM worker count plus the master must fit the PID budget. The API checks plan limits and the agent checks the actual deployment share, which may be smaller. When a plan reduction makes the deployed resource overrides too large, plan reconciliation uses safe defaults for worker memory and count, upload limits and OPcache enablement. Saved overrides remain available for editing. PHP-FPM runs as the tenant UID with read-only, agent-generated configuration inside the root-controlled `.hostkit` directory. Per-directory `.user.ini` is disabled. HostKit accepts only the settings and modules listed here and keeps execution restrictions in force.
+
+Optional modules are `intl`, `gd`, `zip`, `exif`, `imagick`, `redis`, `bcmath`, `soap`, `mysqli`, `pdo_mysql`, `pdo_pgsql` and `opcache`. Core image modules include Curl, DOM, Fileinfo, Hash, Mbstring, OpenSSL, PCRE and XML. A typical WordPress module selection includes `mysqli,exif,intl,gd,zip` and optionally `imagick`. Igbinary is outside the supported module set.
+
+Build the extended PHP images on each Docker host that runs PHP sites before enabling optional modules. Run these commands from the repository root on the node architecture (linux/amd64 or linux/arm64):
+
+```bash
+docker build -f deploy/php.Dockerfile --build-arg PHP_VERSION=8.2 -t hostkit/php:8.2-fpm .
+docker build -f deploy/php.Dockerfile --build-arg PHP_VERSION=8.3 -t hostkit/php:8.3-fpm .
+docker build -f deploy/php.Dockerfile --build-arg PHP_VERSION=8.4 -t hostkit/php:8.4-fpm .
+```
+
+Sites with no optional modules use the upstream FPM image. HostKit uses the local tags when optional modules are selected. Rebuild the images to pick up security updates and redeploy existing sites to use the rebuilt image. The agent checks the module list and validates the FPM pool in isolated containers before replacing a running PHP site.
+
+Saving queues an audited apply job. Draft or stopped sites use the saved version and overrides on their next deploy or start. On a live PHP site, a failed recreation triggers restoration of the previous Compose configuration and containers. The panel and API show the saved settings, so use the job result to confirm what is live. Correct or reset rejected overrides before retrying or redeploying.
 
 ## Environment and logs
 
@@ -93,7 +127,9 @@ Install Docker Compose 2.30 or later to use the raw environment-file format. The
 
 Use **Restart site** on an active site to stop and start the existing containers with their current configuration. Use deployment to rebuild them. The versioned API also queues runtime changes and leaves draft or stopped sites offline.
 
-Open **Logs** to read recent stdout and stderr, change the tail size, refresh, copy, or wrap lines. For static and PHP sites, Nginx access logs go to stdout and errors to stderr. PHP-FPM logs appear in its container streams. Node logs come from the app and its startup process. Node’s Traefik access log is outside the site viewer. Docker log retention and rotation determine how much history is available.
+Open **Logs** and select **Web access** (Nginx stdout), **Web errors** (web container stderr), or **PHP-FPM errors** (FPM stderr, including worker PHP errors). After updating HostKit, redeploy PHP sites to pick up the current PHP error logging and pool configuration. Node sites expose app and startup stdout/stderr through the web streams. Node’s Traefik access logs are outside the site viewer.
+
+Choose a tail size and optional start and end times. The **Server filter** matches a case-sensitive literal substring in the redacted tail. **Search displayed logs** narrows that result in the browser. Copy or download the displayed text, or toggle line wrapping. Docker log retention and rotation determine how much history is available. Refreshing or changing server filters uses the tenant’s log read allowance.
 
 The agent reads logs through the local Docker socket by default. Set `HOSTKIT_DOCKER_LOGS_ENDPOINT` to a trusted Docker API proxy or a Unix socket URL for log reads. If unset, log reads use `DOCKER_HOST` when configured. A proxy used for this operation must allow container listing, inspection, and log reads. HostKit verifies Compose project, working directory, and service labels before fetching output by container ID. It masks literal values from the containers’ environment. Transformed values and secrets loaded from elsewhere can still appear if an application logs them. The API bounds the log text to 1 MiB and up to 5,000 lines. Each tenant starts with four reads and regains one every five seconds per API process.
 

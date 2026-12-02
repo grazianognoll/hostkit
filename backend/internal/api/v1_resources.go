@@ -25,24 +25,17 @@ func (s *Server) v1Index(w http.ResponseWriter, r *http.Request) {
 	}})
 }
 
-func (s *Server) v1AdminAccount(w http.ResponseWriter, r *http.Request) {
-	principal := principalFromContext(r.Context())
-	key := principal.APIKey
-	writeJSON(w, http.StatusOK, map[string]any{"key": map[string]any{
-		"prefix": key.Prefix, "scopes": s.usableKeyScopes(r.Context(), principal), "expires_at": key.ExpiresAt,
-	}})
-}
-
 func (s *Server) v1Account(w http.ResponseWriter, r *http.Request) {
-	ctx, id := r.Context(), v1Tenant(r)
+	ctx := r.Context()
 	principal := principalFromContext(ctx)
 	key := principal.APIKey
 	scopes := s.usableKeyScopes(ctx, principal)
 	keyInfo := map[string]any{"prefix": key.Prefix, "scopes": scopes, "expires_at": key.ExpiresAt}
-	if !slices.Contains(scopes, apikeys.Read) {
+	if principal.User.TenantID == nil || !slices.Contains(scopes, apikeys.Read) {
 		writeJSON(w, 200, map[string]any{"key": keyInfo})
 		return
 	}
+	id := v1Tenant(r)
 	tenant, err := s.store.Tenants().ByID(ctx, id)
 	if err != nil {
 		w.WriteHeader(500)
@@ -206,7 +199,7 @@ func (s *Server) v1CurrentResource(ctx context.Context, tenantID int64, object, 
 		if err != nil || domain.TenantID != tenantID {
 			return nil
 		}
-		value = domain
+		value = withWebmail(domain)
 	case "mailbox":
 		box, err := s.store.MailcowMailboxes().ByID(ctx, n)
 		if err != nil || box.TenantID != tenantID {

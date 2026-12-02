@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type command struct {
@@ -23,6 +24,8 @@ var commands = []command{
 	{"admin coupons archive", "POST", "/admin/billing/coupons/archive", "id", "", true},
 	{"login", "", "", "", "api-url key-stdin admin", false},
 	{"whoami", "", "", "", "admin", false},
+	{"tenants preview", "GET", "/admin/tenants/{1}/deletion", "", "", false},
+	{"tenants delete", "POST", "/admin/tenants/{1}/deletion", "", "confirm purge-backups", false},
 	{"notifications get", "GET", "/notifications/preferences", "", "", false},
 	{"notifications set", "PATCH", "/notifications/preferences", "", "quota certificate", false},
 	{"cron list", "GET", "/cron", "", "limit cursor", false},
@@ -36,7 +39,9 @@ var commands = []command{
 	{"sites show", "GET", "/sites/{1}", "", "", false},
 	{"sites delete", "DELETE", "/sites/{1}", "", "wait", true},
 	{"deploy", "POST", "/sites/{1}/deploy", "", "git ref tar wait", false},
-	{"logs", "GET", "/sites/{1}/logs", "", "f deployment tail", false},
+	{"logs", "GET", "/sites/{1}/logs", "", "f deployment tail stream since until grep", false},
+	{"php get", "GET", "/sites/{1}/php", "", "", false},
+	{"php set", "PATCH", "/sites/{1}/php", "key=value ...", "wait", false},
 	{"rollback", "POST", "/sites/{1}/rollback", "", "release wait", true},
 	{"env set", "PATCH", "/sites/{1}/env/{2}", "", "public create wait", false},
 	{"env unset", "DELETE", "/sites/{1}/env/{2}", "", "wait", true},
@@ -45,6 +50,7 @@ var commands = []command{
 	{"db list", "GET", "/databases", "", "limit cursor", false},
 	{"db user", "POST", "/database-users", "name", "engine wait", false},
 	{"db grant", "POST", "/database-grants", "database_id user_id", "privilege wait", false},
+	{"mail domains", "GET", "/mail-domains", "", "limit cursor", false},
 	{"mail domain", "POST", "/mail-domains", "domain_name", "wait", false},
 	{"mail mailbox", "POST", "/mailboxes", "mailcow_domain_id local_part", "wait", false},
 	{"mail alias", "POST", "/mail/aliases", "source destination", "wait", false},
@@ -58,7 +64,7 @@ var commands = []command{
 	{"completion", "", "", "bash|zsh", "", false},
 }
 
-var switches = []string{"admin", "json", "yes", "wait", "f", "public", "create", "key-stdin", "command-stdin", "tenant-wide"}
+var switches = []string{"admin", "json", "yes", "wait", "f", "public", "create", "key-stdin", "purge-backups", "command-stdin", "tenant-wide"}
 var fileRoute = regexp.MustCompile(`^/api/v1/sites/[1-9][0-9]{0,18}/files$`)
 var resourceID = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
@@ -164,6 +170,9 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		return genericOperation(args)
 	}
 	op := operation{method: c.method, path: c.path, destructive: c.destructive, wait: options["wait"] != "" || c.name == "jobs wait"}
+	if c.name == "tenants delete" && len(args) == 0 {
+		op.path = "/admin/tenants/deletion"
+	}
 	values := map[string]any{}
 	numPath := 0
 	for index, pattern := range []*regexp.Regexp{resourceID, envName} {
@@ -178,7 +187,12 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		op.path = strings.ReplaceAll(op.path, placeholder, args[index])
 	}
 	fields := strings.Fields(c.fields)
-	if len(args) != numPath+len(fields) {
+	if c.name == "php set" {
+		if len(args) <= numPath {
+			return op, errors.New("provide at least one PHP key=value")
+		}
+		fields = nil
+	} else if len(args) != numPath+len(fields) {
 		return op, errors.New("wrong number of arguments")
 	}
 	for i, field := range fields {
@@ -226,6 +240,14 @@ func (c command) operation(args []string, options map[string]string, readInput f
 				}
 				values[strings.ReplaceAll(name, "-", "_")] = n
 			}
+		}
+	case "tenants delete":
+		if options["confirm"] == "" {
+			return op, errors.New("provide the exact customer name with --confirm NAME")
+		}
+		values["name"], values["confirm"] = options["confirm"], true
+		if options["purge-backups"] != "" {
+			values["backups"] = "purge"
 		}
 	case "cron create", "cron update":
 		if c.name == "cron create" || options["command-stdin"] != "" {
@@ -282,12 +304,54 @@ func (c command) operation(args []string, options map[string]string, readInput f
 			op.path = strings.TrimSuffix(op.path, "/deploy") + "/deployments"
 			op.archive = archive
 		}
+	case "php set":
+		settings := map[string]any{}
+		for _, pair := range args[numPath:] {
+			key, value, ok := strings.Cut(pair, "=")
+			if !ok || key == "" {
+				return op, errors.New("expected a PHP key=value pair")
+			}
+			if key == "runtime_version" {
+				if values[key] != nil || value == "" {
+					return op, errors.New("provide one PHP runtime_version")
+				}
+				values[key] = value
+				continue
+			}
+			if _, exists := settings[key]; exists {
+				return op, errors.New("duplicate PHP setting")
+			}
+			settings[key] = value
+			if value == "" && key != "extensions" {
+				settings[key] = nil
+			}
+		}
+		if len(settings) > 0 {
+			values["settings"] = settings
+		}
 	case "logs":
 		if deployment := options["deployment"]; deployment != "" {
-			if !resourceID.MatchString(deployment) || options["tail"] != "" {
-				return op, errors.New("deployment logs require a numeric ID and do not accept --tail")
+			if !resourceID.MatchString(deployment) {
+				return op, errors.New("deployment logs require a numeric ID")
+			}
+			for _, name := range []string{"tail", "stream", "since", "until", "grep"} {
+				if _, ok := options[name]; ok {
+					return op, errors.New("site log filters cannot be used with --deployment")
+				}
 			}
 			op.path = strings.TrimSuffix(op.path, "/logs") + "/deployments/" + deployment + "/logs"
+		}
+		for _, name := range []string{"stream", "since", "until", "grep"} {
+			value, present := options[name]
+			if !present {
+				continue
+			}
+			if name == "since" || name == "until" {
+				if duration, err := time.ParseDuration(value); err == nil && duration > 0 {
+					value = time.Now().UTC().Add(-duration).Format(time.RFC3339)
+				}
+			}
+			query.Set(name, value)
 		}
 	case "notifications set":
 		for _, name := range []string{"quota", "certificate"} {
@@ -342,7 +406,7 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		op.path += "?" + query.Encode()
 	}
 	op.path = "/api/v1" + op.path
-	op.idempotent = op.method != "GET"
+	op.idempotent = op.method != "GET" && c.name != "tenants delete"
 	if len(values) > 0 {
 		op.body, _ = json.Marshal(values)
 	}

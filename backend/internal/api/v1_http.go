@@ -196,6 +196,10 @@ func (s *Server) serveV1(w http.ResponseWriter, r *http.Request, route v1Route) 
 	if !v1CheckQuery(w, r, route) {
 		return
 	}
+	if route.object == "tenant_deletion" {
+		route.handler(w, r)
+		return
+	}
 	p := principalFromContext(r.Context())
 	var tenantID int64
 	if p.User.TenantID != nil {
@@ -304,7 +308,7 @@ func v1CheckQuery(w http.ResponseWriter, r *http.Request, route v1Route) bool {
 			allowed = route.list != ""
 		case "cursor":
 			allowed = route.list != "" || route.path == deploymentCollection+"/{dep}/logs"
-		case "tail", "since", "stream":
+		case "tail", "since", "until", "stream", "grep":
 			allowed = route.path == "/sites/{id}/logs"
 		case "target":
 			allowed = route.path == "/backups/snapshots"
@@ -396,7 +400,7 @@ func v1ValidateFields(fields string, input map[string]json.RawMessage) string {
 			destination = new(bool)
 		case "strings":
 			destination = new([]string)
-		case "git_source":
+		case "git_source", "php_settings":
 			destination = new(map[string]json.RawMessage)
 		case "redirects":
 			destination = new([]repository.DomainRedirect)

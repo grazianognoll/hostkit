@@ -15,11 +15,12 @@ import (
 )
 
 type mailHealth struct {
-	Backend   string            `json:"backend"`
-	Status    string            `json:"status"`
-	Version   string            `json:"version,omitempty"`
-	CheckedAt time.Time         `json:"checked_at"`
-	Checks    map[string]string `json:"checks,omitempty"`
+	Backend    string            `json:"backend"`
+	Status     string            `json:"status"`
+	Version    string            `json:"version,omitempty"`
+	CheckedAt  time.Time         `json:"checked_at"`
+	WebmailURL string            `json:"webmail_url,omitempty"`
+	Checks     map[string]string `json:"checks,omitempty"`
 }
 
 func (s *Server) RunMailChecks(ctx context.Context) {
@@ -69,11 +70,13 @@ func (s *Server) checkMailHealth(ctx context.Context) {
 func (s *Server) currentMailHealth() mailHealth {
 	if report := s.mailHealth.Load(); report != nil {
 		if time.Since(report.CheckedAt) < 2*time.Minute {
-			return *report
+			current := *report
+			current.WebmailURL = mailconfig.WebmailURL()
+			return current
 		}
-		return mailHealth{Backend: report.Backend, Status: "stale", CheckedAt: report.CheckedAt}
+		return mailHealth{Backend: report.Backend, Status: "stale", CheckedAt: report.CheckedAt, WebmailURL: mailconfig.WebmailURL()}
 	}
-	return mailHealth{Backend: mailconfig.Backend(), Status: "pending"}
+	return mailHealth{Backend: mailconfig.Backend(), Status: "pending", WebmailURL: mailconfig.WebmailURL()}
 }
 
 func (s *Server) handleMailHealth(w http.ResponseWriter, r *http.Request) {

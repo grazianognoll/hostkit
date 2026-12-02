@@ -5,6 +5,7 @@ HostKit is a multi-tenant hosting panel with a Go API, a Next.js frontend, and a
 ## Features
 
 - Tenant provisioning, service suspension, scoped admin and client tools, and default-required admin MFA.
+- Administrator customer deletion supports a preview, typed confirmation, and resumable cleanup of tenant resources. Operators can keep backups for their retention window or purge the configured repositories. Finalization clears the local Stripe invoice cache. Historical invoices remain available in Stripe. [Customer deletion](docs/TENANT-DELETION.md)
 - Customer email for account setup, password recovery, Stripe billing, service status, quota and TLS expiry. [Notification setup](docs/NOTIFICATIONS.md)
 - Versioned customer API with OpenAPI discovery, replay-safe mutations, quota previews and bounded job waits. [Customer API v1](docs/API-V1.md)
 - Tenant-scoped API keys for automation with expiration, IP restrictions, rate limits, and audit attribution. [API keys](docs/API-KEYS.md)
@@ -14,10 +15,11 @@ HostKit is a multi-tenant hosting panel with a Go API, a Next.js frontend, and a
 - Recurring DNS ownership verification, website lifecycle and redirects, and Traefik routing and ACME on a configured edge. [Website hosting](docs/WEBSITES.md)
 - Stripe invoice history for clients and administrators, tax IDs and VAT through Stripe Tax or manual rates, and audited coupons and promotion codes. [Stripe billing](docs/BILLING.md)
 - Tenant and site cron jobs for PHP and Node with isolated execution, plan limits, and API, CLI and MCP controls. [Cron jobs](docs/CRON.md)
-- Site environment secrets, restart and bounded logs in the panel and API, plus verified-zone record editing through the API. [Customer DNS records](docs/DNS-API.md)
+- Per-site PHP versions, resource settings and optional modules, plus bounded access, web error and PHP-FPM log views with time and text filters. [Website operations](docs/WEBSITES.md)
+- Site environment secrets and restart in the panel and API, plus verified-zone record editing through the API. [Customer DNS records](docs/DNS-API.md)
 - Credential revocation on password reset, recent sign-in for factor changes, and guarded tenant job webhooks. [Security upgrade](docs/RUNBOOK.md#credential-and-webhook-security-upgrade)
 - Managed MySQL and PostgreSQL databases, users, grants, usage, size limit enforcement, and agent-mediated PostgreSQL quota cleanup. [Databases](docs/DATABASES.md)
-- Mailcow or Docker Mailserver domains, mailboxes, aliases, quotas and DNS publishing with Cloudflare or a manual DNS workflow. [Mail](docs/EMAIL.md)
+- Mailcow or Docker Mailserver domains, mailboxes, aliases, quotas and DNS publishing with Cloudflare or a manual DNS workflow. Optional Roundcube webmail for Docker Mailserver and a link to Mailcow SOGo. [Mail](docs/EMAIL.md)
 - Admin cPanel backup upload, SSH or WHM API pull, resumable draft website import, optional MySQL, mail, and TLS restore, and opt-in Cloudflare DNS cutover. [cPanel migration](docs/MIGRATION-CPANEL.md)
 - Tenant restic snapshots and restores for managed webroots, database dumps and Maildir. [Backup and key escrow](docs/BACKUP.md)
 - Numbered site releases from archives or Git, deploy credentials, push webhooks and rollback. Git fetches require an opted-in systemd agent. [Site deployments](docs/DEPLOYS.md)
@@ -35,6 +37,10 @@ Create a scoped customer key in **Settings → API keys**. Connect over the pane
 From the repository root, run `scripts/gen-env.sh`, set `HOSTKIT_ACME_EMAIL` and `HOSTKIT_ALLOW_UNQUOTAED=1` in the development `.env`, and create the shared network once with `docker network create hostkit-edge`. Then run `docker compose up -d --build --wait`. Open `http://localhost:3000` and sign in as `admin` with `HOSTKIT_ADMIN_PASSWORD`. Enroll TOTP and sign in again. The development stack explicitly enables cleartext agent HTTP and unverified database transport. The development agent provisions test directories and skips host account, quota and sshd changes.
 
 Use `make lint`, `make test`, `make test-integration` and `make dev`. Run `make doctor` with the API environment exported, or `docker compose exec backend go run ./backend/cmd/doctor` in the development stack.
+
+## Planned hosting features
+
+Reseller accounts and managed multi-server hosting are planned. HostKit currently supports agent registration and tenant assignment. See the [reseller and multi-server design](docs/design/RESELLERS-MULTISERVER.md).
 
 ## Production
 

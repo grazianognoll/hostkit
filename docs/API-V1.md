@@ -12,7 +12,7 @@ Create an API key in the panel with the scopes listed for the intended operation
 - `X-RateLimit-Limit` and `X-RateLimit-Remaining` describe the current key's token bucket. `X-RateLimit-Reset` is a Unix timestamp for replenishment. The headers contain zero when no key budget was applied, including on public discovery routes. Tenant rate limits and operation-specific cooldowns can also return 429. Honor `Retry-After` and `error.retry_after_seconds`.
 - Errors have `error.code`, `message`, `hint`, `param` (nullable), `docs_url`, and `retryable`. Missing scopes return 403 with `required_scope`. Quota errors include `limit` and `current` when those values are available. Missing or foreign resource IDs return the same 404. Only a caller that proves possession of a key receives its expiry or revocation state.
 
-`GET /account` returns `data.key` with the authenticated key’s public `prefix`, currently usable `scopes`, and `expires_at` (null for no expiry). For a key without `read`, the resource contains only key metadata and its standard identity fields.
+`GET /account` returns `data.key` with the authenticated key’s public `prefix`, currently usable `scopes`, and `expires_at` (null for no expiry). Customer keys with `read` also receive tenant and plan details. Administrator keys with `admin:read` or `admin:write` receive only credential metadata and can also use `GET /admin/account`. OpenAPI marks both operations with `x-key-metadata`.
 
 ## Safe writes and retries
 
@@ -103,7 +103,19 @@ Route `/api/*`, `/llms.txt`, and `/mcp` to the Go API. The systemd production an
 | `sites:write` | `DELETE /sites/{id}/env/{name}?confirm=true` | Remove a variable |
 | `sites:write` | `PATCH /sites/{id}` | Queue a validated runtime change. Supported versions are PHP 8.2, 8.3 and 8.4, and Node 22 |
 | `deploy` | `POST /sites/{id}/restart` | Restart existing containers for an active site |
-| `read` | `GET /sites/{id}/logs?tail=200&stream=all` | Return recent logs in `data.text` |
+| `read` | `GET /sites/{id}/php` | Read the saved PHP version and overrides |
+| `sites:write` | `PATCH /sites/{id}/php` | Update the PHP version or overrides and queue an apply job |
+| `read` | `GET /sites/{id}/logs?tail=200&stream=access` | Return recent logs in `data.text` |
+
+PHP configuration accepts `runtime_version` and a `settings` object with string values. Use a JSON `null` value to restore the default for a setting. For example:
+
+```json
+{"runtime_version":"8.4","settings":{"memory_limit":"32M","max_execution_time":"60","extensions":"intl,gd","display_errors":null}}
+```
+
+Omitted settings retain their saved values. Check the apply job for the live result. [PHP settings and image setup](WEBSITES.md#php-settings)
+
+Site log streams are `access` (web stdout), `error` (web stderr), and `php` (FPM stderr). `all` is the default. Legacy `stdout` and `stderr` selectors still combine matching containers. Use `since` and `until` RFC3339 timestamps and `grep` for a case-sensitive literal substring of up to 256 UTF-8 bytes. Filtering runs after masking and applies within the bounded tail.
 
 Environment mutations return the apply job. Use the job status to confirm application. A successful job for a draft or stopped site saves the change for its next deployment or start. Secret values are write-only. Environment list results use `data.entries`. Read the [website operations guide](WEBSITES.md#environment-and-logs) for value limits, Compose requirements and log retention.
 
@@ -138,6 +150,10 @@ hk -X POST -H 'Content-Type: application/json' \
 Use `PUT /sites/{id}/deploy-credential` with `sites:write` to store a write-only HTTPS token or generate/import an SSH deploy key. `GET /sites/{id}/deploy-credential` accepts `deploy` and returns the public key and configuration only. Credential deletion requires `sites:write`.
 
 With `deploy`, `GET /sites/{id}/deploy-webhook` returns webhook configuration, `PUT` enables or rotates the hook with a one-time secret, and `DELETE` disables it. The PUT rejects idempotency keys. The provider posts to the returned `/hooks/deploy/...` path on the HTTPS API origin and authenticates with the configured webhook secret. [Git deployment and webhook setup](DEPLOYS.md)
+
+### Administrator customer deletion
+
+`GET /api/v1/admin/tenants/{id}/deletion` previews the inventory and returns status and checkpoints once queued. POST on the same route requires a JSON boolean `confirm: true`, the exact customer `name`, and optional `backups: "keep" | "purge"`. It returns HTTP 202 when queued. The CLI name-only form uses POST on `/api/v1/admin/tenants/deletion` with the same body. All routes require an administrator key with `admin:write`. Repeat POST with the original backup choice after a failed step. [Customer deletion](TENANT-DELETION.md)
 
 ## Site files
 

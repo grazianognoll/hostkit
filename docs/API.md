@@ -237,7 +237,7 @@ Return the selected backend name, version and last mail checks from the default 
 ## Mail hosting (requires the `mailcow` feature toggle)
 
 ### GET /api/me/mailcow/domains
-List mail domains for the current tenant.
+List mail domains for the current tenant. Mail domain responses and MCP results include `webmail_url` when webmail is configured.
 
 ### POST /api/me/mailcow/domains
 Queue a mail domain after the tenant verifies its hostname in Sites & Domains. The domain becomes active after confirmation. Accepts `dns_provider` (`manual` or `cloudflare`) and optional `dns_token`.

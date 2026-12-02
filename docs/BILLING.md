@@ -4,7 +4,7 @@ HostKit can assign hosting plans from Stripe subscriptions and suspend or restor
 
 ## Configure a test deployment
 
-1. Use a Stripe sandbox and a disposable HostKit database. Apply the matching SQLite or PostgreSQL migrations before starting the API.
+1. Use a Stripe sandbox and a disposable HostKit database. Apply all migrations before starting the API, including `0053_stripe_invoices.sql` on SQLite or `0043_stripe_invoices.sql` on PostgreSQL.
 2. In the sandbox, configure the Customer Portal to allow payment-method updates, invoice history, and customer information updates for name, billing address and tax ID. HostKit uses the default portal configuration for the Stripe account and mode. To allow upgrades and downgrades, enable subscription updates and select only recurring Prices linked to HostKit plans. Keep each subscription to one fixed-price item with quantity one. Configure Stripe’s retry and final dunning actions to match your grace policy. [Stripe Customer Portal configuration](https://docs.stripe.com/customer-management/configure-portal)
 3. Sign in with the Stripe CLI and start forwarding sandbox events. Keep this command running while testing. [Stripe webhook forwarding](https://docs.stripe.com/webhooks#test-webhook)
 
@@ -52,7 +52,7 @@ HostKit continues to store daily usage and emit signed outbox events independent
 
 **My Billing** lists invoices for the tenant’s current Stripe customer. **Admin → Billing** lists all cached invoices or filters to one tenant. Select a tenant and choose **Resync invoices from Stripe** to backfill history or recover missed events. HostKit pages through Stripe’s customer invoice list and updates the cache in one transaction. Large histories may require a longer ingress timeout than ordinary panel requests.
 
-The signed webhook deduplicates event IDs and reads the current Stripe invoice under the tenant lock shared with resync. This handles out-of-order snapshots, including events created within the same second. Draft invoices may have no number or links. The panel links directly to Stripe’s hosted invoice and PDF when available. Keep the database and backups private because the links grant access to invoice documents. If an old hosted link expires, use the Customer Portal. [Hosted Invoice Page](https://docs.stripe.com/invoicing/hosted-invoice-page)
+The signed webhook deduplicates event IDs and reads the current Stripe invoice under the tenant lock shared with resync. This handles out-of-order snapshots, including events created within the same second. Draft invoices may have no number or links. The panel links directly to Stripe’s hosted invoice and PDF when available. Keep the database and backups private because the links grant access to invoice documents. If an old hosted link expires, use the Customer Portal. Tenant deletion purges the local invoice cache. Retrieve historical invoices for deleted tenants directly from Stripe. [Hosted Invoice Page](https://docs.stripe.com/invoicing/hosted-invoice-page)
 
 ## Tax and VAT
 
