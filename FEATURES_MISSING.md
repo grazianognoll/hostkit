@@ -12,6 +12,7 @@
 - Tenant and site cron jobs with a read-only PHP or Node runtime, timeout, latest run output, and opt-in disabled cPanel cron restore. [Cron jobs](docs/CRON.md)
 - Per-site environment variables with write-only secrets, queued runtime changes and restart, bounded site logs, and verified-zone DNS records through the customer API. [Site operations](docs/WEBSITES.md#environment-and-logs) · [Customer DNS records](docs/DNS-API.md)
 - Private customer MySQL and PostgreSQL with agent-confirmed lifecycle, scoped users and grants, usage collection and size-limit enforcement. MySQL remote allowlists require a separate TLS-enabled deployment.
+- Optional Roundcube webmail for Docker Mailserver and Mailcow SOGo links. Customer vanity webmail hostnames remain future work.
 - Mailcow and Docker Mailserver ownership-checked domain deletion and mailbox lifecycle, alias sync, quotas and health, manual DNS instructions and Cloudflare mail DNS publishing and verification.
 - Admin cPanel backup upload, SSH or WHM API pull, saved dry-run plans, resumable restores, and confirmed Cloudflare DNS cutover with managed-record rollback. [cPanel migration](docs/MIGRATION-CPANEL.md)
 - Restic backup runs, retention, history and restore for managed webroots, customer database dumps and Maildir. Web replacement automatically recreates and verifies active site containers and rolls back on failure. Database imports stage into a fresh managed database. Mail import records per-mailbox completion and reports partial results.
@@ -47,6 +48,7 @@
 - An automated database rename or swap after a staged restore, and a general managed database credential-rotation workflow.
 - Automatic recovery of quota-blocked databases and remaining unmanaged drift, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
 - Customer self-service deletion.
-- Tenant team roles, browser file management, searchable archival access logs, one-click installs, staging workflows. [Release deployment status](docs/DEPLOYS.md)
+- Tenant team roles, searchable archival access logs, one-click WordPress installation and updates, and staging workflows. [WordPress status](docs/WORDPRESS.md)
+- Streamed file transfers, recursive file operations, ZIP creation and ZIP or tar.gz extraction. [File manager](docs/FILES.md)
 
 - Git deployments in container host mode, internet-enabled package builds, remote artifact URLs, and raw masked build process logs. The systemd Git path, repository-bound credentials, push webhooks, and panel deployment controls are implemented. Production Git and webhook acceptance still requires a quota-enabled Linux test host. [Deployment limits](docs/DEPLOYS.md)

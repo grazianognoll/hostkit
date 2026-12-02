@@ -62,6 +62,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	if _, err := mailconfig.Webmail(); err != nil {
+		slog.Error("webmail configuration", "error", err)
+		os.Exit(1)
+	}
+
 	var store repository.Store
 	dbDriver := storage.Driver(dbPath)
 	db, err := sql.Open(dbDriver, dbPath)

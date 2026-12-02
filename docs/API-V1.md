@@ -143,6 +143,10 @@ With `deploy`, `GET /sites/{id}/deploy-webhook` returns webhook configuration, `
 
 `GET /api/v1/admin/tenants/{id}/deletion` previews the inventory and returns status and checkpoints once queued. POST on the same route requires a JSON boolean `confirm: true`, the exact customer `name`, and optional `backups: "keep" | "purge"`. It returns HTTP 202 when queued. The CLI name-only form uses POST on `/api/v1/admin/tenants/deletion` with the same body. All routes require an administrator key with `admin:write`. Repeat POST with the original backup choice after a failed step. [Customer deletion](TENANT-DELETION.md)
 
+## Site files
+
+`POST /api/v1/sites/{id}/files` uses `sites:write` for release 0 browsing and file changes. A root listing takes `{"operation":"list","path":"."}` and returns `data.entries` and `data.truncated`. Read and download return base64 in `data.data`. Mutations require a relative path, and deletion also requires `confirm: true`. Requests with an `Idempotency-Key` are rejected for this endpoint. [Complete file operation contract](FILES.md)
+
 ## Customer notification preferences
 
 `GET /api/v1/notifications/preferences` requires `read`. `PATCH /api/v1/notifications/preferences` requires `notifications:write` and accepts at least one of `quota` and `certificate` as Boolean fields. The authenticated key owner determines whose preferences are used. [Customer notifications](NOTIFICATIONS.md)

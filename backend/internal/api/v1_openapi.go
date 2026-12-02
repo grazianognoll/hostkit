@@ -21,6 +21,8 @@ func v1FieldSchema(kind string) v1Schema {
 	case "git_source":
 		return v1Schema{"type": "object", "required": []string{"type", "url", "ref"}, "additionalProperties": false,
 			"properties": v1Schema{"type": v1Schema{"type": "string", "enum": []string{"git"}}, "url": v1StringSchema(), "ref": v1StringSchema(), "subdir": v1StringSchema()}}
+	case "uri":
+		return v1Schema{"type": "string", "format": "uri"}
 	case "secret":
 		return v1Schema{"type": "string", "format": "password", "writeOnly": true}
 	case "objects":
@@ -127,6 +129,15 @@ func v1Operation(route v1Route) v1Schema {
 			properties[name] = v1FieldSchema(kind)
 		}
 	}
+	if route.path == siteFilesPath {
+		properties["entries"] = v1Schema{"type": "array", "items": v1Schema{
+			"type": "object", "required": []string{"name", "directory", "size"}, "properties": v1Schema{
+				"name": v1StringSchema(), "directory": v1FieldSchema("boolean"), "size": v1FieldSchema("integer"),
+			},
+		}}
+		properties["truncated"] = v1FieldSchema("boolean")
+		properties["data"] = v1Schema{"type": "string", "contentEncoding": "base64"}
+	}
 	envelope := v1Schema{"type": "object", "required": required, "properties": envelopeProps}
 	responses := v1Schema{"200": v1JSONResponse("Successful request.", envelope), "default": v1JSONResponse("Error with a stable machine code.", v1Ref("ErrorEnvelope"))}
 	slug := strings.NewReplacer("/", "_", "-", "_", "{", "", "}", "").Replace(strings.Trim(route.path, "/"))
@@ -172,7 +183,7 @@ func v1Operation(route v1Route) v1Schema {
 	}
 	if route.method == PUT && route.path == "/sites/{id}/deploy-webhook" {
 		properties["secret"] = v1StringSchema()
-	} else if route.object != "tenant_deletion" {
+	} else if route.object != "tenant_deletion" && route.path != siteFilesPath {
 		params = append(params, v1Param("Idempotency-Key", "header", false, v1Schema{"type": "string", "pattern": v1IdempotencyKey.String()}, "Replay an identical mutation for 24 hours."))
 	}
 	if route.object == "tenant_deletion" {
@@ -205,7 +216,11 @@ func v1Operation(route v1Route) v1Schema {
 		case "privilege":
 			schema["enum"] = []string{"ALL", "SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "DROP", "ALTER"}
 		case "mode":
-			schema["enum"] = []string{"export", "replace", "import"}
+			if route.path == siteFilesPath {
+				schema["enum"] = []string{"0600", "0640", "0644", "0700", "0750", "0755"}
+			} else {
+				schema["enum"] = []string{"export", "replace", "import"}
+			}
 		case "target":
 			schema["enum"] = []string{"local", "s3"}
 		case "kind":
@@ -217,7 +232,11 @@ func v1Operation(route v1Route) v1Schema {
 		case "snapshot":
 			schema["pattern"] = v1SnapshotID.String()
 		case "operation":
-			schema["enum"] = []string{"list", "drop", "truncate", "vacuum"}
+			if route.path == siteFilesPath {
+				schema["enum"] = []string{"list", "read", "download", "edit", "upload", "create", "mkdir", "move", "copy", "chmod", "delete"}
+			} else {
+				schema["enum"] = []string{"list", "drop", "truncate", "vacuum"}
+			}
 		case "canonical":
 			schema["enum"] = []string{"", "apex", "www"}
 		case "type":
@@ -294,7 +313,7 @@ var v1ResourceFields = map[string]string{
 	"database_user":            "username:string engine:string status:string remote_cidrs:string",
 	"database_grant":           "database_id:id user_id:id privilege:string status:string",
 	"cleanup_window":           "remaining_opens:integer",
-	"mail_domain":              "domain_name:string mailcow_active:boolean max_mailboxes:integer quota_mb:integer",
+	"mail_domain":              "domain_name:string mailcow_active:boolean max_mailboxes:integer quota_mb:integer webmail_url:uri",
 	"mailbox":                  "mailcow_domain_id:id local_part:string display_name:string quota_mb:integer active:boolean",
 	"mailbox_usage":            "bytes:integer",
 	"forwarding_rule":          "source:string destination:string enabled:boolean",

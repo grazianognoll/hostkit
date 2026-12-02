@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/netip"
 	"net/url"
 	"os"
@@ -114,6 +117,7 @@ func (r *report) run() {
 		}
 	}
 	r.database()
+	r.webmailTLS()
 	if agentOK && strongSecret(shared) && strongSecret(key) {
 		r.agent(agentclient.New(agentURL, shared))
 	}
@@ -249,4 +253,37 @@ func (r *report) agent(client *agentclient.Client) {
 	healthy := err == nil && result.Status == "ok" && json.Unmarshal([]byte(result.Output), &mail) == nil &&
 		mailconfig.Healthy(mail.Backend, mail.Checks)
 	r.check("Mail server ("+mailconfig.Backend()+")", healthy, "check backend selection, agent configuration, service health and mail ports")
+	if mailconfig.Backend() == "docker-mailserver" && mailconfig.WebmailURL() != "" {
+		r.check("Webmail container", mail.Backend == "docker-mailserver" && mail.Checks["webmail_container"] == "ok",
+			"check the Roundcube profile, container health, and HOSTKIT_WEBMAIL_HOST on the agent")
+	}
+}
+
+func (r *report) webmailTLS() {
+	link, err := mailconfig.Webmail()
+	if err != nil {
+		r.item("FAIL", "Webmail configuration", err.Error())
+		return
+	}
+	if link == "" {
+		return
+	}
+	endpoint, err := url.Parse(link)
+	if err != nil {
+		r.item("FAIL", "Webmail configuration", err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err = verifyWebmailTLS(ctx, endpoint.Hostname(), net.JoinHostPort(endpoint.Hostname(), "443"), nil)
+	r.check("Webmail TLS", err == nil, "verify DNS, HTTPS reachability and a trusted certificate for "+endpoint.Hostname())
+}
+
+func verifyWebmailTLS(ctx context.Context, host, address string, roots *x509.CertPool) error {
+	dial := tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host, RootCAs: roots}}
+	conn, err := dial.DialContext(ctx, "tcp", address)
+	if err != nil {
+		return err
+	}
+	return conn.Close()
 }

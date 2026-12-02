@@ -43,6 +43,7 @@ var commands = []command{
 	{"db list", "GET", "/databases", "", "limit cursor", false},
 	{"db user", "POST", "/database-users", "name", "engine wait", false},
 	{"db grant", "POST", "/database-grants", "database_id user_id", "privilege wait", false},
+	{"mail domains", "GET", "/mail-domains", "", "limit cursor", false},
 	{"mail domain", "POST", "/mail-domains", "domain_name", "wait", false},
 	{"mail mailbox", "POST", "/mailboxes", "mailcow_domain_id local_part", "wait", false},
 	{"mail alias", "POST", "/mail/aliases", "source destination", "wait", false},
@@ -57,6 +58,7 @@ var commands = []command{
 }
 
 var switches = []string{"json", "yes", "wait", "f", "public", "create", "key-stdin", "purge-backups", "command-stdin", "tenant-wide"}
+var fileRoute = regexp.MustCompile(`^/api/v1/sites/[1-9][0-9]{0,18}/files$`)
 var resourceID = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
 var gitCommit = regexp.MustCompile(`^[a-fA-F0-9]{40}$`)
@@ -150,7 +152,9 @@ func genericOperation(args []string) (operation, error) {
 		path = "/api/v1" + path
 	}
 	op.path = path
-	op.idempotent = op.destructive && !(op.method == "PUT" && strings.HasSuffix(strings.Split(path, "?")[0], "/deploy-webhook"))
+	endpoint, _, _ := strings.Cut(path, "?")
+	op.idempotent = op.destructive && !fileRoute.MatchString(endpoint) &&
+		!(op.method == "PUT" && strings.HasSuffix(endpoint, "/deploy-webhook"))
 	return op, nil
 }
 

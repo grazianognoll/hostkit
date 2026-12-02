@@ -18,13 +18,18 @@ export const credentials = {
   admin: { username: accounts.admin.profile.username, password, totp_code: "123456" },
 };
 
-export async function mockApi(page, role) {
+export async function mockApi(page, role, { webmail = true } = {}) {
   const unmocked = [];
   const calls = [];
   const violations = [];
   const data = structuredClone({ ...customer, ...admin });
+  if (!webmail) {
+    for (const domain of data["GET /api/me/mailcow/domains"].domains) delete domain.webmail_url;
+    delete data["GET /api/admin/dashboard"].health.mail.webmail_url;
+  }
   const deletions = [];
   let tenantDeletion;
+  const files = new Map([["index.html", "aGVsbG8K"]]);
   const keys = structuredClone(keyFixture.items);
   const origin = `http://127.0.0.1:${Number(process.env.HOSTKIT_E2E_PORT ?? 3111)}`;
   const cookie = { name: "hostkit_csrf", value: csrf, url: origin };
@@ -76,9 +81,10 @@ export async function mockApi(page, role) {
     const keyRequest = /^\/api\/(?:me|admin)\/api-keys(?:\/\d+|\/revoke-all)?$/.test(url.pathname);
     const envMutation = method !== "GET" && /^\/api\/me\/sites\/1\/env(?:\/[A-Z0-9_]+)?$/.test(url.pathname);
     const tenantDeletionRequest = url.pathname === "/api/admin/tenants/1/deletion";
+    const fileOperation = key === "POST /api/me/sites/1/files";
     const cronItem = url.pathname.match(/^\/api\/me\/cron\/(\d+)(\/run)?$/);
     const mutation = mutations[key] ?? mutations[template];
-    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || cronItem || mutation || envMutation || loginFinish || keyRequest || tenantDeletionRequest)) {
+    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || cronItem || mutation || fileOperation || envMutation || loginFinish || keyRequest || tenantDeletionRequest)) {
       unmocked.push(`${key}${url.search}`);
       return send(404, { error: "Unmocked API call" });
     }
@@ -110,6 +116,22 @@ export async function mockApi(page, role) {
       tenantDeletion = { job_id: 9, backups: input.backups, completed: ["suspend services"],
         ...(tenant.Status === "deletion_failed" ? { failed_step: "mail" } : {}) };
       return send(202, { name, status: "deleting", deletion: tenantDeletion });
+    }
+    if (fileOperation) {
+      const input = request.postDataJSON();
+      call.body = input;
+      const { operation, path, data: encoded } = input;
+      if (operation === "list") {
+        const entries = [...files].filter(([name]) => path === "." && !name.includes("/"))
+          .map(([name, value]) => ({ name, directory: value === null, size: value ? Buffer.from(value, "base64").length : 0 }));
+        return send(200, { entries, truncated: false });
+      }
+      if (operation === "read" && files.has(path)) return send(200, { data: files.get(path) });
+      if (operation === "edit" || operation === "upload") files.set(path, encoded);
+      else if (operation === "mkdir") files.set(path, null);
+      else if (operation === "delete" && input.confirm) files.delete(path);
+      else return send(409, { error: "Operation refused" });
+      return send(200, {});
     }
     if (key === "PATCH /api/me/notifications/preferences") {
       const prefs = data["GET /api/me/notifications/preferences"];
@@ -220,8 +242,8 @@ export async function mockApi(page, role) {
 export const test = base.extend({
   apiMock: async ({ page }, use) => {
     const mocks = [];
-    await use(async (role) => {
-      const mock = await mockApi(page, role);
+    await use(async (role, options) => {
+      const mock = await mockApi(page, role, options);
       mocks.push(mock);
       return mock;
     });
