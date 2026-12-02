@@ -1,66 +1,49 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { AppShell } from "../../components/layout/app-shell";
-import { useOperation } from "../../components/admin-operations";
-import { useCsrf } from "../../hooks/use-csrf";
+import { Query, Section, useCustomerOperation } from "../../components/customer-ui";
+import { Button } from "../../components/ui/button";
+import { Field, Select } from "../../components/ui/field";
+import { Alert, StatusPill } from "../../components/ui/feedback";
+import { useApi } from "../../hooks/use-api";
+import { formatDate, formatMoney } from "../../lib/format.mjs";
 
-async function billingRequest(path = "", csrf, body) {
-  const response = await fetch((process.env.NEXT_PUBLIC_API_BASE ?? "") + "/api/me/billing" + path, {
-    method: path ? "POST" : "GET",
-    credentials: "include",
-    cache: "no-store",
-    headers: path ? { "X-CSRF-Token": csrf, "Content-Type": "application/json" } : {},
-    body: body && JSON.stringify(body),
-  });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || "Billing request failed");
-  return result;
-}
-
-const timestamp = (seconds) => new Date(seconds * 1000).toLocaleString();
-
+const endpoint = "/api/me/billing";
 export default function BillingPage() {
-  const csrf = useCsrf();
-  const operation = useOperation();
-  const [data, setData] = useState(null);
+  const request = useApi(endpoint);
+  const operation = useCustomerOperation();
   const [planID, setPlanID] = useState("");
-  useEffect(() => { operation.run(async () => setData(await billingRequest())); }, []);
-
-  function open(path, body) {
-    operation.run(async () => {
-      const { url } = await billingRequest(path, csrf, body);
-      window.location.assign(url);
-    });
+  const data = request.data;
+  async function open(path, body) {
+    const result = await operation.run(endpoint + path, { body, message: "Opening Stripe" });
+    if (result?.url) window.location.assign(result.url);
   }
 
-  return <AppShell title="Billing">
-    <p role="status">{operation.status}</p>
-    {data && <>
-      <section className="ui-card">
-        <h2>{data.plan.name}</h2>
-        <p>{data.billing.provider === "stripe" ? data.billing.status.replaceAll("_", " ") : "Managed by your administrator"}</p>
-        {data.billing.renewal_at > 0 && <p>Next renewal {timestamp(data.billing.renewal_at)}</p>}
-        {data.billing.grace_until > 0 && <p role="alert">
+  return <AppShell title="Billing" subtitle="View your hosting plan and manage your subscription.">
+    {operation.feedback}
+    <Query request={request}>{data && <>
+      <Section title={data.plan.name} description="Current hosting plan">
+        {data.billing.provider === "stripe" ? <StatusPill status={data.billing.status} /> : <p>Managed by your hosting provider</p>}
+        {data.billing.renewal_at > 0 && <p>Next renewal {formatDate(data.billing.renewal_at * 1000)} (local time)</p>}
+        {data.billing.grace_until > 0 && <Alert tone="warning">
           {data.billing.grace_until * 1000 > Date.now()
-            ? `Payment is past due. Update your payment method before ${timestamp(data.billing.grace_until)} to avoid service suspension.`
-            : "Payment grace period has ended. Update your payment method to restore services suspended for billing."}
-        </p>}
-        {data.portal_available && <button className="ui-button" disabled={!csrf || operation.busy}
-          onClick={() => open("/portal")}>Manage subscription and invoices</button>}
-      </section>
-      {data.checkout_available && data.plans.length > 0 && <section className="ui-card">
-        <h2>Choose a subscription</h2>
-        <form onSubmit={(event) => { event.preventDefault(); open("/checkout", { plan_id: Number(planID) }); }}>
-          <label>Plan <select className="ui-input" value={planID} onChange={(event) => setPlanID(event.target.value)} required>
+            ? `Payment is past due. Update your payment method before ${formatDate(data.billing.grace_until * 1000)} (local time) to avoid service suspension.`
+            : "Your payment grace period has ended. Update your payment method to restore suspended services."}
+        </Alert>}
+        {data.portal_available && <div><Button loading={operation.busy} onClick={() => open("/portal")}>Manage subscription and invoices</Button></div>}
+      </Section>
+      {data.checkout_available && data.plans.length > 0 && <Section title="Choose a subscription">
+        <form onSubmit={(event) => { event.preventDefault(); void open("/checkout", { plan_id: Number(planID) }); }}>
+          <Field label="Plan" required><Select value={planID} onChange={(event) => setPlanID(event.target.value)}>
             <option value="">Select a plan</option>
             {data.plans.map((plan) => <option key={plan.id} value={plan.id}>
-              {plan.name} · {plan.price_cents} {plan.currency} minor units {plan.interval}
+              {plan.name} · {formatMoney(plan.price_cents, plan.currency)}{plan.interval === "monthly" ? " per month" : plan.interval === "yearly" ? " per year" : ""}
             </option>)}
-          </select></label>
-          <button className="ui-button" disabled={!csrf || !planID || operation.busy}>Continue to Stripe Checkout</button>
+          </Select></Field>
+          <Button type="submit" loading={operation.busy} disabled={!planID} disabledReason="Choose a plan to continue.">Continue to checkout</Button>
         </form>
-      </section>}
-    </>}
+      </Section>}
+    </>}</Query>
   </AppShell>;
 }

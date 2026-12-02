@@ -1,88 +1,89 @@
 "use client";
 
-import { Table } from "../../../components/ui/data";
 import Link from "next/link";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
-import { TableEmpty, TableLoading } from "../../../components/ui/table-status";
-import { useCsrf } from "../../../hooks/use-csrf";
-import { useJobStatus } from "../../../hooks/use-job-status";
+import { AdminSection, Resource, Table } from "../../../components/admin-operations";
+import { FilterSelect } from "../../../components/admin-fields";
+import { Button } from "../../../components/ui/button";
+import { Dialog } from "../../../components/ui/dialog";
+import { Field } from "../../../components/ui/field";
+import { Input } from "../../../components/ui/input";
+import { PasswordInput } from "../../../components/ui/password-input";
+import { Alert, StatusPill, useToast } from "../../../components/ui/feedback";
+import { useApi, useMutation } from "../../../hooks/use-api";
+import { generatePassword } from "../../../lib/password.mjs";
+import { filterTenants, tenantIdentity, validateTenant } from "../../../lib/admin-data.mjs";
 
-const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
+const path = "/api/admin/tenants";
 
-export default function AdminTenantsPage() {
-  const csrfToken = useCsrf();
-  const job = useJobStatus();
-  const [tenants, setTenants] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [clientName, setClientName] = useState("");
-  const [password, setPassword] = useState("");
+export default function TenantsPage() {
+  const resource = useApi(path, { interval: 5000 });
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
+  const [sort, setSort] = useState("ascending");
+  const [jobId, setJobId] = useState(null);
+  const create = <Button onClick={() => setOpen(true)}>Create tenant</Button>;
+  return <AppShell title="Tenants" subtitle="Manage customer accounts and hosting services." actions={create}>
+    <div className="admin-stack">
+      {jobId && <Provisioning id={jobId} />}
+      <AdminSection title="Tenant directory" actions={<Button variant="secondary" onClick={resource.refresh} loading={resource.refreshing}>Refresh</Button>}>
+        <Resource resource={resource}>{({ tenants = [] }) => <>
+          <div className="admin-filters">
+            <Field label="Search tenants"><Input type="search" value={search} onChange={(event) => setSearch(event.target.value)} /></Field>
+            <FilterSelect label="Status" value={status} onChange={setStatus} empty="All statuses"
+              options={[...new Set(tenants.map((tenant) => tenantIdentity(tenant).status))]} />
+            <FilterSelect label="Sort by" value={sort} onChange={setSort}
+              options={[["ascending", "Name (A–Z)"], ["descending", "Name (Z–A)"], ["newest", "Newest first"]]} />
+          </div>
+          <Table columns={["Tenant", "ID", "System account", "Status"]}
+            empty={tenants.length ? "No matching tenants" : "No tenants yet"}
+            rows={filterTenants(tenants, { search, status, sort }).map(({ id, name, account, status }) =>
+              [id, <Link href={`/admin/tenants/${id}`}>{name}</Link>, id, <code>{account}</code>, <StatusPill status={status} />])} />
+        </>}</Resource>
+      </AdminSection>
+      {open && <CreateTenant onClose={() => setOpen(false)} onCreated={(id) => { setJobId(id); resource.refresh(); }} />}
+    </div>
+  </AppShell>;
+}
 
-  useEffect(() => { loadTenants(); }, []);
+function Provisioning({ id }) {
+  const resource = useApi(`/api/admin/jobs/${id}`, { interval: 5000 });
+  return <Resource resource={resource}>{(job) => <Alert>
+    <Link href={`/admin/jobs?job=${id}#job-${id}`}>Tenant setup job #{id}</Link> <StatusPill status={job.Status ?? job.status} />
+  </Alert>}</Resource>;
+}
 
-  async function loadTenants() {
-    setLoading(true);
+function CreateTenant({ onClose, onCreated }) {
+  const mutation = useMutation(path);
+  const toast = useToast();
+  const [name, setName] = useState("");
+  const [password, setPassword] = useState(generatePassword);
+  const [checked, setChecked] = useState(false);
+  const errors = checked ? validateTenant(name, password) : {};
+  async function submit(event) {
+    event.preventDefault();
+    setChecked(true);
+    if (Object.values(validateTenant(name, password)).some(Boolean)) return;
     try {
-      const res = await fetch(`${API}/api/admin/tenants`, { credentials: "include" });
-      if (!res.ok) { setStatus("Failed to load tenants"); return; }
-      const data = await res.json();
-      setTenants(data.tenants || []);
-      setStatus("");
-    } catch (err) { setStatus(`Network error: ${err.message}`); }
-    finally { setLoading(false); }
+      const result = await mutation.mutate({ client_name: name, password });
+      onCreated(result.job_id);
+      toast("Tenant setup queued.");
+    } catch { /* The form displays the mutation error. */ }
   }
-
-  async function handleCreate(e) {
-    e.preventDefault();
-    setStatus("");
-    try {
-      const res = await fetch(`${API}/api/admin/tenants`, {
-        method: "POST", credentials: "include",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({ client_name: clientName, password }),
-      });
-      const data = await res.json();
-      if (!res.ok) { setStatus(`Error: ${data.error}`); return; }
-      job.trackJob(data.job_id);
-      setClientName(""); setPassword("");
-      loadTenants();
-    } catch (err) { setStatus(`Error: ${err.message}`); }
-  }
-
-  return (
-    <AppShell title="Tenant Provisioning" subtitle="Create and manage tenants">
-      <div className="grid-2">
-        <div className="ui-card">
-          <h2>Create Tenant</h2>
-          <form onSubmit={handleCreate}>
-            <label>Client Name<input className="ui-input" value={clientName} onChange={(e) => setClientName(e.target.value)} required /></label>
-            <label>Password<input className="ui-input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} /></label>
-            <button type="submit" className="ui-button">Create Tenant</button>
-          </form>
-          {status && <p className="status-text">{status}</p>}
-          {job.jobLabel() && <p className="status-text">{job.jobLabel()}</p>}
-        </div>
-        <div className="ui-card">
-          <h2>Tenants</h2>
-          <button className="ui-button" onClick={loadTenants}>Refresh</button>
-          <Table label="Tenants">
-            <thead><tr><th>ID</th><th>Client Name</th><th>Linux User</th><th>Status</th></tr></thead>
-            <tbody>
-              {loading ? <TableLoading cols={4} /> :
-               (tenants || []).length === 0 ? <TableEmpty cols={4} message="No tenants yet" /> :
-               tenants.map((t) => (
-                <tr key={t.ID || t.id}>
-                  <td>{t.ID || t.id}</td>
-                  <td><Link href={`/admin/tenants/${t.ID || t.id}`}>{t.ClientName || t.client_name}</Link></td>
-                  <td>{t.LinuxUser || t.linux_user}</td>
-                  <td><span className="ui-badge">{t.Status || t.status}</span></td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        </div>
-      </div>
-    </AppShell>
-  );
+  return <Dialog open className="admin-dialog" title={mutation.data ? "Save the tenant password" : "Create tenant"} onClose={() => !mutation.loading && onClose()}>
+    {mutation.data ? <div className="admin-stack">
+      <Alert>Copy the initial password before closing. It is shown only here after creation.</Alert>
+      <Field label="Initial password"><PasswordInput value={password.trim()} readOnly autoComplete="off" copy /></Field>
+      <Button onClick={onClose}>Done</Button>
+    </div> : <form noValidate onSubmit={submit}>
+      <Field label="Tenant name" error={errors.name} required><Input data-initial-focus value={name} onChange={(event) => setName(event.target.value)} /></Field>
+      <Field label="Initial password" hint="Use at least 8 characters, or generate a password." error={errors.password} required>
+        <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)} onGenerate={setPassword} copy strength autoComplete="new-password" />
+      </Field>
+      {mutation.error && <Alert tone="danger">{mutation.error.message}</Alert>}
+      <div className="ui-actions"><Button variant="secondary" onClick={onClose} disabled={mutation.loading}>Cancel</Button><Button type="submit" loading={mutation.loading}>Create tenant</Button></div>
+    </form>}
+  </Dialog>;
 }

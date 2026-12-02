@@ -1,49 +1,49 @@
 "use client";
 
-import { Table } from "../../../components/ui/data";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
-import { BackupPanel, backupBytes, backupDate, backupRequest } from "../../../components/backup-panel";
+import { AdminSection, Resource, Table, Updated } from "../../../components/admin-operations";
+import { FilterSelect, Pagination, RelativeTime } from "../../../components/admin-fields";
+import { AdminBackupPanel } from "../../../components/admin-backups";
+import { Button } from "../../../components/ui/button";
+import { Dialog } from "../../../components/ui/dialog";
+import { Alert, StatusPill } from "../../../components/ui/feedback";
+import { useApi } from "../../../hooks/use-api";
+import { filterInventory, paginate } from "../../../lib/admin-data.mjs";
+import { formatBytes } from "../../../lib/format.mjs";
 
-export default function AdminBackupsPage() {
-  const [overview, setOverview] = useState(null);
-  const [tenantID, setTenantID] = useState(null);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    async function refresh() {
-      try {
-        setOverview(await backupRequest("/api/admin/backups"));
-        setError("");
-      } catch (err) {
-        setError(err.message);
-      }
-    }
-    refresh();
-    const interval = setInterval(refresh, 10000);
-    return () => clearInterval(interval);
-  }, []);
-
-  return (
-    <AppShell title="Tenant backups">
-      {error && <p role="alert">{error}</p>}
-      {overview && !overview.enabled && <p>Tenant backups are disabled.</p>}
-      <section className="card">
-        <Table label="Tenant backups">
-          <thead><tr><th>Tenant</th><th>Backup health</th><th>Last success</th><th>Repository data</th><th>Latest error</th><th>Action</th></tr></thead>
-          <tbody>
-            {overview?.tenants.map((item) => (
-              <tr key={item.tenant_id}>
-                <td>{item.name}</td><td>{item.status}</td><td>{backupDate(item.last_success)}</td>
-                <td>{item.storage?.map((target) => <div key={target.target}>{target.target} · {backupBytes(target.repository_bytes)}</div>)}</td>
-                <td>{item.latest?.error}</td>
-                <td>{overview.enabled && <button className="ui-button" onClick={() => setTenantID(item.tenant_id)}>Manage backups</button>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      </section>
-      {tenantID && <><h2>{overview?.tenants.find((tenant) => tenant.tenant_id === tenantID)?.name}</h2><BackupPanel key={tenantID} tenantID={tenantID} /></>}
-    </AppShell>
-  );
+export default function BackupsPage() {
+  const resource = useApi("/api/admin/backups", { interval: 10000 });
+  const [tenant, setTenant] = useState(null);
+  const [status, setStatus] = useState("");
+  const [sort, setSort] = useState("name");
+  const [page, setPage] = useState(1);
+  return <AppShell title="Tenant backups" subtitle="Check backup coverage and manage snapshots for each tenant."
+    actions={<Button variant="secondary" loading={resource.refreshing} onClick={resource.refresh}>Refresh</Button>}>
+    <div className="admin-stack">
+      <AdminSection title="Backup coverage">
+        <Resource resource={resource}>{({ enabled, tenants }) => {
+          const rows = tenants ?? [];
+          const visible = paginate(filterInventory(rows, { status, sort, dateField: "last_success" }), page, 10);
+          return <>
+            {!enabled && <Alert>Tenant backups are disabled.</Alert>}
+            <div className="admin-filters">
+              <FilterSelect label="Backup status" empty="All statuses" value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={[...new Set(rows.map((row) => row.status))]} />
+              <FilterSelect label="Sort by" value={sort} onChange={(value) => { setSort(value); setPage(1); }} options={[["name", "Tenant name"], ["recent", "Latest success"]]} />
+            </div>
+            <Table columns={["Tenant", "Status", "Last success", "Repository storage", "Latest error", "Actions"]}
+              empty={rows.length ? "No matching tenants" : "No tenant backups yet"}
+              rows={visible.rows.map((row) => [row.tenant_id, row.name, <StatusPill status={row.status} />, <RelativeTime value={row.last_success} />,
+                row.storage?.map((item) => <div key={item.target}>{item.target} · {formatBytes(item.repository_bytes)}</div>), row.latest?.error,
+                enabled && <Button size="sm" variant="secondary" onClick={() => setTenant(row)}>Manage backups</Button>])} />
+            <Pagination {...visible} onPage={setPage} />
+            <Updated resource={resource} />
+          </>;
+        }}</Resource>
+      </AdminSection>
+      {tenant && <Dialog open title={`${tenant.name} backups`} className="admin-backup-dialog" onClose={() => setTenant(null)}>
+        <AdminBackupPanel tenant={tenant.tenant_id} />
+      </Dialog>}
+    </div>
+  </AppShell>;
 }

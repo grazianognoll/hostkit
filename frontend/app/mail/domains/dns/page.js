@@ -1,146 +1,89 @@
 "use client";
 
-import { Table } from "../../../../components/ui/data";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppShell } from "../../../../components/layout/app-shell";
+import { CustomerStatus, Identifier, Query, Rows, Section, useCustomerOperation } from "../../../../components/customer-ui";
+import { Button } from "../../../../components/ui/button";
+import { EmptyState } from "../../../../components/ui/data";
+import { Field, Select } from "../../../../components/ui/field";
+import { Alert, Skeleton, useToast } from "../../../../components/ui/feedback";
+import { PasswordInput } from "../../../../components/ui/password-input";
+import { useApi, useMutation } from "../../../../hooks/use-api";
 import { useCsrf } from "../../../../hooks/use-csrf";
 
-const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
-
+const endpoint = "/api/me/mailcow/domains";
 export default function MailDNSPage() {
+  const [id, setId] = useState(null);
+  useEffect(() => setId(new URLSearchParams(window.location.search).get("domain_id") || ""), []);
+  const request = useApi(endpoint, { interval: 5000 });
+  const domain = request.data?.domains?.find((item) => String(item.ID) === id);
+  const back = <Link href="/mail/domains">Back to mail domains</Link>;
+  return <AppShell title="Mail DNS" subtitle={domain?.DomainName || "Review the DNS records required for mail delivery."} actions={back}>
+    <Query request={request} mail>
+      {id === null ? <Skeleton /> : domain ? <DNSDetails key={id} domain={domain} refresh={request.refresh} />
+        : <EmptyState title="Choose a mail domain" text="Open DNS records from a domain in your account." action={back} />}
+    </Query>
+  </AppShell>;
+}
+
+function DNSDetails({ domain, refresh }) {
   const csrf = useCsrf();
-  const [provider, setProvider] = useState("manual");
+  const [provider, setProvider] = useState(domain.DNSProvider || "manual");
   const [token, setToken] = useState("");
-  const [settingsStatus, setSettingsStatus] = useState("");
-  const [domain, setDomain] = useState(null);
-  const [records, setRecords] = useState([]);
-  const [errors, setErrors] = useState([]);
-  const [busy, setBusy] = useState(false);
-  const [copyStatus, setCopyStatus] = useState("");
-
+  const settings = useCustomerOperation(refresh);
+  const notify = useToast();
+  const dns = useMutation(`/api/me/mailcow/dns?domain_id=${domain.ID}`);
+  const dnsRef = useRef(dns.mutate);
+  dnsRef.current = dns.mutate;
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get("domain_id");
-    fetch(`${API}/api/me/mailcow/domains`, { credentials: "include" })
-      .then(async (res) => {
-        if (!res.ok) throw new Error("Could not load mail domain");
-        const { domains } = await res.json();
-        const selected = (domains ?? []).find((item) => String(item.ID) === id);
-        if (!selected) throw new Error("Mail domain not found");
-        setProvider(selected.DNSProvider);
-        setDomain(selected);
-      })
-      .catch((err) => setErrors([err.message]));
-  }, []);
-
-  const check = useCallback(async (publish) => {
-    if (!domain || !csrf) return;
-    setBusy(true);
-    setErrors([]);
+    if (domain.MailcowActive && csrf) void dnsRef.current({ publish: false }).catch(() => {});
+  }, [csrf, domain.MailcowActive, domain.DNSProvider]);
+  const records = dns.data?.records || [];
+  async function check(publish, announce = true) {
     try {
-      const res = await fetch(`${API}/api/me/mailcow/dns?domain_id=${domain.ID}`, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-        body: JSON.stringify({ publish }),
-      });
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error || "DNS check failed");
-      setRecords(result.records ?? []);
-      setErrors(result.publish_errors ?? []);
-    } catch (err) {
-      setErrors([err.message]);
-    } finally {
-      setBusy(false);
-    }
-  }, [csrf, domain]);
-
-  useEffect(() => {
-    if (domain?.MailcowActive && csrf) check(false);
-  }, [check, csrf, domain]);
-
-  async function saveDNS(event) {
-    event.preventDefault();
-    setSettingsStatus("");
-    try {
-      const res = await fetch(`${API}/api/me/mailcow/domains?domain_id=${domain.ID}`, {
-        method: "PATCH",
-        credentials: "include",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-        body: JSON.stringify({ dns_provider: provider, dns_token: token }),
-      });
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error || "Could not save DNS settings");
-      setToken("");
-      setDomain(result.domain);
-      setSettingsStatus("DNS settings saved");
-    } catch (err) {
-      setSettingsStatus(err.message);
-    }
+      const result = await dns.mutate({ publish });
+      if (announce && !result.publish_errors?.length) notify(publish ? "DNS records published" : "DNS check complete");
+    } catch { /* The DNS section shows the error. */ }
   }
 
-  async function copy(value) {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopyStatus("Copied");
-    } catch {
-      setCopyStatus("Clipboard unavailable. Select the text to copy it.");
-    }
-  }
-
-  return (
-    <AppShell title="Mail DNS" subtitle={domain?.DomainName}>
-      <div className="ui-card">
-        <Link href="/mail/domains">Mail domains</Link>
-        {domain && !domain.MailcowActive && <p>Mail server provisioning is pending.</p>}
-        {domain && (
-          <form onSubmit={saveDNS}>
-            <label>DNS provider
-              <select className="ui-input" value={provider} onChange={(event) => { setProvider(event.target.value); setToken(""); }}>
-                <option value="manual">Manual</option>
-                <option value="cloudflare">Cloudflare</option>
-              </select>
-            </label>
-            {provider === "cloudflare" && (
-              <label>New API token (leave blank to use the operator token)
-                <input className="ui-input" type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} />
-              </label>
-            )}
-            <button className="ui-button" disabled={!csrf}>Save DNS settings</button>
-            {settingsStatus && <p role="status">{settingsStatus}</p>}
-          </form>
-        )}
-        {domain?.MailcowActive && (
-          <div>
-            <button className="ui-button" disabled={busy || !csrf} onClick={() => check(false)}>Check DNS</button>{" "}
-            {domain.DNSProvider === "cloudflare" && (
-              <button className="ui-button" disabled={busy || !csrf} onClick={() => check(true)}>Publish records</button>
-            )}
-          </div>
-        )}
-        {busy && <p role="status">Checking DNS…</p>}
-        {errors.map((error, index) => <p role="alert" key={index}>{error}</p>)}
-        {copyStatus && <p role="status">{copyStatus}</p>}
-        {records.length > 0 && (
-          <Table label="Recommended DNS records">
-            <thead><tr><th>Type</th><th>Name</th><th>Expected</th><th>Actual</th><th>Status</th></tr></thead>
-            <tbody>
-              {records.map((record) => (
-                <tr key={`${record.type}:${record.name}`}>
-                  <td>{record.type}</td>
-                  <td>{record.name} <button type="button" className="ui-button" onClick={() => copy(record.name)}>Copy name</button></td>
-                  <td style={{ overflowWrap: "anywhere" }}>
-                    {record.type === "MX" && `${record.priority} `}{record.content}{" "}
-                    <button type="button" className="ui-button" onClick={() => copy(record.content)}>Copy value</button>
-                  </td>
-                  <td style={{ overflowWrap: "anywhere" }}>{record.actual.length ? record.actual.join(", ") : "—"}</td>
-                  <td><span className={`ui-badge ${record.status === "ok" ? "" : "ui-badge--warning"}`}>{record.status}</span>{record.error && <p>{record.error}</p>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        )}
-      </div>
-    </AppShell>
-  );
+  return <>
+    <Section title="DNS records" description="Add these records at your DNS provider. Then check them here to see which changes are visible.">
+      {!domain.MailcowActive ? <CustomerStatus status="provisioning" /> : <>
+        <div className="ui-actions">
+          <Button loading={dns.loading} onClick={() => check(false)}>Check DNS</Button>
+          {domain.DNSProvider === "cloudflare" && <Button variant="secondary" loading={dns.loading} onClick={() => check(true)}>Publish records</Button>}
+        </div>
+        {dns.error && <Alert tone="danger">{dns.error.message.startsWith("invalid HOSTKIT_MAIL_")
+          ? "Your host hasn’t configured the mail DNS settings needed for this check. Contact your hosting provider."
+          : dns.error.message} <Button size="sm" variant="secondary" onClick={() => check(false)}>Retry</Button></Alert>}
+        {dns.data?.publish_errors?.map((error, index) => <Alert tone="danger" key={index}>{error}</Alert>)}
+        {dns.loading ? <Skeleton label="Checking DNS records" /> : records.length > 0
+          ? <Rows label="Mail DNS records" columns={["Type", "Name", "Expected value", "Current value", "Status"]}
+            rows={records.map((record) => [`${record.type}:${record.name}`, record.type,
+              <Identifier value={record.name} label="Copy name" />,
+              <>{record.type === "MX" && <p>Priority {record.priority}</p>}<Identifier value={record.content} label="Copy value" /></>,
+              <Identifier value={record.actual?.join(", ")} label="Copy current value" />, <><CustomerStatus status={record.status === "ok" ? "verified" : record.status} />{record.error && <p>{record.error}</p>}</>,
+            ])} /> : !dns.error && <p>No records to display yet.</p>}
+      </>}
+    </Section>
+    <Section title="DNS provider">
+      <form onSubmit={async (event) => {
+        event.preventDefault();
+        const result = await settings.run(`${endpoint}?domain_id=${domain.ID}`, {
+          method: "PATCH", body: { dns_provider: provider, dns_token: token }, message: "DNS settings saved",
+        });
+        if (result) { setToken(""); if (result.domain?.MailcowActive && provider === domain.DNSProvider) check(false, false); }
+      }}>
+        <Field label="Provider"><Select value={provider} onChange={(event) => { setProvider(event.target.value); setToken(""); }}>
+          <option value="manual">Manual</option><option value="cloudflare">Cloudflare</option>
+        </Select></Field>
+        {provider === "cloudflare" && <Field label="New API token" hint="Leave blank to use the hosting provider’s token.">
+          <PasswordInput value={token} autoComplete="off" onChange={(event) => setToken(event.target.value)} />
+        </Field>}
+        <Button type="submit" loading={settings.busy}>Save DNS settings</Button>
+      </form>
+      {settings.feedback}
+    </Section>
+  </>;
 }

@@ -1,280 +1,213 @@
 "use client";
 
-import { Table } from "../../components/ui/data";
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { AppShell } from "../../components/layout/app-shell";
-import { TableEmpty } from "../../components/ui/table-status";
-import { useCsrf } from "../../hooks/use-csrf";
+import { CustomerStatus, Identifier, Query, Rows, Section, Updated, useCustomerOperation } from "../../components/customer-ui";
+import { Button } from "../../components/ui/button";
+import { Disclosure, EmptyState, KeyValue } from "../../components/ui/data";
+import { Dialog, useConfirm } from "../../components/ui/dialog";
+import { Field, Select } from "../../components/ui/field";
+import { Input } from "../../components/ui/input";
+import { PasswordInput } from "../../components/ui/password-input";
+import { Tabs } from "../../components/ui/tabs";
+import { Textarea } from "../../components/ui/textarea";
+import { useApi } from "../../hooks/use-api";
+import { databaseNameError, passwordError } from "../../lib/customer-validation.mjs";
+import { formatBytes, formatMiB } from "../../lib/format.mjs";
 import { CleanupPanel } from "./cleanup-panel";
 
-const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
-const paths = { database: "databases", user: "database-users", grant: "database-grants" };
-const engineLabel = { mysql: "MySQL", postgres: "PostgreSQL" };
-
-function EngineSelect({ value, onChange }) {
-  return (
-    <label>Engine
-      <select className="ui-input" value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="mysql">MySQL</option>
-        <option value="postgres">PostgreSQL</option>
-      </select>
-    </label>
-  );
-}
+const paths = { database: "/api/me/databases", user: "/api/me/database-users", grant: "/api/me/database-grants" };
+const engines = { mysql: "MySQL", postgres: "PostgreSQL" };
 
 function State({ resource }) {
-  return <><span className="ui-badge">{resource.Status}</span>{resource.LastError && <p>{resource.LastError}</p>}</>;
+  return <><CustomerStatus status={resource.Status} />
+    {resource.LastError && <Disclosure summary="Error details">{resource.LastError}</Disclosure>}
+    {resource.CredentialsResetRequired && <p>Password reset required</p>}
+  </>;
 }
 
 export default function DatabasesPage() {
-  const csrf = useCsrf();
-  const [resources, setResources] = useState({ database: [], user: [], grant: [] });
-  const [prefix, setPrefix] = useState("");
-  const [remoteEnabled, setRemoteEnabled] = useState(false);
-  const [databaseEngine, setDatabaseEngine] = useState("mysql");
-  const [userEngine, setUserEngine] = useState("mysql");
-  const [grantDatabase, setGrantDatabase] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [retry, setRetry] = useState(null);
-  const [resetUser, setResetUser] = useState(null);
-  const [remoteUser, setRemoteUser] = useState(null);
+  const dbRequest = useApi(paths.database, { interval: 5000 });
+  const userRequest = useApi(paths.user, { interval: 5000 });
+  const grantRequest = useApi(paths.grant, { interval: 5000 });
+  const [dialog, setDialog] = useState(null);
+  const databases = dbRequest.data?.databases || [];
+  const users = userRequest.data?.users || [];
+  const grants = grantRequest.data?.grants || [];
+  const prefix = dbRequest.data?.prefix || userRequest.data?.prefix;
+  const remote = userRequest.data?.mysql_remote_enabled;
+  const confirm = useConfirm();
+  function refresh() { dbRequest.refresh(); userRequest.refresh(); grantRequest.refresh(); }
+  const operation = useCustomerOperation(refresh);
+  async function mutate(kind, method, id, body, message) {
+    return operation.run(paths[kind] + (id ? `?${kind}_id=${id}` : ""), { method, body, message });
+  }
 
-  const load = useCallback(async () => {
-    try {
-      const entries = await Promise.all(Object.entries(paths).map(async ([kind, path]) => {
-        const res = await fetch(`${API}/api/me/${path}`, { credentials: "include" });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Could not load database resources");
-        if (kind === "user") {
-          setRemoteEnabled(data.mysql_remote_enabled);
-          setPrefix(data.prefix);
-        }
-        const rows = data[{ database: "databases", user: "users", grant: "grants" }[kind]];
-        return [kind, rows || []];
-      }));
-      setResources(Object.fromEntries(entries));
-    } catch (err) {
-      setError(err.message);
-    }
-  }, []);
-
-  useEffect(() => {
-    load();
-    const refresh = setInterval(load, 5000);
-    return () => clearInterval(refresh);
-  }, [load]);
-
-  async function mutate(kind, method, id, body) {
-    setBusy(true);
-    setError("");
-    try {
-      const query = id ? `?${kind}_id=${id}` : "";
-      const res = await fetch(`${API}/api/me/${paths[kind]}${query}`, {
-        method, credentials: "include",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-        body: body && JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Database operation failed");
-      await load();
-      return true;
-    } catch (err) {
-      setError(err.message);
-      return false;
-    } finally {
-      setBusy(false);
+  async function remove(kind, resource) {
+    const name = resource.DBName || resource.Username;
+    const details = {
+      database: ["Drop database", "This permanently deletes the database and all of its data. Applications using it will lose access."],
+      user: ["Delete user", `Connections using ${name} will no longer be able to sign in. Its database permissions will be removed.`],
+      grant: ["Revoke grant", "The selected user will lose this permission on the database. Applications relying on it may stop working."],
+    };
+    const [label, body] = details[kind];
+    if (await confirm({ title: label + "?", body, danger: true, confirmLabel: label, typeToConfirm: kind === "database" ? name : undefined })) {
+      await mutate(kind, "DELETE", resource.ID, undefined, { database: "Database dropped", user: "Database user deleted", grant: "Grant revoked" }[kind]);
     }
   }
 
-  async function createDatabase(e) {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const values = new FormData(form);
-    if (await mutate("database", "POST", null, {
-      name: values.get("name"), engine: databaseEngine, size_limit_mb: Number(values.get("limit")),
-    })) form.reset();
+  function actions(kind, resource) {
+    const pending = ["provisioning", "deleting"].includes(resource.Status);
+    return <div className="ui-actions">
+      {resource.Status === "failed" && <Button size="sm" variant="secondary" onClick={() => setDialog({ kind, resource, action: "retry" })}>Retry</Button>}
+      {kind === "user" && resource.Status === "active" && <>
+        {resource.Engine === "mysql" && (remote || resource.RemoteCIDRs) &&
+          <Button size="sm" variant="secondary" onClick={() => setDialog({ kind, resource, action: "remote" })}>Remote access</Button>}
+        {resource.CredentialsResetRequired &&
+          <Button size="sm" variant="secondary" onClick={() => setDialog({ kind, resource, action: "reset" })}>Reset password</Button>}
+      </>}
+      <Button size="sm" variant="danger" loading={operation.busy} disabled={pending} disabledReason="Wait for the current operation to finish."
+        onClick={() => remove(kind, resource)}>{{ database: "Drop", user: "Delete", grant: "Revoke" }[kind]}</Button>
+    </div>;
   }
 
-  async function createUser(e) {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const values = new FormData(form);
-    if (await mutate("user", "POST", null, {
-      name: values.get("name"), engine: userEngine, password: values.get("password"),
-      remote_cidrs: String(values.get("remote") || "").split(/[\s,]+/).filter(Boolean),
-    })) form.reset();
+  function add(kind, label) {
+    const canGrant = databases.some((db) => ["active", "over_quota"].includes(db.Status) && users.some((user) => user.Status === "active" && user.Engine === db.Engine));
+    return <Button disabled={kind === "grant" && !canGrant} disabledReason="Create an active database and user with the same engine first."
+      onClick={() => setDialog({ kind, action: "create" })}>{label}</Button>;
   }
 
-  function createGrant(e) {
-    e.preventDefault();
-    const values = new FormData(e.currentTarget);
-    mutate("grant", "POST", null, {
-      database_id: Number(grantDatabase), user_id: Number(values.get("user")), privilege: values.get("privilege"),
-    });
+  return <AppShell title="Databases" subtitle="Manage MySQL and PostgreSQL data, connection accounts, and permissions.">
+    {operation.feedback}
+    <Section title="Connection details" description="Use these addresses from a website running on this host.">
+      <KeyValue items={[
+        ["MySQL host and port", <Identifier value="mysql:3306" />],
+        ["PostgreSQL host and port", <Identifier value="customer-postgres:5432" />],
+        ["Account name prefix", <Identifier value={prefix} />],
+      ]} />
+    </Section>
+    <Tabs label="Database resources" tabs={[
+      { label: "Databases", content: <Section title="Databases" description="Create a place for your application to store data.">
+        <Query request={dbRequest}>{databases.length ? <>
+          <div>{add("database", "Create database")}</div>
+          <Rows label="Databases" columns={["Name", "Engine", "Storage", "Status", "Actions"]} rows={databases.map((db) => [
+            db.ID, <Identifier value={db.DBName} />, engines[db.Engine], `${formatBytes(db.UsageBytes)} used of ${formatMiB(db.SizeLimitMB)}`,
+            <State resource={db} />, actions("database", db),
+          ])} />
+          <Updated request={dbRequest} />
+          {databases.filter((db) => db.Engine === "postgres" && db.Status === "over_quota").map((db) =>
+            <CleanupPanel key={db.ID} database={db} onChange={refresh} />)}
+        </> : <EmptyState title="No databases yet" text="Create a database for your application’s tables and records." action={add("database", "Create database")} />}</Query>
+      </Section> },
+      { label: "Users", content: <Section title="Database users" description="Create a login your application can use to connect to a database.">
+        <Query request={userRequest}>{users.length ? <>
+          <div>{add("user", "Create user")}</div>
+          <Rows label="Database users" columns={["Username", "Engine", "Remote access", "Status", "Actions"]} rows={users.map((user) => [
+            user.ID, <Identifier value={user.Username} />, engines[user.Engine], user.RemoteCIDRs || "Off", <State resource={user} />, actions("user", user),
+          ])} />
+          <Updated request={userRequest} />
+        </> : <EmptyState title="No database users yet" text="Create a login before granting an application access to a database." action={add("user", "Create user")} />}</Query>
+      </Section> },
+      { label: "Grants", content: <Section title="Database grants" description="Grants control what each user can do in a specific database.">
+        <Query request={grantRequest}>{grants.length ? <>
+          <div>{add("grant", "Add grant")}</div>
+          <Rows label="Database grants" columns={["Database", "User", "Permission", "Status", "Actions"]} rows={grants.map((grant) => [
+            grant.ID, <Identifier value={databases.find((db) => db.ID === grant.DatabaseID)?.DBName} />,
+            <Identifier value={users.find((user) => user.ID === grant.UserID)?.Username} />, grant.Privilege,
+            <State resource={grant} />, actions("grant", grant),
+          ])} />
+          <Updated request={grantRequest} />
+        </> : <EmptyState title="No grants yet" text="Give a user permission to access a database that uses the same engine." action={add("grant", "Add grant")} />}</Query>
+      </Section> },
+    ]} />
+    {dialog && <ResourceForm dialog={dialog} databases={databases} users={users} remote={remote} prefix={prefix}
+      operation={operation} mutate={mutate} onClose={() => setDialog(null)} />}
+  </AppShell>;
+}
+
+function ResourceForm({ dialog: { kind, resource, action }, databases, users, remote, prefix, operation, mutate, onClose }) {
+  const [engine, setEngine] = useState("mysql");
+  const [name, setName] = useState("");
+  const [password, setPassword] = useState("");
+  const [database, setDatabase] = useState("");
+  const [user, setUser] = useState("");
+  const [sources, setSources] = useState(action === "remote" ? resource.RemoteCIDRs || "" : "");
+  const selected = databases.find((db) => String(db.ID) === database);
+  const remoteSources = sources.split(/[\s,]+/).filter(Boolean);
+  const dbOrUser = action === "create" && kind !== "grant";
+  const editingRemote = action === "remote" && remote;
+  const showSources = editingRemote || (dbOrUser && kind === "user" && engine === "mysql" && remote);
+  const showPassword = kind === "user" && (action !== "remote" || remote);
+  const needsPassword = showPassword && (action === "reset" || action === "create" || (editingRemote && remoteSources.length > 0));
+  const nameIssue = dbOrUser ? databaseNameError(name, engine, kind, prefix) : "";
+  const passIssue = showPassword && (needsPassword || password) ? passwordError(password, 8, { max: 1024 }) : "";
+  const reason = nameIssue || passIssue || (action === "create" && kind === "grant" && (!database || !user) ? "Choose a database and user." : "");
+  const title = action === "create" ? { database: "Create database", user: "Create database user", grant: "Add grant" }[kind]
+    : { reset: "Reset database password", retry: "Retry failed operation", remote: `Remote access for ${resource.Username}` }[action];
+
+  async function save(event) {
+    event.preventDefault();
+    if (reason) return;
+    const values = new FormData(event.currentTarget);
+    let body;
+    let method = "PATCH";
+    let message = "Database operation completed";
+    if (action === "create") {
+      method = "POST";
+      if (kind === "database") body = { name, engine, size_limit_mb: Number(values.get("limit")) };
+      if (kind === "user") body = { name, engine, password, remote_cidrs: showSources ? remoteSources : [] };
+      if (kind === "grant") body = { database_id: Number(database), user_id: Number(user), privilege: values.get("privilege") };
+      message = { database: "Database is ready", user: "Database user is ready", grant: "Database access granted" }[kind];
+    } else if (action === "remote") {
+      method = "PUT";
+      body = { remote_cidrs: editingRemote ? remoteSources : [], password: editingRemote ? password : null };
+      message = "Remote access updated";
+    } else {
+      body = password ? { password } : {};
+      if (action === "reset") message = "Database password updated";
+    }
+    if (await mutate(kind, method, resource?.ID, body, message)) onClose();
   }
 
-  function actions(kind, resource, deleteLabel) {
-    const pending = resource.Status === "provisioning" || resource.Status === "deleting";
-    return <>
-      {resource.Status === "failed" &&
-        <button className="ui-button" disabled={busy} onClick={() => setRetry({ kind, ...resource })}>Retry</button>}
-      <button className="ui-button ui-button--danger" disabled={busy || pending}
-        onClick={() => mutate(kind, "DELETE", resource.ID)}>{deleteLabel}</button>
-    </>;
-  }
-
-  const selected = resources.database.find((db) => String(db.ID) === grantDatabase);
-
-  return (
-    <AppShell title="Databases" subtitle="Manage MySQL and PostgreSQL databases, logins, and grants">
-      {error && <p className="status-text" role="alert">{error}</p>}
-      <div className="grid-2">
-        <div className="ui-card">
-          <h2>Create Database</h2>
-          <p className="status-text">Name prefix <code>{prefix}</code></p>
-          <form onSubmit={createDatabase}>
-            <EngineSelect value={databaseEngine} onChange={setDatabaseEngine} />
-            <label>Name<input className="ui-input" name="name" required /></label>
-            <label>Size limit (MiB)<input className="ui-input" name="limit" type="number" min="1" max="1000000" defaultValue="256" required /></label>
-            <button className="ui-button" disabled={busy || !csrf}>Create Database</button>
-          </form>
-        </div>
-        <div className="ui-card">
-          <h2>Create Database User</h2>
-          <form onSubmit={createUser}>
-            <EngineSelect value={userEngine} onChange={setUserEngine} />
-            <label>Name<input className="ui-input" name="name" required /></label>
-            <label>Password<input className="ui-input" name="password" type="password" minLength={8} required /></label>
-            {remoteEnabled && userEngine === "mysql" && (
-              <label>Remote IPv4 addresses or CIDRs
-                <textarea className="ui-input" name="remote" placeholder="Leave empty for internal access only" />
-              </label>
-            )}
-            <button className="ui-button" disabled={busy || !csrf}>Create User</button>
-          </form>
-        </div>
-      </div>
-
-      <div className="ui-card">
-        <h2>Databases</h2>
-        <Table label="Databases">
-          <thead><tr><th>Name</th><th>Engine</th><th>Usage / limit</th><th>Status</th><th>Actions</th></tr></thead>
-          <tbody>
-            {resources.database.length === 0 && <TableEmpty cols={5} message="No databases" />}
-            {resources.database.map((db) => <tr key={db.ID}>
-              <td><code>{db.DBName}</code></td><td>{engineLabel[db.Engine]}</td>
-              <td>{(db.UsageBytes / 1048576).toFixed(1)} / {db.SizeLimitMB} MiB</td>
-              <td><State resource={db} /></td><td>{actions("database", db, "Drop")}</td>
-            </tr>)}
-          </tbody>
-        </Table>
-      </div>
-
-      {resources.database.filter((db) => db.Engine === "postgres" && db.Status === "over_quota").map((db) =>
-        <CleanupPanel key={db.ID} api={API} database={db} csrf={csrf} onChange={load} />
-      )}
-
-      <div className="ui-card">
-        <h2>Database Users</h2>
-        <Table label="Database users">
-          <thead><tr><th>Username</th><th>Engine</th><th>Remote sources</th><th>Status</th><th>Actions</th></tr></thead>
-          <tbody>
-            {resources.user.length === 0 && <TableEmpty cols={5} message="No database users" />}
-            {resources.user.map((user) => <tr key={user.ID}>
-              <td><code>{user.Username}</code></td><td>{engineLabel[user.Engine]}</td>
-              <td>{user.RemoteCIDRs || "Off"}</td><td><State resource={user} />
-                {user.CredentialsResetRequired && <p>Password reset required</p>}</td>
-              <td>
-                {user.Engine === "mysql" && user.Status === "active" && (remoteEnabled || user.RemoteCIDRs) &&
-                  <button className="ui-button" disabled={busy} onClick={() => setRemoteUser(user)}>Remote access</button>}
-                {user.CredentialsResetRequired && user.Status === "active" && (
-                  <button className="ui-button" disabled={busy || !csrf} onClick={() => setResetUser(user.ID)}>Reset password</button>
-                )}
-                {resetUser === user.ID && <form onSubmit={async (event) => {
-                  event.preventDefault();
-                  const password = new FormData(event.currentTarget).get("password");
-                  if (await mutate("user", "PATCH", user.ID, { password })) setResetUser(null);
-                }}>
-                  <label>New password<input className="ui-input" name="password" type="password" autoComplete="new-password" minLength={8} required /></label>
-                  <button className="ui-button" disabled={busy || !csrf}>Save password</button>
-                </form>}
-                {actions("user", user, "Drop")}
-              </td>
-            </tr>)}
-          </tbody>
-        </Table>
-      </div>
-
-      <div className="ui-card">
-        <h2>Grants</h2>
-        <form onSubmit={createGrant}>
-          <label>Database
-            <select className="ui-input" value={grantDatabase} onChange={(e) => setGrantDatabase(e.target.value)} required>
-              <option value="">Select a database</option>
-              {resources.database.filter((db) => ["active", "over_quota"].includes(db.Status)).map((db) =>
-                <option key={db.ID} value={db.ID}>{db.DBName}</option>)}
-            </select>
-          </label>
-          <label>User
-            <select key={grantDatabase} className="ui-input" name="user" required>
-              <option value="">Select a user</option>
-              {resources.user.filter((user) => user.Status === "active" && user.Engine === selected?.Engine).map((user) =>
-                <option key={user.ID} value={user.ID}>{user.Username}</option>)}
-            </select>
-          </label>
-          <label>Privilege
-            <select className="ui-input" name="privilege">
-              {["ALL", "SELECT", "INSERT", "UPDATE", "DELETE"].map((value) => <option key={value}>{value}</option>)}
-            </select>
-          </label>
-          <button className="ui-button" disabled={busy || !csrf}>Grant</button>
-        </form>
-        <Table label="Database grants">
-          <thead><tr><th>Database</th><th>User</th><th>Privilege</th><th>Status</th><th>Actions</th></tr></thead>
-          <tbody>
-            {resources.grant.length === 0 && <TableEmpty cols={5} message="No grants" />}
-            {resources.grant.map((grant) => <tr key={grant.ID}>
-              <td>{resources.database.find((db) => db.ID === grant.DatabaseID)?.DBName}</td>
-              <td>{resources.user.find((user) => user.ID === grant.UserID)?.Username}</td>
-              <td>{grant.Privilege}</td><td><State resource={grant} /></td>
-              <td>{actions("grant", grant, "Revoke")}</td>
-            </tr>)}
-          </tbody>
-        </Table>
-      </div>
-
-      {remoteUser && <form className="ui-card" onSubmit={async (e) => {
-        e.preventDefault();
-        const values = new FormData(e.currentTarget);
-        const remote_cidrs = String(values.get("remote") || "").split(/[\s,]+/).filter(Boolean);
-        if (await mutate("user", "PUT", remoteUser.ID, { remote_cidrs, password: values.get("password") })) setRemoteUser(null);
-      }}>
-        <h2>Remote access for {remoteUser.Username}</h2>
-        {remoteEnabled && <>
-          <label>Remote IPv4 addresses or CIDRs
-            <textarea className="ui-input" name="remote" defaultValue={remoteUser.RemoteCIDRs} />
-          </label>
-          <label>Remote password, required when the allowlist has entries
-            <input className="ui-input" name="password" type="password" minLength={8} />
-          </label>
-        </>}
-        <button className="ui-button" disabled={busy}>{remoteEnabled ? "Save remote access" : "Remove remote access"}</button>
-        <button className="ui-button" type="button" onClick={() => setRemoteUser(null)}>Cancel</button>
-      </form>}
-
-      {retry && <form className="ui-card" onSubmit={async (e) => {
-        e.preventDefault();
-        const password = new FormData(e.currentTarget).get("password");
-        if (await mutate(retry.kind, "PATCH", retry.ID, password ? { password } : {})) setRetry(null);
-      }}>
-        <h2>Retry failed operation</h2>
-        {retry.kind === "user" && <label>Password, required when retrying account creation or enabling remote access
-          <input className="ui-input" name="password" type="password" minLength={8} />
-        </label>}
-        <button className="ui-button" disabled={busy}>Retry</button>
-        <button className="ui-button" type="button" onClick={() => setRetry(null)}>Cancel</button>
-      </form>}
-    </AppShell>
-  );
+  return <Dialog open title={title} onClose={onClose}>
+    <form className="customer-form" onSubmit={save}>
+      {dbOrUser && <>
+        <Field label="Engine"><Select value={engine} onChange={(event) => setEngine(event.target.value)}>
+          {Object.entries(engines).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+        </Select></Field>
+        <Field label="Name" hint={prefix ? `We add ${prefix} automatically.` : "Use letters, numbers, or underscores."} error={name && nameIssue} required>
+          <Input value={name} onChange={(event) => setName(event.target.value)} />
+        </Field>
+        {kind === "database" && <Field label="Size limit (MiB)" required><Input name="limit" type="number" min="1" max="1000000" defaultValue="256" /></Field>}
+      </>}
+      {action === "create" && kind === "grant" && <>
+        <Field label="Database" required><Select value={database} onChange={(event) => { setDatabase(event.target.value); setUser(""); }}>
+          <option value="">Select a database</option>
+          {databases.filter((db) => ["active", "over_quota"].includes(db.Status)).map((db) => <option key={db.ID} value={db.ID}>{db.DBName}</option>)}
+        </Select></Field>
+        <Field label="User" hint="Choose a user with the same engine as the database." required>
+          <Select value={user} onChange={(event) => setUser(event.target.value)}><option value="">Select a user</option>
+            {users.filter((item) => item.Status === "active" && item.Engine === selected?.Engine).map((item) => <option key={item.ID} value={item.ID}>{item.Username}</option>)}
+          </Select>
+        </Field>
+        <Field label="Permission"><Select name="privilege">
+          {Object.entries({ ALL: "All permissions", SELECT: "Read", INSERT: "Insert", UPDATE: "Update", DELETE: "Delete" })
+            .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </Select></Field>
+      </>}
+      {showSources && <Field label="Allowed IPv4 addresses or ranges" hint="Separate entries with commas or spaces. Leave blank to allow connections from this host only.">
+        <Textarea value={sources} onChange={(event) => setSources(event.target.value)} />
+      </Field>}
+      {action === "remote" && !remote && <p>Your host has disabled remote access. You can clear the existing list of allowed addresses.</p>}
+      {showPassword && <Field label={editingRemote ? "Remote password" : "Password"} required={needsPassword} error={password && passIssue}
+        hint={action === "retry" ? "Enter a password if retrying user creation or enabling remote access." : "Use at least eight characters."}>
+        <PasswordInput autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)}
+          onGenerate={setPassword} copy={Boolean(password)} />
+      </Field>}
+      {operation.errorFeedback}
+      <Button type="submit" loading={operation.busy} disabled={Boolean(reason)} disabledReason={reason}>
+        {action === "remote" ? remote ? "Save remote access" : "Remove remote access" : action === "reset" ? "Save password" : action === "retry" ? "Retry" : title}
+      </Button>
+    </form>
+  </Dialog>;
 }

@@ -4,87 +4,116 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { AppShell } from "../../../../components/layout/app-shell";
-import { adminRequest, Table, useOperation } from "../../../../components/admin-operations";
-import { TenantPlan } from "../../../../components/tenant-plan";
-import { canRequestRecreation, recreationLabel } from "../../../../components/drift-recreation.mjs";
-import { BackupPanel } from "../../../../components/backup-panel";
-import { useCsrf } from "../../../../hooks/use-csrf";
-import { useJobStatus } from "../../../../hooks/use-job-status";
+import { AdminSection, Resource, useOperation } from "../../../../components/admin-operations";
+import { AdminLink } from "../../../../components/admin-fields";
+import { AdminTenantPlan } from "../../../../components/admin-tenant-plan";
+import { AdminBackupPanel } from "../../../../components/admin-backups";
+import { AdminFeatures } from "../../../../components/admin-features";
+import { AdminBilling } from "../../../../components/admin-billing";
+import { AuditViewer, DriftTable, ReconcileButton } from "../../../../components/admin-activity";
+import { Button } from "../../../../components/ui/button";
+import { Disclosure, KeyValue } from "../../../../components/ui/data";
+import { useConfirm } from "../../../../components/ui/dialog";
+import { Alert, StatusPill } from "../../../../components/ui/feedback";
+import { Tabs } from "../../../../components/ui/tabs";
+import { useApi, useMutation } from "../../../../hooks/use-api";
+import { storeCsrf } from "../../../../lib/api";
+import { provisionedUser, tenantIdentity } from "../../../../lib/admin-data.mjs";
+
+const terminal = new Set(["succeeded", "failed", "dead", "canceled"]);
 
 export default function TenantDetailPage() {
   const { id } = useParams();
-  return <TenantDetail key={id} id={id} />;
+  return <TenantDetail key={id} id={encodeURIComponent(id)} />;
 }
 
 function TenantDetail({ id }) {
-  const csrf = useCsrf();
-  const job = useJobStatus({ maxAttempts: 120 });
-  const operation = useOperation();
-  const [detail, setDetail] = useState(null);
-  const [plan, setPlan] = useState(null);
+  const base = `/api/admin/tenants/${id}`;
+  const tenant = useApi(base);
+  const plans = useApi("/api/admin/plans");
+  const drift = useApi(`${base}/reconcile?limit=30`);
+  const audit = useApi(`/api/admin/audit-logs?tenant_id=${id}`);
+  const [jobId, setJob] = useState(null);
+  const job = useApi(jobId ? `/api/admin/jobs/${jobId}` : null, { interval: 5000 });
+  const jobStatus = job.data?.Status ?? job.data?.status;
+  const finished = terminal.has(jobStatus);
+  const busy = Boolean(jobId && !finished);
   const [showBackups, setShowBackups] = useState(false);
-  const path = `/tenants/${encodeURIComponent(id)}`;
+  const title = tenant.data ? tenantIdentity(tenant.data).name : "Tenant details";
 
-  async function load() {
-    const [tenant, catalog, assignment, drift, audit] = await Promise.all([
-      adminRequest(path), adminRequest("/plans"), adminRequest(path + "/plan"),
-      adminRequest(path + "/reconcile?limit=30"), adminRequest(`/audit-logs?tenant_id=${encodeURIComponent(id)}`),
-    ]);
-    setDetail({ tenant, catalog: catalog.plans, drift: drift.drift || [], audit: (audit.audit_logs || []).slice(0, 15) });
-    setPlan(assignment);
-  }
-  useEffect(() => { operation.run(load); }, [id, job.isTerminal]);
+  useEffect(() => {
+    if (finished) { tenant.refresh(); drift.refresh(); audit.refresh(); }
+  }, [finished, tenant.refresh, drift.refresh, audit.refresh]);
 
-  function change(endpoint, body, headers) {
+  return <AppShell title={title} subtitle="Manage services, account settings, and activity for this tenant."
+    actions={<><AdminLink href="/admin/tenants">All tenants</AdminLink><Button variant="secondary" loading={tenant.refreshing} onClick={() => {
+      tenant.refresh(); plans.refresh(); drift.refresh(); audit.refresh();
+    }}>Refresh</Button></>}>
+    <div className="admin-stack">
+      {jobId && <Resource resource={job}>{() => <Alert tone={["failed", "dead"].includes(jobStatus) ? "danger" : "info"}>
+        <Link href={`/admin/jobs?job=${jobId}#job-${jobId}`}>Tenant operation #{jobId}</Link> <StatusPill status={jobStatus} />
+      </Alert>}</Resource>}
+      <Resource resource={tenant}>{(details) => {
+        const identity = tenantIdentity(details);
+        const user = provisionedUser(audit.data?.audit_logs ?? [], identity.id);
+        return <Tabs label="Tenant details" tabs={[
+          { label: "Overview", content: <Overview tenant={details} user={user} busy={busy} onQueued={setJob} /> },
+          { label: "Plan & limits", content: <AdminTenantPlan tenant={id} plans={plans} /> },
+          { label: "Features", content: <AdminFeatures tenant={id} /> },
+          { label: "Backups", content: showBackups ? <AdminBackupPanel tenant={id} /> :
+            <AdminSection title="Tenant backups"><div><Button variant="secondary" onClick={() => setShowBackups(true)}>Load backup history</Button></div></AdminSection> },
+          { label: "Billing", content: <AdminBilling tenant={id} /> },
+          { label: "Activity", content: <div className="admin-stack">
+            <AdminSection title="Recent drift" actions={<ReconcileButton tenant={id}
+              disabled={busy || !["active", "suspended"].includes(identity.status)} onQueued={setJob} />}>
+              <Resource resource={drift}>{({ drift }) => <DriftTable items={drift ?? []} showResolved disabled={busy || identity.status !== "active"} onQueued={setJob} />}</Resource>
+            </AdminSection>
+            <AuditViewer resource={audit} tenant={id} />
+          </div> },
+        ]} />;
+      }}</Resource>
+    </div>
+  </AppShell>;
+}
+
+function Overview({ tenant, user, busy, onQueued }) {
+  const { id, name, account, status } = tenantIdentity(tenant);
+  const operation = useOperation();
+  const confirm = useConfirm();
+  const statusMutation = useMutation("/api/admin/tenants/status");
+  const impersonation = useMutation("/api/admin/impersonation/start");
+  const suspend = status === "active";
+  const action = { active: "Suspend services", suspended: "Resume services", provisioning: "Activate services" }[status];
+  async function change() {
+    if (!(await confirm({ title: `${action} for ${name}?`, confirmLabel: action, danger: suspend,
+      typeToConfirm: suspend ? name : undefined,
+      body: suspend ? "This queues a stop for hosting services. The tenant’s hosted resources may be unavailable until you resume services." :
+        "This queues activation for the tenant’s hosting services." }))) return;
     operation.run(async () => {
-      const result = await adminRequest(endpoint, { method: "POST", csrf, body, headers });
-      job.trackJob(result.job_id);
+      const data = await statusMutation.mutate({ tenant_id: id, status: suspend ? "suspended" : "active" });
+      onQueued(data.job_id);
+      return "Service change queued.";
     });
   }
-
-  return <AppShell title={detail?.tenant.ClientName || "Tenant details"}>
-    <Link href="/admin/tenants">All tenants</Link>
-    <p role="status">{operation.status || job.jobLabel()}</p>
-    {detail && <>
-      <section className="ui-card">
-        <h2>Service status</h2>
-        <p>{detail.tenant.Status} · {detail.tenant.SystemID}</p>
-        {["provisioning", "active", "suspended"].includes(detail.tenant.Status) && <button className="ui-button"
-          disabled={!csrf || operation.busy || Boolean(job.jobId && !job.isTerminal)}
-          onClick={() => {
-            const suspend = detail.tenant.Status === "active";
-            if (suspend && !window.confirm(`Suspend services for ${detail.tenant.ClientName}?`)) return;
-            change("/tenants/status", { tenant_id: detail.tenant.ID, status: suspend ? "suspended" : "active" });
-          }}>{{
-            active: "Suspend services", suspended: "Resume services", provisioning: "Activate services",
-          }[detail.tenant.Status]}</button>}
-        <button className="ui-button" disabled={operation.busy} onClick={() => operation.run(load)}>Refresh</button>
-      </section>
-      <TenantPlan tenant={id} data={plan} catalog={detail.catalog} onSaved={load} />
-      <section className="ui-card">
-        <h2>Recent drift</h2>
-        <button className="ui-button" disabled={!csrf || operation.busy || Boolean(job.jobId && !job.isTerminal) ||
-            !["active", "suspended"].includes(detail.tenant.Status)}
-          onClick={() => change(path + "/reconcile", undefined, { "Idempotency-Key": crypto.randomUUID() })}>Reconcile now</button>
-        <Table columns={["Kind", "Resource", "Expected", "Observed", "Detected", "Resolved", "Recreation", "Action"]} rows={detail.drift.map((item) => [
-          item.id, item.kind, item.resource, item.expected, item.actual, new Date(item.detected_at).toLocaleString(),
-          item.resolved_at ? new Date(item.resolved_at).toLocaleString() : "Open", recreationLabel(item),
-          canRequestRecreation(item) && detail.tenant.Status === "active" && <button className="ui-button"
-            disabled={!csrf || operation.busy || Boolean(job.jobId && !job.isTerminal)}
-            onClick={() => change(path + `/reconcile?drift_id=${item.id}`)}>Recreate now</button>,
-        ])} />
-      </section>
-      <section className="ui-card">
-        <h2>Tenant backups</h2>
-        <button className="ui-button" onClick={() => setShowBackups(!showBackups)}>{showBackups ? "Hide backups" : "Show backups"}</button>
-        {showBackups && <BackupPanel tenantID={detail.tenant.ID} />}
-      </section>
-      <section className="ui-card">
-        <h2>Recent tenant audit</h2>
-        <Table columns={["Time", "Actor", "Action", "Target", "Result"]} rows={detail.audit.map((entry) => [
-          entry.ID, new Date(entry.CreatedAt).toLocaleString(), entry.ActorRole === "reconciler" ? "reconciler" : entry.ActorID, entry.Action, entry.Target, entry.Result,
-        ])} />
-      </section>
-    </>}
-  </AppShell>;
+  async function viewAsTenant() {
+    if (!(await confirm({ title: `View HostKit as ${name}?`, confirmLabel: "Start impersonation", typeToConfirm: name,
+      body: "This opens the panel as the client account created for this tenant. HostKit records your actions in the audit log. Ending this session returns you to sign-in." }))) return;
+    operation.run(async () => {
+      const result = await impersonation.mutate({ target_user_id: user });
+      storeCsrf(result.csrf_token);
+      window.location.assign("/");
+    });
+  }
+  return <AdminSection title="Service status">
+    <KeyValue items={[["Status", <StatusPill status={status} />], ["Tenant ID", id], ["System account", <code>{tenant.SystemID || account || "—"}</code>]]} />
+    <div className="ui-actions">
+      {action && <Button variant={suspend ? "danger" : "primary"} onClick={change} loading={statusMutation.loading}
+        disabled={busy || impersonation.loading} disabledReason="Wait for the current tenant operation to finish.">{action}</Button>}
+      <Button variant="secondary" onClick={viewAsTenant} loading={impersonation.loading} disabled={!user || operation.busy}
+        disabledReason={!user ? "The tenant audit log must identify the provisioned client account." : "Wait for the current request."}>View as tenant</Button>
+    </div>
+    <Disclosure summary="Account security guidance">
+      <p>Ask the client account holder to set up MFA and recovery codes in Account security. In Access settings, they can add an SSH key and test it before switching to key-only SFTP.</p>
+    </Disclosure>
+  </AdminSection>;
 }
