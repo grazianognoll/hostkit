@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
 	"math/big"
 	"net"
@@ -42,6 +43,23 @@ func TestReadinessAndLiveness(t *testing.T) {
 	} {
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, item.path, nil))
+		if item.path == "/healthz" {
+			for key, want := range map[string]string{
+				"X-Content-Type-Options": "nosniff",
+				"X-Frame-Options":        "DENY",
+				"Referrer-Policy":        "no-referrer",
+			} {
+				if w.Header().Get(key) != want {
+					t.Errorf("%s header %s=%q", item.path, key, w.Header().Get(key))
+				}
+			}
+			if !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+				t.Errorf("missing CSP on %s", item.path)
+			}
+			if w.Header().Get("Strict-Transport-Security") != "" {
+				t.Errorf("HSTS set without Secure cookies")
+			}
+		}
 		if w.Code != item.code || strings.Contains(w.Body.String(), private.Error()) {
 			t.Fatalf("%s: %d %s", item.path, w.Code, w.Body.String())
 		}
@@ -137,20 +155,40 @@ func TestReadinessExternalProbeCache(t *testing.T) {
 
 func TestCertificateProbeChecksHostAndObservesExpiredLeaf(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
+	caPub, caKey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "hostkit-test-ca"},
+		NotBefore: now.Add(-72 * time.Hour), NotAfter: now.Add(24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, caPub, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
 	cert := x509.Certificate{
-		SerialNumber: big.NewInt(1), DNSNames: []string{"expired.example.test"},
+		SerialNumber: big.NewInt(2), DNSNames: []string{"expired.example.test"},
 		NotBefore: now.Add(-48 * time.Hour), NotAfter: now.Add(-24 * time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 	public, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := x509.CreateCertificate(rand.Reader, &cert, &cert, public, private)
+	raw, err := x509.CreateCertificate(rand.Reader, &cert, ca, public, caKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("certificate check sent HTTP traffic") }))
-	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{raw}, PrivateKey: private}}}
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{raw, caDER}, PrivateKey: private}}}
 	srv.StartTLS()
 	defer srv.Close()
 	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -161,18 +199,21 @@ func TestCertificateProbeChecksHostAndObservesExpiredLeaf(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	got, err := certificateExpiry(ctx, "expired.example.test", dial)
+	got, err := certificateExpiry(ctx, "expired.example.test", dial, roots)
 	if err != nil || !got.Equal(cert.NotAfter) {
 		t.Fatalf("expiry %s: %v", got, err)
 	}
-	if _, err := certificateExpiry(ctx, "other.example.test", dial); err == nil {
+	if _, err := certificateExpiry(ctx, "other.example.test", dial, roots); err == nil {
 		t.Fatal("mismatched hostname accepted")
+	}
+	if _, err := certificateExpiry(ctx, "expired.example.test", dial, x509.NewCertPool()); err == nil {
+		t.Fatal("untrusted issuer accepted")
 	}
 	for _, host := range []string{"127.0.0.1", "https://example.test", "example.test:1234"} {
 		if _, err := certificateExpiry(ctx, host, func(context.Context, string, string) (net.Conn, error) {
 			t.Fatal("malformed hostname reached dial")
 			return nil, nil
-		}); err == nil {
+		}, roots); err == nil {
 			t.Fatalf("accepted %q", host)
 		}
 	}
