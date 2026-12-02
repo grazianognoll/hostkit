@@ -9,8 +9,10 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/emanuele/hostkit/backend"
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
@@ -126,6 +128,9 @@ func main() {
 			SecretKey: os.Getenv("STRIPE_SECRET_KEY"), WebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET"),
 			PublishableKey: os.Getenv("STRIPE_PUBLISHABLE_KEY"), SuccessURL: os.Getenv("STRIPE_SUCCESS_URL"),
 			CancelURL: os.Getenv("STRIPE_CANCEL_URL"), Grace: stripeGrace,
+			AutomaticTax:        os.Getenv("STRIPE_AUTOMATIC_TAX") == "1",
+			AllowPromotionCodes: os.Getenv("STRIPE_ALLOW_PROMOTION_CODES") == "1",
+			TaxRateIDs:          strings.FieldsFunc(os.Getenv("STRIPE_TAX_RATE_IDS"), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }),
 		})
 		if err != nil {
 			slog.Error("Stripe billing configuration failed", "error", err)

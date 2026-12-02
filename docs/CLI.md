@@ -104,3 +104,18 @@ hostkit wordpress resume 42 --yes
 ```
 
 Pass `--confirm-overwrite` when intentionally replacing a non-empty webroot. Use `password` only when ready to save the credential, since it consumes the saved result. [WordPress setup and recovery](WORDPRESS.md)
+
+## Stripe billing
+
+`hostkit billing invoices` uses a customer key with `billing:read`. Pass `--offset` with the preceding response’s `next_offset` for more history. Values in each invoice use the indicated currency’s minor units.
+
+Use `hostkit login --admin` and `hostkit whoami --admin` with an administrator key. Listing coupons requires `admin:read`. Creating or archiving requires `admin:write`.
+
+```sh
+hostkit admin coupons list
+hostkit admin coupons create once --percent-off 12.5 --name "Launch offer" --plan-ids 2,3
+hostkit admin coupons create repeating --amount-off 500 --currency usd --months 3
+hostkit admin coupons archive COUPON_ID --yes
+```
+
+List pagination uses `--starting-after` with the last item ID when `has_more` is true. Create also accepts `--max-redemptions` and `--expires-at` as Unix seconds. [Stripe billing setup](BILLING.md)

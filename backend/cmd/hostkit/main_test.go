@@ -85,6 +85,11 @@ func TestCLIFlagsAndOperations(t *testing.T) {
 		{"deployment logs", "", []string{"logs", "12", "--deployment=42", "-f"}, "GET", "/api/v1/sites/12/deployments/42/logs", ""},
 		{"notifications get", "", []string{"notifications", "get"}, "GET", "/api/v1/notifications/preferences", ""},
 		{"notifications set", "", []string{"notifications", "set", "--quota=false"}, "PATCH", "/api/v1/notifications/preferences", `"quota":false`},
+		{"invoice page", "", []string{"billing", "invoices", "--offset", "50"}, "GET", "/api/v1/billing/invoices?offset=50", ""},
+		{"coupon page", "", []string{"admin", "coupons", "list", "--starting-after", "Launch"}, "GET", "/api/v1/admin/billing/coupons?starting_after=Launch", ""},
+		{"coupon create", "", []string{"admin", "coupons", "create", "repeating", "--percent-off", "12.5", "--months", "3", "--plan-ids", "2,3"}, "POST", "/api/v1/admin/billing/coupons", `"plan_ids":["2","3"]`},
+		{"coupon archive", "", []string{"admin", "coupons", "archive", "Launch", "--yes"}, "POST", "/api/v1/admin/billing/coupons/archive?confirm=true", `"id":"Launch"`},
+
 		{"mail alias", "", []string{"mail", "alias", "from@example.test", "to@example.test"}, "POST", "/api/v1/mail/aliases", `"destination":"to@example.test"`},
 		{"backup restore", "", []string{"backups", "restore", "web", "12", "local", "snapshot", "export", "--yes"}, "POST", "/api/v1/backups/restores?confirm=true", `"mode":"export"`},
 		{"generic webhook", "", []string{"api", "PUT", "/sites/12/deploy-webhook", "--yes"}, "PUT", "/api/v1/sites/12/deploy-webhook", ""},

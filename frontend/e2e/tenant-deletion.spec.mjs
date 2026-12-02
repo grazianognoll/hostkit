@@ -10,6 +10,8 @@ test("admin previews, confirms the exact name, and retries customer deletion", a
   await expect(page.getByText("Main website")).toBeVisible();
   await expect(page.getByText("cron jobs (1)", { exact: true })).toBeVisible();
   await expect(page.getByText("pending notifications (1)", { exact: true })).toBeVisible();
+  await page.getByText("cached Stripe invoices (1)", { exact: true }).click();
+  await expect(page.getByText("in_Fixture", { exact: true })).toBeVisible();
   const typed = page.getByLabel("Customer name");
   const remove = page.getByRole("button", { name: "Delete customer", exact: true });
   await typed.fill("fixture agency");

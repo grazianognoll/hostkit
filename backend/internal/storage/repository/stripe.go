@@ -69,6 +69,12 @@ func (r SQLBilling) ByStripeCustomer(ctx context.Context, customer string) (int6
 	return id, err
 }
 
+func (r SQLBilling) StripeEventClaimed(ctx context.Context, id string) (bool, error) {
+	var exists bool
+	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM stripe_events WHERE id=$1)`, id).Scan(&exists)
+	return exists, err
+}
+
 func (r SQLBilling) ClaimStripeEvent(ctx context.Context, id string, now int64) (bool, error) {
 	result, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, `INSERT INTO stripe_events (id,received_at) VALUES ($1,$2) ON CONFLICT(id) DO NOTHING`, id, now)
 	if err != nil {

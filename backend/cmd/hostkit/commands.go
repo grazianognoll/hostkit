@@ -18,8 +18,12 @@ type command struct {
 }
 
 var commands = []command{
-	{"login", "", "", "", "api-url key-stdin", false},
-	{"whoami", "", "", "", "", false},
+	{"billing invoices", "GET", "/billing/invoices", "", "offset", false},
+	{"admin coupons list", "GET", "/admin/billing/coupons", "", "starting-after", false},
+	{"admin coupons create", "POST", "/admin/billing/coupons", "duration", "name percent-off amount-off currency months max-redemptions expires-at plan-ids", false},
+	{"admin coupons archive", "POST", "/admin/billing/coupons/archive", "id", "", true},
+	{"login", "", "", "", "api-url key-stdin admin", false},
+	{"whoami", "", "", "", "admin", false},
 	{"tenants preview", "GET", "/admin/tenants/{1}/deletion", "", "", false},
 	{"tenants delete", "POST", "/admin/tenants/{1}/deletion", "", "confirm purge-backups", false},
 	{"notifications get", "GET", "/notifications/preferences", "", "", false},
@@ -64,7 +68,7 @@ var commands = []command{
 	{"completion", "", "", "bash|zsh", "", false},
 }
 
-var switches = []string{"json", "yes", "wait", "f", "public", "create", "key-stdin", "purge-backups", "command-stdin", "tenant-wide", "confirm-overwrite"}
+var switches = []string{"admin", "json", "yes", "wait", "f", "public", "create", "key-stdin", "purge-backups", "command-stdin", "tenant-wide", "confirm-overwrite"}
 var fileRoute = regexp.MustCompile(`^/api/v1/sites/[1-9][0-9]{0,18}/files$`)
 var resourceID = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
@@ -217,6 +221,37 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		}
 		if options["confirm-overwrite"] != "" {
 			values["confirm_overwrite"] = true
+		}
+	case "billing invoices", "admin coupons list":
+		for _, name := range []string{"offset", "starting-after"} {
+			if value := options[name]; value != "" {
+				query.Set(strings.ReplaceAll(name, "-", "_"), value)
+			}
+		}
+	case "admin coupons create":
+		for _, name := range []string{"name", "currency"} {
+			if value, ok := options[name]; ok {
+				values[name] = value
+			}
+		}
+		if value, ok := options["plan-ids"]; ok {
+			values["plan_ids"] = strings.Split(value, ",")
+		}
+		if value, ok := options["percent-off"]; ok {
+			n, err := strconv.ParseFloat(value, 64)
+			if err != nil || !(n > 0 && n <= 100) {
+				return op, errors.New("percent-off must be greater than 0 and at most 100")
+			}
+			values["percent_off"] = n
+		}
+		for _, name := range []string{"amount-off", "months", "max-redemptions", "expires-at"} {
+			if value, ok := options[name]; ok {
+				n, err := strconv.ParseInt(value, 10, 64)
+				if err != nil || n < 1 {
+					return op, fmt.Errorf("%s must be a positive integer", name)
+				}
+				values[strings.ReplaceAll(name, "-", "_")] = n
+			}
 		}
 	case "tenants delete":
 		if options["confirm"] == "" {

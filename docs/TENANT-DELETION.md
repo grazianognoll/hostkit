@@ -32,6 +32,10 @@ An operator with panel database and secret-key access can recover kept data duri
 
 `purge` forgets and prunes snapshots on the original agent's configured local and S3 repositories before deleting the credential. Keep all historical target configuration available until deletion and expiry finish. Restic purge does not erase copies in storage replication, provider version history, immutable storage, or independently held exports. Review those copies and audit retention with your legal or compliance owner before accepting an erasure request. Resolve legal holds outside the deletion workflow before queueing deletion.
 
+## Stripe invoices
+
+The preview lists cached Stripe invoice IDs for the customer. Finalization removes the local cache, including hosted invoice and PDF links. Stripe retains the original invoices for accounting under the operator’s Stripe retention arrangements. Retrieve them from Stripe after deletion. Apply `0053_stripe_invoices.sql` on SQLite or `0043_stripe_invoices.sql` on PostgreSQL before running this version.
+
 ## Configuration
 
 | API environment setting | Default | Effect |

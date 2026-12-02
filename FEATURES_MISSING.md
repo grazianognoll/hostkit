@@ -9,7 +9,7 @@
 - Session authentication with Argon2id, admin MFA by default, optional client MFA, TOTP and passkeys, recovery codes, atomic password resets with credential revocation, recent sign-in for factor changes, access audit and tenant-scoped client APIs.
 - Tenant provisioning and suspension, SFTP keys and password controls, static/PHP/Node site lifecycle, renewable DNS ownership checks, DNS pointing diagnostics and per-domain redirects.
 - API artifact deployment with ZIP and tar.gz uploads, offline build presets, numbered releases, rollback and structured lifecycle logs. [Artifact deployments](docs/DEPLOYS.md)
-- Tenant and site cron jobs with a read-only PHP or Node runtime, timeout, latest run output, and opt-in disabled cPanel cron restore. [Cron jobs](docs/CRON.md)
+- Tenant and site cron jobs with a read-only PHP or Node runtime, timeout, latest run output, cancellation on tenant deletion, and opt-in disabled cPanel cron restore. [Cron jobs](docs/CRON.md)
 - Per-site PHP versions and allow-listed settings and modules, with a leased apply job. The viewer splits web access, web errors and PHP-FPM errors and supports time and literal text filters and text download. [Website operations](docs/WEBSITES.md#php-settings)
 - Per-site environment variables with write-only secrets, queued runtime changes and restart, bounded site logs, and verified-zone DNS records through the customer API. [Site operations](docs/WEBSITES.md#environment-and-logs) · [Customer DNS records](docs/DNS-API.md)
 - Private customer MySQL and PostgreSQL with agent-confirmed lifecycle, scoped users and grants, usage collection and size-limit enforcement. MySQL remote allowlists require a separate TLS-enabled deployment.
@@ -47,7 +47,7 @@
 - Online shrink of Compose-only loop-backed filesystems and automatic migration from measured homes. The standalone agent uses the raw Docker socket.
 
 - Automated end-to-end inbox delivery probes, a general DNS records editor in the panel, and certificate issuance.
-- Stripe metered billing and HostKit-generated invoices. Customers can access Stripe invoices through the Customer Portal.
+- Stripe metered billing and HostKit-generated invoices remain outside scope. HostKit displays Stripe-issued invoices in My Billing and Admin Billing, supports Stripe Tax or manual rates, and manages coupons and promotion codes through Stripe. Tenant deletion clears the local invoice cache. Historical invoices remain available through Stripe. [Stripe billing](docs/BILLING.md)
 - An automated database rename or swap after a staged restore, and a general managed database credential-rotation workflow.
 - Automatic recovery of quota-blocked databases and remaining unmanaged drift, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
 - Customer self-service deletion.

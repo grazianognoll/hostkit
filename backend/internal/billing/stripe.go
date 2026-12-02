@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -21,6 +22,8 @@ var ErrPriceMismatch = errors.New("Stripe price does not match the fixed recurri
 type StripeConfig struct {
 	SecretKey, WebhookSecret, PublishableKey, SuccessURL, CancelURL string
 	Grace                                                           time.Duration
+	AutomaticTax, AllowPromotionCodes                               bool
+	TaxRateIDs                                                      []string
 }
 
 type Stripe struct {
@@ -28,12 +31,22 @@ type Stripe struct {
 	StripeConfig
 }
 
+var taxRateID = regexp.MustCompile(`^txr_[A-Za-z0-9]{1,120}$`)
+
 func NewStripe(cfg StripeConfig) (*Stripe, error) {
 	if strings.TrimSpace(cfg.SecretKey) == "" || strings.TrimSpace(cfg.WebhookSecret) == "" {
 		return nil, errors.New("Stripe secret key and webhook secret are required")
 	}
 	if cfg.PublishableKey != "" && !strings.HasPrefix(cfg.PublishableKey, "pk_") {
 		return nil, errors.New("invalid Stripe publishable key")
+	}
+	if cfg.AutomaticTax && len(cfg.TaxRateIDs) > 0 {
+		return nil, errors.New("automatic tax and manual tax rates are mutually exclusive")
+	}
+	for _, id := range cfg.TaxRateIDs {
+		if !taxRateID.MatchString(id) {
+			return nil, errors.New("invalid Stripe tax rate ID")
+		}
 	}
 	if cfg.Grace == 0 {
 		cfg.Grace = 7 * 24 * time.Hour
@@ -93,6 +106,16 @@ func (s *Stripe) Checkout(ctx context.Context, b repository.StripeState, price s
 		Metadata:         map[string]string{CheckoutMetadata: b.CheckoutKey},
 		LineItems:        []*stripe.CheckoutSessionCreateLineItemParams{{Price: stripe.String(price), Quantity: stripe.Int64(1)}},
 		SubscriptionData: &stripe.CheckoutSessionCreateSubscriptionDataParams{Metadata: map[string]string{CheckoutMetadata: b.CheckoutKey}},
+	}
+	p.BillingAddressCollection = stripe.String("required")
+	p.TaxIDCollection = &stripe.CheckoutSessionCreateTaxIDCollectionParams{Enabled: stripe.Bool(true)}
+	p.CustomerUpdate = &stripe.CheckoutSessionCreateCustomerUpdateParams{Address: stripe.String("auto"), Name: stripe.String("auto")}
+	p.AllowPromotionCodes = stripe.Bool(s.AllowPromotionCodes)
+	if s.AutomaticTax {
+		p.AutomaticTax = &stripe.CheckoutSessionCreateAutomaticTaxParams{Enabled: stripe.Bool(true)}
+	}
+	for _, rate := range s.TaxRateIDs {
+		p.LineItems[0].TaxRates = append(p.LineItems[0].TaxRates, stripe.String(rate))
 	}
 	p.SetIdempotencyKey("hostkit-checkout-" + b.CheckoutKey)
 	session, err := s.Client.V1CheckoutSessions.Create(ctx, p)

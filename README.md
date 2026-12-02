@@ -5,7 +5,7 @@ HostKit is a multi-tenant hosting panel with a Go API, a Next.js frontend, and a
 ## Features
 
 - Tenant provisioning, service suspension, scoped admin and client tools, and default-required admin MFA.
-- Administrator customer deletion supports a preview, typed confirmation, and resumable cleanup of tenant resources. Operators can keep backups for their retention window or purge the configured repositories. [Customer deletion](docs/TENANT-DELETION.md)
+- Administrator customer deletion supports a preview, typed confirmation, and resumable cleanup of tenant resources. Operators can keep backups for their retention window or purge the configured repositories. Finalization clears the local Stripe invoice cache. Historical invoices remain available in Stripe. [Customer deletion](docs/TENANT-DELETION.md)
 - Customer email for account setup, password recovery, Stripe billing, service status, quota and TLS expiry. [Notification setup](docs/NOTIFICATIONS.md)
 - Versioned customer API with OpenAPI discovery, replay-safe mutations, quota previews and bounded job waits. [Customer API v1](docs/API-V1.md)
 - Tenant-scoped API keys for automation with expiration, IP restrictions, rate limits, and audit attribution. [API keys](docs/API-KEYS.md)
@@ -13,6 +13,7 @@ HostKit is a multi-tenant hosting panel with a Go API, a Next.js frontend, and a
 - SFTP chroots and hard filesystem limits in systemd and Compose-only deployments, and static, PHP and Node.js hosting with tenant-wide runtime budgets and per-service caps.
 - API uploads of ZIP and tar.gz site releases, isolated offline builds, rollback and deployment lifecycle events. [Artifact deployments](docs/DEPLOYS.md)
 - Recurring DNS ownership verification, website lifecycle and redirects, and Traefik routing and ACME on a configured edge. [Website hosting](docs/WEBSITES.md)
+- Stripe invoice history for clients and administrators, tax IDs and VAT through Stripe Tax or manual rates, and audited coupons and promotion codes. [Stripe billing](docs/BILLING.md)
 - Tenant and site cron jobs for PHP and Node with isolated execution, plan limits, and API, CLI and MCP controls. [Cron jobs](docs/CRON.md)
 - Per-site PHP versions, resource settings and optional modules, plus bounded access, web error and PHP-FPM log views with time and text filters. [Website operations](docs/WEBSITES.md)
 - Site environment secrets and restart in the panel and API, plus verified-zone record editing through the API. [Customer DNS records](docs/DNS-API.md)

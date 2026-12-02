@@ -18,7 +18,7 @@ export const credentials = {
   admin: { username: accounts.admin.profile.username, password, totp_code: "123456" },
 };
 
-export async function mockApi(page, role, { webmail = true } = {}) {
+export async function mockApi(page, role, { stripeBilling = true, webmail = true } = {}) {
   const unmocked = [];
   const calls = [];
   const violations = [];
@@ -28,6 +28,13 @@ export async function mockApi(page, role, { webmail = true } = {}) {
     delete data["GET /api/admin/dashboard"].health.mail.webmail_url;
   }
   const deletions = [];
+  if (!stripeBilling) {
+    Object.assign(data["GET /api/me/billing"], { stripe_enabled: false, portal_available: false, checkout_available: false });
+    data["GET /api/admin/billing/subscriptions"].stripe_enabled = false;
+  }
+  data["GET /api/admin/billing/invoices"] = data["GET /api/me/billing/invoices"];
+  data["GET /api/admin/tenants/1/billing/invoices"] = data["GET /api/me/billing/invoices"];
+  data["GET /api/admin/tenants/2/billing/invoices"] = { items: [], next_offset: null };
   let tenantDeletion;
   let wordpress;
   let wordpressPolls = 0;
@@ -54,7 +61,7 @@ export async function mockApi(page, role, { webmail = true } = {}) {
       "Access-Control-Allow-Origin": origin,
       "Access-Control-Allow-Credentials": "true",
       "Access-Control-Allow-Methods": "GET, POST, PATCH, PUT, DELETE, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, X-CSRF-Token",
+      "Access-Control-Allow-Headers": "Content-Type, X-CSRF-Token, Idempotency-Key",
     };
     const send = (status, json) => route.fulfill({ status, headers, ...(json === undefined ? {} : { json }) });
     if (method === "OPTIONS" && request.headers()["access-control-request-method"]) return send(204);
@@ -113,7 +120,7 @@ export async function mockApi(page, role, { webmail = true } = {}) {
       const name = tenant.ClientName;
       if (method === "GET") {
         return send(200, { name, status: tenant.Status, ...(tenantDeletion ? { deletion: tenantDeletion } :
-          { inventory: { sites: ["Main website"], "local backup snapshots": ["snapshot-1"], "cron jobs": ["7"], "pending notifications": ["quota"] } }) });
+          { inventory: { sites: ["Main website"], "local backup snapshots": ["snapshot-1"], "cron jobs": ["7"], "pending notifications": ["quota"], "cached Stripe invoices": data["GET /api/admin/tenants/1/billing/invoices"].items.map(({ id }) => id) } }) });
       }
       const input = request.postDataJSON();
       if (input.confirm !== true || input.name !== name) return send(400, { error: "Confirmation required" });
@@ -121,6 +128,10 @@ export async function mockApi(page, role, { webmail = true } = {}) {
       tenantDeletion = { job_id: 9, backups: input.backups, completed: ["suspend services"],
         ...(tenant.Status === "deletion_failed" ? { failed_step: "mail" } : {}) };
       return send(202, { name, status: "deleting", deletion: tenantDeletion });
+    }
+    if (method === "POST" && /^\/api\/admin\/(?:billing\/(?:coupons|promotion-codes)|tenants\/\d+\/billing\/apply-coupon)/.test(url.pathname)) {
+      call.body = request.postDataJSON();
+      if (!request.headers()["idempotency-key"]) violations.push(`Missing Stripe mutation idempotency key: ${key}`);
     }
     if (fileOperation) {
       const input = request.postDataJSON();
