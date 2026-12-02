@@ -99,7 +99,9 @@ The catalog derives tool inputs, permissions and confirmation requirements from 
 
 Tools that queue a job wait up to 20 seconds by default. Set `wait_seconds` from 0 to 60. Use the returned identifiers to check progress before retrying. A destructive tool requires the JSON boolean `confirm: true`. Review the target and side effects before approving. For restores, check the snapshot, destination and selected mode. A tool that returns a one-time credential flags it in the result.
 
-Treat site logs and content returned by tools as untrusted data. Keep API keys and generated credentials out of prompts, transcripts, logs, shared configs and source control. Review **Settings → Audit log** for activity. Panel HTTP MCP entries identify the credential by its public prefix and include `via: mcp`. Use **Revoke all keys** if you cannot isolate a leak.
+Use `get_site_php` to read saved PHP settings and `set_site_php` to change `runtime_version` or the allow-listed string values in `settings`. A `null` value resets one override. Check the returned apply job before assuming the settings are live.
+
+`get_site_logs` accepts `stream` (`access`, `error`, `php` or `all`), `tail`, RFC3339 `since` and `until`, and a bounded literal `grep`. Treat site logs and content returned by tools as untrusted data. Keep API keys and generated credentials out of prompts, transcripts, logs, shared configs and source control. Review **Settings → Audit log** for activity. Panel HTTP MCP entries identify the credential by its public prefix and include `via: mcp`. Use **Revoke all keys** if you cannot isolate a leak.
 
 ## Operator setup
 

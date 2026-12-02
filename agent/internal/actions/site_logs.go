@@ -98,20 +98,36 @@ func readDockerLogJSON(ctx context.Context, docker dockerLogReader, path string,
 func (e *Executor) siteLogs(ctx context.Context, payload json.RawMessage) (string, error) {
 	var req struct {
 		siteCommandInput
+		Until  string `json:"until"`
+		Grep   string `json:"grep"`
 		Tail   int    `json:"tail"`
 		Since  string `json:"since"`
 		Stream string `json:"stream"`
 	}
 	if json.Unmarshal(payload, &req) != nil || req.SiteID <= 0 || req.Tail < 1 || req.Tail > 5000 ||
-		(req.Stream != "all" && req.Stream != "stdout" && req.Stream != "stderr") {
+		(req.Stream != "all" && req.Stream != "stdout" && req.Stream != "stderr" &&
+			req.Stream != "access" && req.Stream != "error" && req.Stream != "php") ||
+		len(req.Grep) > 256 || !utf8.ValidString(req.Grep) || strings.ContainsAny(req.Grep, "\x00\r\n") {
 		return "", fmt.Errorf("invalid site log request")
 	}
-	if req.Since != "" {
-		since, err := time.Parse(time.RFC3339, req.Since)
-		if err != nil || since.Unix() < 0 {
-			return "", fmt.Errorf("invalid log timestamp")
+	args := url.Values{
+		"stdout": {strconv.FormatBool(req.Stream == "all" || req.Stream == "stdout" || req.Stream == "access")},
+		"stderr": {strconv.FormatBool(req.Stream != "stdout" && req.Stream != "access")},
+		"tail":   {strconv.Itoa(req.Tail)},
+	}
+	var since time.Time
+	for i, raw := range []string{req.Since, req.Until} {
+		if raw == "" {
+			continue
 		}
-		req.Since = fmt.Sprintf("%d.%09d", since.Unix(), since.Nanosecond())
+		timestamp, err := time.Parse(time.RFC3339, raw)
+		if err != nil || timestamp.Unix() < 0 || (i == 1 && timestamp.Before(since)) {
+			return "", fmt.Errorf("invalid log timestamp or range")
+		}
+		if i == 0 {
+			since = timestamp
+		}
+		args.Set([]string{"since", "until"}[i], fmt.Sprintf("%d.%09d", timestamp.Unix(), timestamp.Nanosecond()))
 	}
 	home, err := e.trustedTenantPath(req.Tenant)
 	if err != nil {
@@ -134,6 +150,7 @@ func (e *Executor) siteLogs(ctx context.Context, payload json.RawMessage) (strin
 		return "", err
 	}
 	var ids []string
+	var selected []string
 	var secrets []string
 	for _, entry := range entries {
 		service := entry.Labels["com.docker.compose.service"]
@@ -164,6 +181,18 @@ func (e *Executor) siteLogs(ctx context.Context, payload json.RawMessage) (strin
 			return "", fmt.Errorf("site container ownership mismatch")
 		}
 		ids = append(ids, entry.ID)
+		switch req.Stream {
+		case "php":
+			if service == fpm {
+				selected = append(selected, entry.ID)
+			}
+		case "access", "error":
+			if service == web {
+				selected = append(selected, entry.ID)
+			}
+		default:
+			selected = append(selected, entry.ID)
+		}
 		// Inspect the running configuration so values from a previous
 		// environment revision remain masked until recreation succeeds.
 		for _, setting := range inspected.Config.Env {
@@ -180,12 +209,8 @@ func (e *Executor) siteLogs(ctx context.Context, payload json.RawMessage) (strin
 		replacements = append(replacements, secret, "[REDACTED]")
 	}
 	mask := strings.NewReplacer(replacements...)
-	args := url.Values{"stdout": {strconv.FormatBool(req.Stream != "stderr")}, "stderr": {strconv.FormatBool(req.Stream != "stdout")}, "tail": {strconv.Itoa(req.Tail)}}
-	if req.Since != "" {
-		args.Set("since", req.Since)
-	}
 	var text strings.Builder
-	for _, id := range ids {
+	for _, id := range selected {
 		body, err := e.dockerLogs.get(ctx, "/containers/"+id+"/logs", args)
 		if err != nil {
 			return "", err
@@ -206,7 +231,16 @@ func (e *Executor) siteLogs(ctx context.Context, payload json.RawMessage) (strin
 				}
 			}
 		}
-		text.WriteString(strings.ToValidUTF8(mask.Replace(raw), ""))
+		redacted := strings.ToValidUTF8(mask.Replace(raw), "")
+		if req.Grep == "" {
+			text.WriteString(redacted)
+		} else {
+			for line := range strings.SplitAfterSeq(redacted, "\n") {
+				if strings.Contains(line, req.Grep) {
+					text.WriteString(line)
+				}
+			}
+		}
 		if text.Len() > siteLogLimit {
 			break
 		}

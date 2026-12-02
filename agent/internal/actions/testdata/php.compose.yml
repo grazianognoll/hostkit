@@ -42,17 +42,30 @@ services:
               bind:
                 create_host_path: false
             - type: bind
-              source: ./.hostkit/site-42-41eef5f1745da34c33d8f325e70e15a2b6c5c3123cb96b74ecb1414fae8a09d1-php.ini
+              source: ./.hostkit/site-42-acac2e738d8fa67e38c3425e24044c98fc0ab148eb4d3013c0078f30fe5da883-php.ini
               target: /etc/hostkit/php.ini
               read_only: true
               bind:
                 create_host_path: false
             - type: bind
-              source: ./.hostkit/site-42-642793e0ab2e2f73b142297637ff7d85b833809cd86cd9980bf07c3e3c7a70c3-fpm.conf
+              source: ./.hostkit/site-42-8bde238672451953a010304b1524752dce135bf1ae2e227582cb73afe07dc20d-fpm.conf
               target: /etc/hostkit/fpm.conf
               read_only: true
               bind:
                 create_host_path: false
+        environment:
+            PHP_INI_SCAN_DIR: ""
+        healthcheck:
+            test:
+                - CMD
+                - php
+                - -n
+                - -r
+                - 'exit(@stream_socket_client("unix:///run/hostkit-fpm/site.sock") === false ? 1 : 0);'
+            interval: 2s
+            timeout: 2s
+            retries: 10
+            start_period: ""
     site-42-web:
         image: nginxinc/nginx-unprivileged:1.28-alpine
         cpus: 0.5
@@ -95,7 +108,7 @@ services:
               bind:
                 create_host_path: false
             - type: bind
-              source: ./.hostkit/site-42-de2575fa6d3568111666cce65fe84288670825c04f4edb4c4aeb1f64a5685606-nginx.conf
+              source: ./.hostkit/site-42-31bcf7e22225fc6f155427b23293d17bf0a79b14e371c9e15acd3995e2f8295d-nginx.conf
               target: /etc/hostkit/nginx.conf
               read_only: true
               bind:

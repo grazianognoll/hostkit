@@ -16,6 +16,7 @@ import (
 )
 
 type schema struct {
+	AnyOf       []*schema          `json:"anyOf,omitempty"`
 	Type        string             `json:"type,omitempty"`
 	Properties  map[string]*schema `json:"properties,omitempty"`
 	Required    []string           `json:"required,omitempty"`
@@ -91,6 +92,8 @@ var toolNames = map[string]string{
 	"patch_cron_id":                        "update_cron_job",
 	"delete_cron_id":                       "delete_cron_job",
 	"post_cron_id_run":                     "run_cron_job",
+	"get_sites_id_php":                     "get_site_php",
+	"patch_sites_id_php":                   "set_site_php",
 	"get_sites_id_logs":                    "get_site_logs",
 	"get_sites_id_releases":                "list_releases",
 	"post_sites_id_rollback":               "rollback_site",
@@ -216,7 +219,17 @@ func (s *schema) valid(value any) bool {
 			return false
 		}
 	}
+	if len(s.AnyOf) > 0 {
+		for _, branch := range s.AnyOf {
+			if branch.valid(value) {
+				return true
+			}
+		}
+		return false
+	}
 	switch s.Type {
+	case "null":
+		return value == nil
 	case "object":
 		fields, ok := value.(map[string]any)
 		if !ok {

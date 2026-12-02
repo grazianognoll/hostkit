@@ -39,6 +39,8 @@ func testV1EnvironmentAndLogs(t *testing.T, pg bool) {
 			Tail      int    `json:"tail"`
 			Stream    string `json:"stream"`
 			Since     string `json:"since"`
+			Until     string `json:"until"`
+			Grep      string `json:"grep"`
 			Sites     []struct{ Environment map[string]string }
 		}
 		if json.NewDecoder(r.Body).Decode(&request) != nil || json.Unmarshal(request.Payload, &input) != nil ||
@@ -59,7 +61,8 @@ func testV1EnvironmentAndLogs(t *testing.T, pg bool) {
 			}
 			out.Output = secret
 		case "site_logs":
-			if input.Tail != 75 || input.Stream != "stderr" || input.Since != "2026-01-01T12:00:00Z" {
+			if input.Tail != 75 || input.Stream != "error" || input.Since != "2026-01-01T12:00:00Z" ||
+				input.Until != "2026-01-01T13:00:00Z" || input.Grep != "(a+)+$" {
 				t.Error("log filters changed")
 			}
 			out.Output = "application ready"
@@ -138,13 +141,14 @@ func testV1EnvironmentAndLogs(t *testing.T, pg bool) {
 	}
 	call(POST, base+"/env", `{"name":"OVER_LIMIT","secret":true,"value":"value"}`, 409)
 
-	for _, args := range []string{"tail=5001", "tail=../5", "stream=../../etc/passwd", "since=../logs"} {
+	for _, args := range []string{"tail=5001", "tail=../5", "stream=../../etc/passwd", "since=../logs", "until=bogus",
+		"since=2026-01-01T13:00:00Z&until=2026-01-01T12:00:00Z", "grep=a%0Ab", "grep=" + strings.Repeat("x", 257)} {
 		call(GET, base+"/logs?"+args, "", 400)
 	}
 	for i := 0; i < 4; i++ {
-		call(GET, base+"/logs?tail=75&stream=stderr&since=2026-01-01T12:00:00Z", "", 200)
+		call(GET, base+"/logs?tail=75&stream=error&since=2026-01-01T12:00:00Z&until=2026-01-01T13:00:00Z&grep=%28a%2B%29%2B%24", "", 200)
 	}
-	call(GET, base+"/logs?tail=75&stream=stderr&since=2026-01-01T12:00:00Z", "", 429)
+	call(GET, base+"/logs?tail=75&stream=error&since=2026-01-01T12:00:00Z&until=2026-01-01T13:00:00Z&grep=%28a%2B%29%2B%24", "", 429)
 }
 
 func TestV1ManualDNSAndRestorePreview(t *testing.T) {

@@ -54,6 +54,7 @@
 
 - [x] Versioned customer automation API, OpenAPI discovery, idempotency, confirmation, dry-run and job waiting. See [Customer API v1](docs/API-V1.md).
 - [x] Customer MCP over HTTP and stdio, a scriptable CLI, and copyable agent setup on the API keys page. See [Agent setup](docs/AGENTS.md) and [CLI](docs/CLI.md).
+- [x] Per-site PHP version, settings and optional modules with validated job application and rollback. Split access, web errors and PHP-FPM logs with time and text filters. [Website operations](docs/WEBSITES.md#php-settings)
 - [x] Customer site environment, restart, runtime apply and logs, verified DNS zone records, managed aliases and mailbox resets, and backup run details and restore previews.
 
 ## Artifact deployment follow-up

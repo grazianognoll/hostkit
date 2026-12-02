@@ -124,6 +124,16 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 						return repository.Tenant{}, "", err
 					}
 					deployment := siteDeployment{ID: site.ID, Runtime: site.Runtime, Version: site.RuntimeVersion, Routing: make(map[string]repository.DomainRouting)}
+					if site.Runtime == "php" {
+						version, settings, err := w.store.Sites().PHPSettings(ctx, tenant.ID, site.ID)
+						if err != nil {
+							return repository.Tenant{}, "", err
+						}
+						deployment.Version = version
+						if err := json.Unmarshal([]byte(settings), &deployment.PHPSettings); err != nil {
+							return repository.Tenant{}, "", err
+						}
+					}
 					for _, domain := range domains {
 						if domain.SiteID != site.ID {
 							return repository.Tenant{}, "", fmt.Errorf("domain does not belong to site")
@@ -382,6 +392,7 @@ func (w *Worker) scopeMySQLJob(ctx context.Context, tenant repository.Tenant, pa
 }
 
 type siteDeployment struct {
+	PHPSettings         map[string]string                   `json:"php_settings,omitempty"`
 	ID                  int64                               `json:"id"`
 	Runtime             string                              `json:"runtime"`
 	Version             string                              `json:"version"`

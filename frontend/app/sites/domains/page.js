@@ -5,7 +5,7 @@ import { AppShell } from "../../../components/layout/app-shell";
 import { CustomerStatus, Identifier, Query, Rows, Section, Updated, useCustomerOperation } from "../../../components/customer-ui";
 import { SiteDeployments } from "../../../components/site-deployments";
 import { SiteFiles } from "../../../components/site-files";
-import { SiteEnvironment, SiteLogs } from "../../../components/site-operations";
+import { SiteEnvironment, SiteLogs, SitePHP } from "../../../components/site-operations";
 import { Button } from "../../../components/ui/button";
 import { Disclosure, EmptyState, KeyValue } from "../../../components/ui/data";
 import { Dialog, useConfirm } from "../../../components/ui/dialog";
@@ -208,6 +208,7 @@ function SiteDetails({ site, refresh, edit, lastFailure }) {
             <Updated request={status} />
           </Query>
         </div> },
+        ...(site.Runtime === "php" ? [{ label: "PHP", content: <SitePHP base={base} active={tab === "PHP"} onSaved={refresh} /> }] : []),
       ]} />
     </Section>
     {adding && <Dialog open title="Add domain" onClose={() => { setAdding(false); setHostname(""); }}>

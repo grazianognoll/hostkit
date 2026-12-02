@@ -44,7 +44,8 @@ const siteStaticHandler = `location ~* \.ph(?:p[0-9]*|ar|tml|ps)(?:$|/) { return
 
 const sitePHPHandler = `
         location ~* \.php$ {
-            client_max_body_size 10m;
+            client_max_body_size %dm;
+            fastcgi_read_timeout %ds;
             try_files $uri =404;
             include /etc/nginx/fastcgi_params;
             fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
@@ -63,24 +64,19 @@ listen.mode = 0600
 pm = ondemand
 pm.max_children = %d
 pm.process_idle_timeout = 10s
-pm.max_requests = 500
+pm.max_requests = %d
 catch_workers_output = yes
 decorate_workers_output = no
 clear_env = yes
 security.limit_extensions = .php
-request_terminate_timeout = 60s
+request_terminate_timeout = %ds
 `
 
 const sitePHPIni = `
 expose_php = Off
-display_errors = Off
+user_ini.filename =
 log_errors = On
 error_log = /proc/self/fd/2
-memory_limit = %dM
-max_execution_time = 30
-max_input_time = 30
-upload_max_filesize = 8M
-post_max_size = 10M
 upload_tmp_dir = /tmp
 session.save_path = /tmp
 cgi.fix_pathinfo = 0
