@@ -6,10 +6,8 @@ import (
 )
 
 type apiBucket struct {
-	Tokens    float64
-	LastFill  time.Time
-	MaxTokens float64
-	FillRate  float64 // tokens per second
+	Tokens   float64
+	LastFill time.Time
 }
 
 // APIRateLimiter implements a per-key token bucket rate limiter.
@@ -32,6 +30,15 @@ func NewAPIRateLimiter(maxBurst int, tokensPerSecond float64) *APIRateLimiter {
 
 // Allow checks if a request for the given key is allowed. Returns true if allowed.
 func (l *APIRateLimiter) Allow(key string, now time.Time) bool {
+	return l.allow(key, now, l.max, l.rate)
+}
+
+// AllowPerMinute uses the configured request budget as both burst and refill.
+func (l *APIRateLimiter) AllowPerMinute(key string, now time.Time, perMinute int) bool {
+	return l.allow(key, now, float64(perMinute), float64(perMinute)/60)
+}
+
+func (l *APIRateLimiter) allow(key string, now time.Time, burst, rate float64) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -45,16 +52,15 @@ func (l *APIRateLimiter) Allow(key string, now time.Time) bool {
 		if len(l.buckets) >= maxLoginBuckets {
 			return false
 		}
-		b = &apiBucket{Tokens: l.max, LastFill: now, MaxTokens: l.max, FillRate: l.rate}
+		b = &apiBucket{Tokens: burst, LastFill: now}
 		l.buckets[key] = b
 	}
 
-	elapsed := now.Sub(b.LastFill).Seconds()
-	b.Tokens += elapsed * b.FillRate
-	if b.Tokens > b.MaxTokens {
-		b.Tokens = b.MaxTokens
+	elapsed := max(0, now.Sub(b.LastFill).Seconds())
+	b.Tokens = min(burst, b.Tokens+elapsed*rate)
+	if now.After(b.LastFill) {
+		b.LastFill = now
 	}
-	b.LastFill = now
 
 	if b.Tokens < 1 {
 		return false

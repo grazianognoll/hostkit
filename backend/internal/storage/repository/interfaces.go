@@ -8,6 +8,7 @@ import (
 
 // Store groups repository interfaces so implementations can be swapped.
 type Store interface {
+	APIKeys() APIKeyRepository
 	Users() UserRepository
 	WithCredentialSession(ctx context.Context, userID int64, passwordHash, token string, fn func(context.Context) error) error
 	ChangePassword(ctx context.Context, userID int64, previousHash, newHash, keepToken, resetToken string) error

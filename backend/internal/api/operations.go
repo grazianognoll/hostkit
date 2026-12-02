@@ -127,15 +127,20 @@ func (s *Server) MetricsHandler(token string) http.Handler {
 type routeMux struct {
 	*http.ServeMux
 	patterns map[string]struct{}
+	policies map[string]keyPolicy
 }
 
-func (m *routeMux) Handle(pattern string, handler http.Handler) {
+func (m *routeMux) Handle(pattern string, handler http.Handler, policy keyPolicy) {
+	if policy == nil {
+		panic("missing API key policy for route " + pattern)
+	}
 	m.ServeMux.Handle(pattern, handler)
 	m.patterns[pattern] = struct{}{}
+	m.policies[pattern] = policy
 }
 
-func (m *routeMux) HandleFunc(pattern string, handler http.HandlerFunc) {
-	m.Handle(pattern, handler)
+func (m *routeMux) HandleFunc(pattern string, handler http.HandlerFunc, policy keyPolicy) {
+	m.Handle(pattern, handler, policy)
 }
 
 func (m *operationsMonitor) instrument(mux *routeMux, handler http.Handler) http.Handler {

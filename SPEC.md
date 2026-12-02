@@ -145,6 +145,7 @@ All mutating infrastructure actions must execute as async jobs through the agent
 - CSRF protection for state-changing requests
 - Login rate limiting + lockout/backoff
 - Strict RBAC and tenant scoping on every endpoint
+- Tenant API keys with explicit method and route scopes, password-confirmed creation, configurable expiry, CIDR restrictions, revocation, and audit attribution. Separate administrator keys can read the tenant, job, health, and plan listings. [API key requirements](docs/API-KEYS.md)
 - Privileged actions only via agent allowlist, with tenant identity from the queued job, HMAC request signing, and replay protection
 - Agent filesystem operations are confined to the tenant root. MySQL names must match the client prefix and mail addresses must match an asserted tenant domain.
 - Local Compose requires operator-supplied database, agent and seed-admin credentials.
