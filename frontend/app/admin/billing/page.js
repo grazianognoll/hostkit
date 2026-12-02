@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { StripeInvoices } from "../../../components/stripe-invoices";
+import { ApplyStripeCoupon, StripeOffers } from "../../../components/stripe-offers";
 import { AppShell } from "../../../components/layout/app-shell";
 import { AdminSection, Resource, Table, TenantSelect } from "../../../components/admin-operations";
 import { AdminBilling, BillingTime } from "../../../components/admin-billing";
@@ -21,9 +23,16 @@ export default function BillingPage() {
               item.provider === "stripe" ? "Stripe" : item.provider === "manual" ? "Manual" : item.provider, <StatusPill status={item.status || (item.provider === "manual" ? "Manual billing" : undefined)} />, <BillingTime value={item.renewal_at} />])} />}
         </Resource>
       </AdminSection>
-      <AdminSection title="Filter usage and deliveries">
+      <AdminSection title="Filter by tenant">
         <Resource resource={tenants}>{({ tenants }) => <TenantSelect empty="All tenants" tenants={tenants ?? []} value={tenant} onChange={setTenant} />}</Resource>
       </AdminSection>
+      {subscriptions.data?.stripe_enabled && <>
+        <StripeInvoices key={tenant} path={tenant ? `/api/admin/tenants/${tenant}/billing/invoices` : "/api/admin/billing/invoices"}
+          global={!tenant} resync={Boolean(tenant)} />
+        {tenant && subscriptions.data.subscriptions?.some((item) => String(item.tenant_id) === tenant && item.provider === "stripe") &&
+          <ApplyStripeCoupon key={`apply-${tenant}`} tenant={tenant} />}
+        <StripeOffers />
+      </>}
       <AdminBilling key={tenant} tenant={tenant} />
     </div>
   </AppShell>;

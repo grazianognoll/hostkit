@@ -225,7 +225,10 @@
       }
     ]
   },
+  "GET /api/admin/billing/coupons": {"items":[{"id":"Launch","name":"Launch offer","percent_off":10,"duration":"once","valid":true,"times_redeemed":1}],"has_more":false},
+  "GET /api/admin/billing/promotion-codes": {"items":[{"id":"promo_Launch","code":"LAUNCH10","promotion":{"coupon":"Launch"},"active":true,"times_redeemed":1}],"has_more":false},
   "GET /api/admin/billing/subscriptions": {
+    "stripe_enabled": true,
     "subscriptions": [
       {
         "tenant_id": 1,

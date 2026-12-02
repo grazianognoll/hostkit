@@ -282,6 +282,27 @@ func (s *Server) routes() *routeMux {
 	register("/api/me/billing", clientBilling, keyMethods(GET, apikeys.BillingRead))
 	register("/api/me/billing/checkout", clientBilling, sessionOnly)
 	register("/api/me/billing/portal", clientBilling, sessionOnly)
+	clientInvoice := s.withBrowserOrigin(s.withAuth(s.requireRoles(http.HandlerFunc(s.handleStripeInvoices), repository.RoleClient)), GET)
+	register("GET /api/me/billing/invoices", clientInvoice, keyMethods(GET, apikeys.BillingRead))
+	register("GET /api/me/billing/details", s.withBrowserOrigin(s.withAuth(s.requireRoles(http.HandlerFunc(s.handleStripeDetails), repository.RoleClient)), GET), sessionOnly)
+	register("GET /api/admin/billing/invoices", s.withBrowserOrigin(admin(s.handleStripeInvoices), GET), sessionOnly)
+	register("GET /api/admin/tenants/{tenant}/billing/invoices", s.withBrowserOrigin(admin(s.handleStripeInvoices), GET), sessionOnly)
+	resync := s.withBrowserOrigin(admin(s.handleStripeInvoices), POST)
+	register("POST /api/admin/tenants/{tenant}/billing/invoices/resync", resync, sessionOnly)
+	register("OPTIONS /api/admin/tenants/{tenant}/billing/invoices/resync", resync, sessionOnly)
+	for _, resource := range []string{"coupons", "promotion-codes"} {
+		path := "/api/admin/billing/" + resource
+		offers := s.withBrowserOrigin(admin(s.handleStripeOffers), http.MethodGet, http.MethodPost)
+		register("GET "+path, offers, sessionOnly)
+		register("POST "+path, offers, sessionOnly)
+		register("OPTIONS "+path, offers, sessionOnly)
+		register("POST "+path+"/archive", offers, sessionOnly)
+		register("OPTIONS "+path+"/archive", offers, sessionOnly)
+	}
+	applyCoupon := s.withBrowserOrigin(admin(s.handleStripeOffers), POST)
+	register("POST /api/admin/tenants/{tenant}/billing/apply-coupon", applyCoupon, sessionOnly)
+	register("OPTIONS /api/admin/tenants/{tenant}/billing/apply-coupon", applyCoupon, sessionOnly)
+
 	registerFunc("POST /api/billing/stripe/webhook", s.handleStripeWebhook, sessionOnly)
 	register("/api/admin/tenants/{tenant}", s.withBrowserOrigin(admin(s.handleTenantDetail), http.MethodGet), sessionOnly)
 	register("/api/admin/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet), sessionOnly)
@@ -3119,7 +3140,9 @@ func (s *Server) withBrowserOrigin(next http.Handler, methods ...string) http.Ha
 			if r.Method == http.MethodOptions && slices.Contains(methods, r.Header.Get("Access-Control-Request-Method")) {
 				w.Header().Set("Access-Control-Allow-Methods", strings.Join(methods, ", "))
 				headers := "Content-Type, " + csrfHeaderName
-				if r.Pattern == "/api/admin/tenants/{tenant}/reconcile" {
+				if r.Pattern == "/api/admin/tenants/{tenant}/reconcile" ||
+					strings.HasPrefix(r.Pattern, "OPTIONS /api/admin/billing/") ||
+					r.Pattern == "OPTIONS /api/admin/tenants/{tenant}/billing/apply-coupon" {
 					headers += ", Idempotency-Key"
 				}
 				w.Header().Set("Access-Control-Allow-Headers", headers)

@@ -25,6 +25,14 @@ func (s *Server) v1Index(w http.ResponseWriter, r *http.Request) {
 	}})
 }
 
+func (s *Server) v1AdminAccount(w http.ResponseWriter, r *http.Request) {
+	principal := principalFromContext(r.Context())
+	key := principal.APIKey
+	writeJSON(w, http.StatusOK, map[string]any{"key": map[string]any{
+		"prefix": key.Prefix, "scopes": s.usableKeyScopes(r.Context(), principal), "expires_at": key.ExpiresAt,
+	}})
+}
+
 func (s *Server) v1Account(w http.ResponseWriter, r *http.Request) {
 	ctx, id := r.Context(), v1Tenant(r)
 	principal := principalFromContext(ctx)

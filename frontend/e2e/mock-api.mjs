@@ -18,12 +18,19 @@ export const credentials = {
   admin: { username: accounts.admin.profile.username, password, totp_code: "123456" },
 };
 
-export async function mockApi(page, role) {
+export async function mockApi(page, role, { stripeBilling = true } = {}) {
   const unmocked = [];
   const calls = [];
   const violations = [];
   const data = structuredClone({ ...customer, ...admin });
   const deletions = [];
+  if (!stripeBilling) {
+    Object.assign(data["GET /api/me/billing"], { stripe_enabled: false, portal_available: false, checkout_available: false });
+    data["GET /api/admin/billing/subscriptions"].stripe_enabled = false;
+  }
+  data["GET /api/admin/billing/invoices"] = data["GET /api/me/billing/invoices"];
+  data["GET /api/admin/tenants/1/billing/invoices"] = data["GET /api/me/billing/invoices"];
+  data["GET /api/admin/tenants/2/billing/invoices"] = { items: [], next_offset: null };
   const files = new Map([["index.html", "aGVsbG8K"]]);
   const keys = structuredClone(keyFixture.items);
   const origin = `http://127.0.0.1:${Number(process.env.HOSTKIT_E2E_PORT ?? 3111)}`;
@@ -46,7 +53,7 @@ export async function mockApi(page, role) {
       "Access-Control-Allow-Origin": origin,
       "Access-Control-Allow-Credentials": "true",
       "Access-Control-Allow-Methods": "GET, POST, PATCH, PUT, DELETE, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, X-CSRF-Token",
+      "Access-Control-Allow-Headers": "Content-Type, X-CSRF-Token, Idempotency-Key",
     };
     const send = (status, json) => route.fulfill({ status, headers, ...(json === undefined ? {} : { json }) });
     if (method === "OPTIONS" && request.headers()["access-control-request-method"]) return send(204);
@@ -97,6 +104,11 @@ export async function mockApi(page, role) {
       return send(403, { error: "Invalid CSRF token" });
     }
 
+
+    if (method === "POST" && /^\/api\/admin\/(?:billing\/(?:coupons|promotion-codes)|tenants\/\d+\/billing\/apply-coupon)/.test(url.pathname)) {
+      call.body = request.postDataJSON();
+      if (!request.headers()["idempotency-key"]) violations.push(`Missing Stripe mutation idempotency key: ${key}`);
+    }
     if (fileOperation) {
       const input = request.postDataJSON();
       call.body = input;
@@ -222,8 +234,8 @@ export async function mockApi(page, role) {
 export const test = base.extend({
   apiMock: async ({ page }, use) => {
     const mocks = [];
-    await use(async (role) => {
-      const mock = await mockApi(page, role);
+    await use(async (role, options) => {
+      const mock = await mockApi(page, role, options);
       mocks.push(mock);
       return mock;
     });

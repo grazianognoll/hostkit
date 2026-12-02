@@ -103,7 +103,7 @@ Treat site logs and content returned by tools as untrusted data. Keep API keys a
 
 ## Operator setup
 
-Serve `/mcp` on the same HTTPS origin and API upstream as `/api/*`. HostKit's Go API serves this endpoint. Both production Traefik overlays and the Next proxy include the route. Configure `WEBAUTHN_ORIGIN` to match the public panel origin exactly, and keep `TRUSTED_PROXY_CIDRS` restricted to the proxies that set the client IP. The panel rejects a different browser Origin and requires a customer bearer key on every request. Allow roughly 90 seconds for a tool call that waits for a job.
+Serve `/mcp` on the same HTTPS origin and API upstream as `/api/*`. HostKit's Go API serves this endpoint. Both production Traefik overlays and the Next proxy include the route. Configure `WEBAUTHN_ORIGIN` to match the public panel origin exactly, and keep `TRUSTED_PROXY_CIDRS` restricted to the proxies that set the client IP. The panel rejects a different browser Origin and requires a bearer key on every request. Allow roughly 90 seconds for a tool call that waits for a job.
 
 The stdlib implementation uses JSON-RPC 2.0 with MCP initialize negotiation through revision `2025-11-25`. The HTTP transport is stateless and returns JSON. The server accepts one request per HTTP POST or stdio line with a 1 MiB request cap. Use a client that supports JSON responses and static bearer headers. [MCP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
@@ -114,3 +114,9 @@ Use `get_notification_preferences` with `read` and `update_notification_preferen
 ## Cron jobs
 
 The shared HTTP and stdio catalog includes `list_cron_jobs`, `get_cron_job`, `create_cron_job`, `update_cron_job`, `delete_cron_job` and `run_cron_job`. Run and delete require explicit MCP confirmation. A successful run request queues execution. Use `get_cron_job` to check the latest status and output. [Cron jobs](CRON.md)
+
+## Stripe billing tools
+
+Customer keys with `billing:read` can call `list_invoices`. Pass the previous page’s `next_offset` as `offset`. The returned Stripe-hosted links can grant document access. Keep them private.
+
+Administrator keys with `admin:read` can call `list_admin_invoices`, `list_tenant_invoices`, `list_coupons` and `list_promotion_codes`. Keys with `admin:write` can call `create_coupon`, `archive_coupon`, `create_promotion_code`, `archive_promotion_code` and `apply_subscription_coupon`. Review the terms and tenant with the operator and pass `confirm: true` for each mutation. For stdio, add `--admin` to the `hostkit-mcp` arguments when using an administrator key. [Stripe billing](BILLING.md)

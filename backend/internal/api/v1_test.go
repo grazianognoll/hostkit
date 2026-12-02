@@ -167,6 +167,11 @@ func TestV1RouteScopeAndTenantMatrix(t *testing.T) {
 	}
 	for _, route := range s.v1Routes() {
 		name := route.method + " " + route.path
+		// Administrator billing routes use separately issued administrator keys.
+		if strings.HasPrefix(route.scope, "admin:") {
+			continue
+		}
+
 		t.Run(name, func(t *testing.T) {
 			path := pathFor(route, false)
 			for _, tc := range []struct {
@@ -369,6 +374,7 @@ func TestV1OpenAPIMatchesRouter(t *testing.T) {
 			Description     string
 			Scope           string `json:"x-required-scope"`
 			CustomerKeyOnly bool   `json:"x-customer-key-only"`
+			AdminKeyOnly    bool   `json:"x-admin-key-only"`
 			Responses       map[string]json.RawMessage
 			Parameters      []struct {
 				Name, In string
@@ -405,6 +411,8 @@ func TestV1OpenAPIMatchesRouter(t *testing.T) {
 			}
 			if operation.CustomerKeyOnly {
 				operation.Scope = keyIdentityScope
+			} else if operation.AdminKeyOnly {
+				operation.Scope = adminIdentityScope
 			}
 			if operation.Scope != policy(httptest.NewRequest(strings.ToUpper(method), v1Base+"/", nil)) {
 				t.Errorf("policy drift for %s", pattern)

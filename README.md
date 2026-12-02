@@ -12,6 +12,7 @@ HostKit is a multi-tenant hosting panel with a Go API, a Next.js frontend, and a
 - SFTP chroots and hard filesystem limits in systemd and Compose-only deployments, and static, PHP and Node.js hosting with tenant-wide runtime budgets and per-service caps.
 - API uploads of ZIP and tar.gz site releases, isolated offline builds, rollback and deployment lifecycle events. [Artifact deployments](docs/DEPLOYS.md)
 - Recurring DNS ownership verification, website lifecycle and redirects, and Traefik routing and ACME on a configured edge. [Website hosting](docs/WEBSITES.md)
+- Stripe invoice history for clients and administrators, tax IDs and VAT through Stripe Tax or manual rates, and audited coupons and promotion codes. [Stripe billing](docs/BILLING.md)
 - Tenant and site cron jobs for PHP and Node with isolated execution, plan limits, and API, CLI and MCP controls. [Cron jobs](docs/CRON.md)
 - Site environment secrets, restart and bounded logs in the panel and API, plus verified-zone record editing through the API. [Customer DNS records](docs/DNS-API.md)
 - Credential revocation on password reset, recent sign-in for factor changes, and guarded tenant job webhooks. [Security upgrade](docs/RUNBOOK.md#credential-and-webhook-security-upgrade)

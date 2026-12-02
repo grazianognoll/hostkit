@@ -63,6 +63,10 @@ func (s *Service) render(n repository.Notification, p Params) ([]byte, error) {
 	case PaymentFailed:
 		v.Subject, v.Body = "Payment failed", "We could not collect your hosting payment. Open billing to update your payment method."
 		v.Action, v.Link = "Open billing", s.publicURL+"/billing"
+		if p.Link != "" {
+			v.Body = "We could not collect your hosting payment. Open your invoice to review the payment options."
+			v.Action, v.Link = "View your invoice", p.Link
+		}
 	case BillingGrace:
 		v.Subject, v.Body = "Billing grace period started", "Update your payment method by "+p.Date+" to avoid service suspension."
 		v.Action, v.Link = "Open billing", s.publicURL+"/billing"

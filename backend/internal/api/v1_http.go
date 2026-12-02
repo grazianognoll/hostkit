@@ -183,7 +183,11 @@ func (s *Server) serveV1(w http.ResponseWriter, r *http.Request, route v1Route) 
 		writeV1Error(w, 405, "method_not_allowed", nil)
 		return
 	}
-	for _, field := range []string{"site", "id", "dep"} {
+	if route.stripeRequired && s.cfg.Stripe == nil {
+		writeV1Error(w, http.StatusNotFound, "not_found", nil)
+		return
+	}
+	for _, field := range []string{"site", "id", "dep", "tenant"} {
 		if strings.Contains(route.path, "{"+field+"}") && !validV1ID(r.PathValue(field)) {
 			writeV1Error(w, 404, "not_found", nil)
 			return
@@ -193,7 +197,10 @@ func (s *Server) serveV1(w http.ResponseWriter, r *http.Request, route v1Route) 
 		return
 	}
 	p := principalFromContext(r.Context())
-	tenantID := *p.User.TenantID
+	var tenantID int64
+	if p.User.TenantID != nil {
+		tenantID = *p.User.TenantID
+	}
 	legacy := r.Clone(r.Context())
 	page, ok := s.v1ParsePage(w, r, route, tenantID)
 	if !ok {
@@ -229,7 +236,12 @@ func (s *Server) serveV1(w http.ResponseWriter, r *http.Request, route v1Route) 
 		writeV1Error(w, 400, "invalid_request", map[string]any{"param": "Idempotency-Key"})
 		return
 	}
-	complete, ok := s.v1Reserve(w, r, tenantID, p.APIKey.ID, body)
+	// Stripe handles idempotency for administrator mutations. The tenant
+	// reservation ledger requires a tenant foreign key.
+	var complete func(*v1Response)
+	if tenantID != 0 {
+		complete, ok = s.v1Reserve(w, r, tenantID, p.APIKey.ID, body)
+	}
 	if !ok {
 		return
 	}
@@ -249,6 +261,9 @@ func (s *Server) serveV1(w http.ResponseWriter, r *http.Request, route v1Route) 
 func (s *Server) v1Dispatch(w http.ResponseWriter, r, legacy *http.Request, route v1Route, tenantID int64, wait time.Duration, page v1Page, query url.Values, body []byte) {
 	if r.Method != GET && !s.v1PrepareMutation(w, r, legacy, route, body) {
 		return
+	}
+	if route.billingQuery != "" {
+		query = r.URL.Query()
 	}
 	if route.queryID != "" {
 		query.Set(route.queryID, r.PathValue("id"))
@@ -283,7 +298,7 @@ func v1CheckQuery(w http.ResponseWriter, r *http.Request, route v1Route) bool {
 		return false
 	}
 	for name, entries := range values {
-		allowed := false
+		allowed := name == route.billingQuery
 		switch name {
 		case "limit":
 			allowed = route.list != ""
@@ -296,7 +311,7 @@ func v1CheckQuery(w http.ResponseWriter, r *http.Request, route v1Route) bool {
 		case "timeout":
 			allowed = route.path == "/jobs/{id}/wait"
 		case "wait":
-			allowed = r.Method != GET && route.object != "cron_job"
+			allowed = r.Method != GET && route.object != "cron_job" && !route.stripeRequired
 		case "confirm":
 			allowed = route.destructive
 		case "dry_run":
@@ -374,7 +389,9 @@ func v1ValidateFields(fields string, input map[string]json.RawMessage) string {
 		case "id", "string", "secret":
 			destination = new(string)
 		case "integer":
-			destination = new(int)
+			destination = new(int64)
+		case "number":
+			destination = new(float64)
 		case "boolean":
 			destination = new(bool)
 		case "strings":

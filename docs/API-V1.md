@@ -2,7 +2,7 @@
 
 Use the panel's HTTPS origin and the `/api/v1/` base path. Discover the contract at `/api/v1/openapi.json` and agent recipes at `/llms.txt`. These documents and the error catalogue at `/api/v1/errors` are public and cacheable.
 
-Create a **customer API key** in the panel with the scopes listed for the intended operations. Send it as an Authorization bearer credential and omit cookies. Browser sessions, administrator keys, SSH key management, account password changes and key management are outside this API. Legacy `/api/me/*` endpoints retain their own contracts.
+Create an API key in the panel with the scopes listed for the intended operations. Customer keys serve tenant resources. Administrator keys serve the scoped billing routes below. Send the key as an Authorization bearer credential and omit cookies. Browser sessions, SSH key management, account password changes and key management use the panel. Legacy `/api/me/*` endpoints retain their own contracts.
 
 ## Requests and responses
 
@@ -146,3 +146,17 @@ With `deploy`, `GET /sites/{id}/deploy-webhook` returns webhook configuration, `
 ## Customer notification preferences
 
 `GET /api/v1/notifications/preferences` requires `read`. `PATCH /api/v1/notifications/preferences` requires `notifications:write` and accepts at least one of `quota` and `certificate` as Boolean fields. The authenticated key owner determines whose preferences are used. [Customer notifications](NOTIFICATIONS.md)
+
+## Stripe billing
+
+| Method and path | Scope | Behavior |
+| --- | --- | --- |
+| `GET /api/v1/billing/invoices` | `billing:read` | List invoices for the authenticated tenant’s current Stripe customer. |
+| `GET /api/v1/admin/billing/invoices` | `admin:read` | List cached invoices across tenants. |
+| `GET /api/v1/admin/tenants/{tenant}/billing/invoices` | `admin:read` | List cached invoices for the specified tenant. |
+| `GET /api/v1/admin/billing/coupons` and `GET /api/v1/admin/billing/promotion-codes` | `admin:read` | List offers in the configured Stripe account. |
+| `POST /api/v1/admin/billing/coupons` and `POST /api/v1/admin/billing/promotion-codes` | `admin:write` | Create a coupon or promotion code. |
+| `POST /api/v1/admin/billing/{coupons,promotion-codes}/archive` | `admin:write` | Archive by `id` with `confirm: true`. |
+| `POST /api/v1/admin/tenants/{tenant}/billing/apply-coupon` | `admin:write` | Apply `coupon_id` to the bound subscription with `confirm: true`. |
+
+Invoice pages return `data.items` and `data.next_offset`. Pass that offset in `?offset=` when present. Invoice timestamps use Unix seconds and amounts use minor units. Offer pages return `data.items` and `data.has_more`. Pass the last item’s ID in `?starting_after=` when there are more results. Offer writes accept `Idempotency-Key` for identical retries. Authenticated Stripe-specific routes return 404 when billing is disabled. [Stripe billing setup](BILLING.md)

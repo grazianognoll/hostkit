@@ -11,7 +11,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -142,6 +144,9 @@ func testStripeCheckoutAndLifecycle(t *testing.T, db *sql.DB, store repository.S
 	// to make the fake's observations explicit across its HTTP goroutines.
 	requests := make(chan string, 32)
 	stripeReply := make(chan string, 1)
+	var invoiceAttempt atomic.Int64
+	var invoicePaid atomic.Bool
+	var invoiceFetches atomic.Int64
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -154,7 +159,10 @@ func testStripeCheckoutAndLifecycle(t *testing.T, db *sql.DB, store repository.S
 		case "/v1/checkout/sessions":
 			if err := r.ParseForm(); err != nil || r.Method != http.MethodPost || r.Form.Get("customer") != "cus_Owned" ||
 				r.Form.Get("mode") != "subscription" || r.Form.Get("line_items[0][price]") != "price_Basic" ||
-				r.Form.Get("success_url") != "https://panel.example/billing" {
+				r.Form.Get("success_url") != "https://panel.example/billing" || r.Form.Get("automatic_tax[enabled]") != "true" ||
+				r.Form.Get("allow_promotion_codes") != "true" || r.Form.Get("tax_id_collection[enabled]") != "true" ||
+				r.Form.Get("billing_address_collection") != "required" || r.Form.Get("customer_update[address]") != "auto" ||
+				r.Form.Get("customer_update[name]") != "auto" {
 				t.Errorf("invalid checkout %v %v", r.Form, err)
 			}
 			key := r.Form.Get("subscription_data[metadata][hostkit_checkout]")
@@ -169,6 +177,25 @@ func testStripeCheckoutAndLifecycle(t *testing.T, db *sql.DB, store repository.S
 			}
 			requests <- "portal"
 			_, _ = io.WriteString(w, `{"url":"https://billing.stripe.com/p/session/fake"}`)
+		case "/v1/invoices/in_Owned":
+			invoiceFetches.Add(1)
+			status := "open"
+			if invoicePaid.Load() {
+				status = "paid"
+			}
+			fmt.Fprintf(w, `{"id":"in_Owned","customer":"cus_Owned","status":%q,"attempt_count":%d,"number":"HK-100","created":1700000000,"subtotal":1000,"total":1050,"currency":"usd","total_taxes":[{"amount":100}],"total_discount_amounts":[{"amount":50}],"hosted_invoice_url":"https://invoice.stripe.com/i/test_link","invoice_pdf":"https://pay.stripe.com/invoice/test/pdf"}`, status, invoiceAttempt.Load())
+		case "/v1/invoices":
+			if r.URL.Query().Get("customer") != "cus_Owned" || r.URL.Query().Get("limit") != "100" {
+				t.Errorf("invalid resync URL %s", r.URL)
+			}
+			switch r.URL.Query().Get("starting_after") {
+			case "":
+				io.WriteString(w, `{"has_more":true,"data":[{"id":"in_Owned","customer":"cus_Owned","status":"paid","number":"HK-100","created":1700000000,"currency":"usd"}]}`)
+			case "in_Owned":
+				io.WriteString(w, `{"has_more":false,"data":[{"id":"in_Older","customer":"cus_Owned","status":"void","number":"HK-099","created":1690000000,"currency":"usd"}]}`)
+			default:
+				t.Errorf("unexpected invoice page %s", r.URL)
+			}
 		case "/v1/subscriptions/sub_Owned":
 			requests <- "subscription"
 			select {
@@ -200,7 +227,7 @@ func testStripeCheckoutAndLifecycle(t *testing.T, db *sql.DB, store repository.S
 	})
 	config := &billing.Stripe{
 		Client:       stripe.NewClient("stripe-sdk-test-placeholder", stripe.WithBackends(&stripe.Backends{API: stripeBackend})),
-		StripeConfig: billing.StripeConfig{WebhookSecret: testStripeSecret, SuccessURL: "https://panel.example/billing", CancelURL: "https://panel.example/billing", Grace: 7 * 24 * time.Hour},
+		StripeConfig: billing.StripeConfig{AutomaticTax: true, AllowPromotionCodes: true, WebhookSecret: testStripeSecret, SuccessURL: "https://panel.example/billing", CancelURL: "https://panel.example/billing", Grace: 7 * 24 * time.Hour},
 	}
 	notifications, _ := configureTestNotifications(t, keyFixture{store: store}, true)
 	updateTestContact(t, keyFixture{store: store}, sessions["owned"].UserID, "owner@example.test")
@@ -326,10 +353,16 @@ func testStripeCheckoutAndLifecycle(t *testing.T, db *sql.DB, store repository.S
 	assigned(foreign.ID, 1)
 
 	for _, eventID := range []string{"evt_due", "evt_due_again"} {
+		invoiceAttempt.Add(1)
 		stripeReply <- subJSON("cus_Owned", "past_due", "price_Plus", "")
 		event(eventID, "invoice.payment_failed", invoiceObject, http.StatusNoContent)
 		nextRequest("subscription")
 	}
+	// A second event ID for the same payment attempt must not send twice.
+	stripeReply <- subJSON("cus_Owned", "past_due", "price_Plus", "")
+	event("evt_due_duplicate_attempt", "invoice.payment_failed", invoiceObject, http.StatusNoContent)
+	nextRequest("subscription")
+
 	due := state(owned.ID)
 	if due.GraceUntil < time.Now().Add(7*24*time.Hour-time.Minute).Unix() || due.PendingJob != 0 {
 		t.Fatalf("grace was not established: %+v", due)
@@ -381,14 +414,44 @@ func testStripeCheckoutAndLifecycle(t *testing.T, db *sql.DB, store repository.S
 	call("owned", http.MethodPost, portal, "", http.StatusOK)
 	nextRequest("portal")
 
+	invoicePaid.Store(true)
 	stripeReply <- subJSON("cus_Owned", "active", "price_Plus", "")
 	event("evt_paid", "invoice.paid", invoiceObject, http.StatusNoContent)
 	nextRequest("subscription")
 	transition(false)
+	fetched := invoiceFetches.Load()
 	event("evt_paid", "invoice.paid", invoiceObject, http.StatusNoContent)
+	if invoiceFetches.Load() != fetched {
+		t.Fatal("duplicate invoice event contacted Stripe")
+	}
 	stripeReply <- subJSON("cus_Owned", "active", "price_Plus", "")
 	event("evt_paid_again", "invoice.paid", invoiceObject, http.StatusNoContent)
 	nextRequest("subscription")
+
+	// A delayed draft snapshot must not overwrite Stripe's current paid invoice.
+	event("evt_old_draft", "invoice.created", `{"id":"in_Owned","customer":"cus_Owned","status":"draft"}`, http.StatusNoContent)
+	event("evt_old_failed", "invoice.payment_failed", `{"id":"in_Owned","customer":"cus_Owned","status":"open"}`, http.StatusNoContent)
+	event("evt_cross_customer", "invoice.updated", `{"id":"in_Owned","customer":"cus_Foreign"}`, http.StatusNoContent)
+	list := call("owned", GET, "/api/me/billing/invoices?tenant_id="+strconv.FormatInt(foreign.ID, 10), "", http.StatusOK)
+	if !strings.Contains(list, `"status":"paid"`) || !strings.Contains(list, `"tax":100`) ||
+		!strings.Contains(list, `"discount":50`) || !strings.Contains(list, `"total":1050`) {
+		t.Fatalf("invoice cache: %s", list)
+	}
+	foreignList := call("foreign", GET, "/api/me/billing/invoices?tenant_id="+strconv.FormatInt(owned.ID, 10), "", http.StatusOK)
+	if strings.Contains(foreignList, "in_Owned") {
+		t.Fatal("foreign invoice leaked")
+	}
+	call("foreign", GET, "/api/admin/billing/invoices", "", http.StatusForbidden)
+	path := fmt.Sprintf("/api/admin/tenants/%d/billing/invoices", owned.ID)
+	if got := call("admin", POST, path+"/resync", "{}", 200); !strings.Contains(got, `"synced":2`) {
+		t.Fatal(got)
+	}
+	if got := call("admin", GET, "/api/admin/billing/invoices", "", 200); !strings.Contains(got, "HK-099") {
+		t.Fatal(got)
+	}
+	if got := call("admin", GET, path, "", 200); !strings.Contains(got, "HK-100") {
+		t.Fatal(got)
+	}
 
 	adminStatus := fmt.Sprintf(`{"tenant_id":%d,"status":"suspended"}`, owned.ID)
 	call("admin", http.MethodPost, "/api/admin/tenants/status", adminStatus, http.StatusAccepted)

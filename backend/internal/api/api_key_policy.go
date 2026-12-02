@@ -14,6 +14,8 @@ type keyPolicy func(*http.Request) string
 
 // Only registered identity endpoints may use this customer-key policy.
 const keyIdentityScope = "@customer-key"
+const adminIdentityScope = "admin:@identity"
+const mcpIdentityScope = "@mcp"
 
 const (
 	GET    = http.MethodGet
