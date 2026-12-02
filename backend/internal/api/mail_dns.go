@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -225,8 +226,28 @@ func (s *Server) handleMailDNS(w http.ResponseWriter, r *http.Request) {
 	var publishErrors []string
 	if req.Publish {
 		publishCtx, cancelPublish := context.WithTimeout(ctx, 18*time.Second)
-		publishErrors = s.publishMailRecords(publishCtx, domain, expected)
+		err := s.store.WithDatabaseTransaction(publishCtx, domain.TenantID, func(ctx context.Context) error {
+			if err := s.requireTenantMutation(ctx, domain.TenantID); err != nil {
+				return err
+			}
+			current, err := s.store.MailcowDomains().ByDomainName(ctx, domain.DomainName)
+			if err != nil {
+				return err
+			}
+			if current.ID != domain.ID || current.TenantID != domain.TenantID || current.DNSProvider != "cloudflare" || !current.MailcowActive {
+				return sql.ErrNoRows
+			}
+			if err := s.requireMailOwnership(ctx, current, false); err != nil {
+				return err
+			}
+			publishErrors = s.publishMailRecords(ctx, current, expected)
+			return nil
+		})
 		cancelPublish()
+		if err != nil {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "The customer or DNS settings changed. Review before publishing."})
+			return
+		}
 	}
 	manual := dnsprovider.Manual{Records: expected}
 	expected, _ = manual.ListRecords(ctx, domain.DomainName)

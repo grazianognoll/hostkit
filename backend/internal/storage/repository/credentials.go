@@ -127,7 +127,7 @@ func exactlyOne(result sql.Result, err error) error {
 }
 
 func lockCredentialUser(ctx context.Context, conn DatabaseConnection, userID int64, passwordHash string) error {
-	return exactlyOne(conn.ExecContext(ctx, `UPDATE users SET password_hash=password_hash WHERE id=$1 AND password_hash=$2`,
+	return exactlyOne(conn.ExecContext(ctx, `UPDATE users SET password_hash=password_hash WHERE id=$1 AND password_hash=$2 AND status='active'`,
 		userID, passwordHash))
 }
 

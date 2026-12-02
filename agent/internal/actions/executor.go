@@ -101,7 +101,7 @@ func (e *Executor) execute(action string, payload json.RawMessage) (string, erro
 	case ActionDeployTenantStack:
 		return e.deployTenantStack(payload, false, true, false)
 	case ActionSetTenantSuspension:
-		return e.setSuspension(payload)
+		return e.setSuspension(payload, false)
 	case ActionDeleteLinuxUser:
 		return e.deleteLinuxUser(payload)
 	case ActionCreateLinuxUser:

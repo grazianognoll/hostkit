@@ -2,6 +2,8 @@
 
 ## Implemented
 
+- Administrator customer deletion with preview, resumable cleanup, and backup retention or purge. [Customer deletion](docs/TENANT-DELETION.md)
+
 - Bearer-only customer API v1 for sites, domains, databases, mail, backups, jobs, audit, account, and usage. OpenAPI discovery, job waits, mutation idempotency, destructive confirmations, and creation previews. [Customer API v1](docs/API-V1.md)
 
 - Session authentication with Argon2id, admin MFA by default, optional client MFA, TOTP and passkeys, recovery codes, atomic password resets with credential revocation, recent sign-in for factor changes, access audit and tenant-scoped client APIs.
@@ -42,6 +44,7 @@
 - Stripe metered billing and HostKit-generated invoices. Customers can access Stripe invoices through the Customer Portal.
 - An automated database rename or swap after a staged restore, and a general managed database credential-rotation workflow.
 - Automatic recovery of quota-blocked databases and remaining unmanaged drift, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
+- Customer self-service deletion and cleanup for future cron resources.
 - Tenant team roles, browser file management, searchable archival access logs, cron management, one-click installs, staging workflows. [Release deployment status](docs/DEPLOYS.md)
 
 - Git deployments in container host mode, internet-enabled package builds, remote artifact URLs, and raw masked build process logs. The systemd Git path, repository-bound credentials, push webhooks, and panel deployment controls are implemented. Production Git and webhook acceptance still requires a quota-enabled Linux test host. [Deployment limits](docs/DEPLOYS.md)

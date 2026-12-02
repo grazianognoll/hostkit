@@ -19,6 +19,8 @@ type command struct {
 var commands = []command{
 	{"login", "", "", "", "api-url key-stdin", false},
 	{"whoami", "", "", "", "", false},
+	{"tenants preview", "GET", "/admin/tenants/{1}/deletion", "", "", false},
+	{"tenants delete", "POST", "/admin/tenants/{1}/deletion", "", "confirm purge-backups", false},
 	{"sites list", "GET", "/sites", "", "limit cursor", false},
 	{"sites create", "POST", "/sites", "name", "runtime", false},
 	{"sites show", "GET", "/sites/{1}", "", "", false},
@@ -46,7 +48,7 @@ var commands = []command{
 	{"completion", "", "", "bash|zsh", "", false},
 }
 
-var switches = []string{"json", "yes", "wait", "f", "public", "create", "key-stdin"}
+var switches = []string{"json", "yes", "wait", "f", "public", "create", "key-stdin", "purge-backups"}
 var resourceID = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
 var gitCommit = regexp.MustCompile(`^[a-fA-F0-9]{40}$`)
@@ -149,6 +151,9 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		return genericOperation(args)
 	}
 	op := operation{method: c.method, path: c.path, destructive: c.destructive, wait: options["wait"] != "" || c.name == "jobs wait"}
+	if c.name == "tenants delete" && len(args) == 0 {
+		op.path = "/admin/tenants/deletion"
+	}
 	values := map[string]any{}
 	numPath := 0
 	for index, pattern := range []*regexp.Regexp{resourceID, envName} {
@@ -181,6 +186,14 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		}
 	}
 	switch c.name {
+	case "tenants delete":
+		if options["confirm"] == "" {
+			return op, errors.New("provide the exact customer name with --confirm NAME")
+		}
+		values["name"], values["confirm"] = options["confirm"], true
+		if options["purge-backups"] != "" {
+			values["backups"] = "purge"
+		}
 	case "deploy":
 		git, ref, archive := options["git"], options["ref"], options["tar"]
 		if (git != "") != (ref != "") || git != "" && archive != "" {
@@ -246,7 +259,7 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		op.path += "?" + query.Encode()
 	}
 	op.path = "/api/v1" + op.path
-	op.idempotent = op.method != "GET"
+	op.idempotent = op.method != "GET" && c.name != "tenants delete"
 	if len(values) > 0 {
 		op.body, _ = json.Marshal(values)
 	}

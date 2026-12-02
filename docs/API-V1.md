@@ -126,3 +126,7 @@ hk -X POST -H 'Content-Type: application/json' \
 Use `PUT /sites/{id}/deploy-credential` with `sites:write` to store a write-only HTTPS token or generate/import an SSH deploy key. `GET /sites/{id}/deploy-credential` accepts `deploy` and returns the public key and configuration only. Credential deletion requires `sites:write`.
 
 With `deploy`, `GET /sites/{id}/deploy-webhook` returns webhook configuration, `PUT` enables or rotates the hook with a one-time secret, and `DELETE` disables it. The PUT rejects idempotency keys. The provider posts to the returned `/hooks/deploy/...` path on the HTTPS API origin and authenticates with the configured webhook secret. [Git deployment and webhook setup](DEPLOYS.md)
+
+### Administrator customer deletion
+
+`GET /api/v1/admin/tenants/{id}/deletion` previews the inventory and returns status and checkpoints once queued. POST on the same route requires a JSON boolean `confirm: true`, the exact customer `name`, and optional `backups: "keep" | "purge"`. It returns HTTP 202 when queued. The CLI name-only form uses POST on `/api/v1/admin/tenants/deletion` with the same body. All routes require an administrator key with `admin:write`. Repeat POST with the original backup choice after a failed step. [Customer deletion](TENANT-DELETION.md)

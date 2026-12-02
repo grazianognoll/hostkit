@@ -157,7 +157,7 @@ func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 		if !admin {
 			tenantRateKey = fmt.Sprintf("tenant:%d", *key.TenantID)
 			tenant, err := s.store.Tenants().ByID(ctx, *key.TenantID)
-			if err != nil || tenant.Status == "suspended" {
+			if err != nil || tenant.Status == "suspended" || repository.TenantDeleting(tenant.Status) {
 				keyError(out, 403, "tenant_unavailable", "account unavailable")
 				return
 			}
@@ -187,7 +187,9 @@ func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 		if policy != nil {
 			scope = policy(r)
 		}
-		if scope == "" || admin != strings.HasPrefix(scope, "admin:") {
+		adminDiscovery := admin && scope == keyIdentityScope && slices.Contains(key.Scopes, apikeys.AdminWrite) &&
+			(r.URL.Path == "/mcp" || r.URL.Path == "/api/v1/account")
+		if !adminDiscovery && (scope == "" || admin != strings.HasPrefix(scope, "admin:")) {
 			keyError(out, 403, "key_not_permitted", "API keys cannot access this operation")
 			return
 		}

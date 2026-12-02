@@ -104,11 +104,11 @@ func trustedBackupDir(path string) error {
 	}
 }
 
-func backupRepositories(tenant, passwordFile string) []resticRepository {
+func backupRepositories(tenant, passwordFile string, createLocal bool) []resticRepository {
 	var repos []resticRepository
 	base := []string{"RESTIC_PASSWORD_FILE=" + passwordFile, "RESTIC_PASSWORD=", "RESTIC_PASSWORD_COMMAND=", "RESTIC_REPOSITORY_FILE="}
 	if root := os.Getenv("BACKUP_ROOT"); root != "" {
-		location, err := localBackupRepository(root, tenant)
+		location, err := localBackupRepository(root, tenant, createLocal)
 		repos = append(repos, resticRepository{target: "local", env: append(slices.Clone(base), "RESTIC_REPOSITORY="+location), setupErr: err})
 	}
 	if endpoint := os.Getenv("BACKUP_S3_ENDPOINT"); endpoint != "" {
@@ -118,13 +118,15 @@ func backupRepositories(tenant, passwordFile string) []resticRepository {
 	return repos
 }
 
-func localBackupRepository(root, tenant string) (string, error) {
+func localBackupRepository(root, tenant string, create bool) (string, error) {
 	if err := trustedBackupDir(root); err != nil {
-		return "", err
+		return "", fmt.Errorf("invalid backup root: %w", err)
 	}
 	path := filepath.Join(root, tenant)
-	if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
-		return "", err
+	if create {
+		if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
+			return "", err
+		}
 	}
 	if err := trustedBackupDir(path); err != nil {
 		return "", err
@@ -206,12 +208,60 @@ func (e *Executor) executeBackup(ctx context.Context, action, tenant string, raw
 	if err := os.WriteFile(passwordFile, []byte(in.RepositoryPassword+"\n"), 0600); err != nil {
 		return "", err
 	}
-	repos := backupRepositories(tenant, passwordFile)
+	repos := backupRepositories(tenant, passwordFile, action != ActionBackupPurge && action != ActionBackupDeletionInventory)
 	if len(repos) == 0 {
 		return "", fmt.Errorf("backup targets are disabled")
 	}
 	if action == ActionBackupRun {
 		return e.runBackup(ctx, tenant, tmp, in, repos)
+	}
+	if action == ActionBackupPurge || action == ActionBackupDeletionInventory {
+		listed := make(map[string][]string, len(repos))
+		for _, repo := range repos {
+			listed[repo.target] = []string{}
+			if repo.target == "local" && os.IsNotExist(repo.setupErr) {
+				// A credential can predate the first successful backup.
+				continue
+			}
+			if repo.setupErr != nil {
+				return "", repo.setupErr
+			}
+			// Repositories are isolated by the validated, signed tenant identity.
+			// Refuse mixed repositories and use explicit snapshot IDs.
+			out, err := e.restic(ctx, repo, "", nil, "snapshots")
+			if exited(err, 10) {
+				continue
+			}
+			if err != nil {
+				return "", err
+			}
+			var snapshots []backupSnapshot
+			if err := json.Unmarshal(out, &snapshots); err != nil {
+				return "", err
+			}
+			for _, snapshot := range snapshots {
+				if snapshot.Hostname != tenant || !backupHex.MatchString(snapshot.ID) {
+					return "", fmt.Errorf("repository contains a snapshot outside the tenant scope")
+				}
+				listed[repo.target] = append(listed[repo.target], snapshot.ID)
+			}
+			if action == ActionBackupDeletionInventory {
+				continue
+			}
+			for _, snapshot := range snapshots {
+				if _, err := e.restic(ctx, repo, "", nil, "forget", "--", snapshot.ID); err != nil {
+					return "", err
+				}
+			}
+			if _, err := e.restic(ctx, repo, "", nil, "prune"); err != nil {
+				return "", err
+			}
+		}
+		if action == ActionBackupDeletionInventory {
+			raw, err := json.Marshal(listed)
+			return string(raw), err
+		}
+		return "tenant snapshots purged", nil
 	}
 	if action == ActionBackupUsage {
 		var total int64

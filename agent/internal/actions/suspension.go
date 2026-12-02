@@ -87,7 +87,7 @@ func (e *Executor) writeSuspension(state suspensionState) error {
 	return atomicWrite(e.files, suspensionPath, body, 0600)
 }
 
-func (e *Executor) setSuspension(payload json.RawMessage) (output string, resultErr error) {
+func (e *Executor) setSuspension(payload json.RawMessage, deleting bool) (output string, resultErr error) {
 	var req suspensionInput
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
@@ -96,7 +96,7 @@ func (e *Executor) setSuspension(payload json.RawMessage) (output string, result
 	if err != nil {
 		return "", err
 	}
-	if req.JobID <= 0 || req.Suspended == nil {
+	if req.JobID <= 0 || req.Suspended == nil || (deleting && !*req.Suspended) {
 		return "", fmt.Errorf("invalid suspension request")
 	}
 	for _, domain := range req.Domains {
@@ -135,7 +135,17 @@ func (e *Executor) setSuspension(payload json.RawMessage) (output string, result
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if err := e.requireAccount(ctx, req.AccountInput); err != nil {
+	accountExists := true
+	if deleting {
+		home, err := e.trustedTenantPath(req.Tenant)
+		if err != nil {
+			return "", err
+		}
+		accountExists, err = e.account(ctx, req.AccountInput, home)
+		if err != nil {
+			return "", err
+		}
+	} else if err := e.requireAccount(ctx, req.AccountInput); err != nil {
 		return "", err
 	}
 	if err := ensureClientDir(e.files); err != nil {
@@ -146,7 +156,7 @@ func (e *Executor) setSuspension(payload json.RawMessage) (output string, result
 		state.Complete = true
 		return "tenant services already active", e.writeSuspension(state)
 	}
-	if *req.Suspended && !state.Blocked && !containerMode() {
+	if *req.Suspended && accountExists && !state.Blocked && !containerMode() {
 		raw, err := e.host.run(ctx, "", nil, nil, "getent", "--", "shadow", req.Tenant)
 		if err != nil {
 			return "", err
@@ -173,7 +183,10 @@ func (e *Executor) setSuspension(payload json.RawMessage) (output string, result
 	}
 	ids, dockerErr := e.tenantContainers(ctx, req.Tenant)
 	if *req.Suspended {
-		unixErr := e.lockTenantUnix(ctx, req.Tenant, uid)
+		var unixErr error
+		if accountExists {
+			unixErr = e.lockTenantUnix(ctx, req.Tenant, uid)
+		}
 		if dockerErr == nil {
 			dockerErr = e.applyContainerSuspension(ctx, ids, true, &state)
 		}

@@ -164,6 +164,9 @@ func TestV1RouteScopeAndTenantMatrix(t *testing.T) {
 		"POST /backups/restores":                     fmt.Sprintf(`{"kind":"postgres","resource_id":"99999","target":"s3","snapshot":%q,"mode":"export"}`, strings.Repeat("a", 64)),
 	}
 	for _, route := range s.v1Routes() {
+		if route.object == "tenant_deletion" {
+			continue
+		} // Covered by the administrator credential matrix.
 		name := route.method + " " + route.path
 		t.Run(name, func(t *testing.T) {
 			path := pathFor(route, false)
@@ -366,7 +369,7 @@ func TestV1OpenAPIMatchesRouter(t *testing.T) {
 		Paths   map[string]map[string]struct {
 			Description     string
 			Scope           string `json:"x-required-scope"`
-			CustomerKeyOnly bool   `json:"x-customer-key-only"`
+			CustomerKeyOnly bool   `json:"x-key-metadata"`
 			Responses       map[string]json.RawMessage
 			Parameters      []struct {
 				Name, In string

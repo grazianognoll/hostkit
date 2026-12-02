@@ -193,7 +193,15 @@ func (s *Server) serveV1(w http.ResponseWriter, r *http.Request, route v1Route) 
 		return
 	}
 	p := principalFromContext(r.Context())
-	tenantID := *p.User.TenantID
+	if route.object == "tenant_deletion" {
+		route.handler(w, r)
+		return
+	}
+	// Administrator account discovery returns key metadata only.
+	var tenantID int64
+	if p.User.TenantID != nil {
+		tenantID = *p.User.TenantID
+	}
 	legacy := r.Clone(r.Context())
 	page, ok := s.v1ParsePage(w, r, route, tenantID)
 	if !ok {

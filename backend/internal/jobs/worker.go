@@ -26,6 +26,10 @@ import (
 const agentCallTimeout = 3 * time.Minute
 
 type Worker struct {
+	deletionCooldown    time.Duration
+	deletionBilling     SubscriptionCanceler
+	deletionAtPeriodEnd bool
+
 	recreation         RecreationConfig
 	recreationNotifier *alerting.Notifier
 	store              repository.Store
@@ -68,6 +72,10 @@ func (w *Worker) Start(ctx context.Context, interval time.Duration) {
 	w.loop(ctx, interval, w.ProcessOnce)
 }
 
+func (w *Worker) StartTenantDeletion(ctx context.Context, interval time.Duration) {
+	w.loop(ctx, interval, w.ProcessTenantDeletionOnce)
+}
+
 func (w *Worker) StartCPanelImports(ctx context.Context, interval time.Duration) {
 	w.loop(ctx, interval, w.ProcessCPanelImportOnce)
 }
@@ -95,6 +103,10 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 	return w.processNext(ctx, w.store.Jobs().ClaimNextPending)
 }
 
+func (w *Worker) ProcessTenantDeletionOnce(ctx context.Context) error {
+	return w.processNext(ctx, w.store.Jobs().ClaimTenantDeletion)
+}
+
 func (w *Worker) ProcessCPanelImportOnce(ctx context.Context) error {
 	return w.processNext(ctx, w.store.Jobs().ClaimCPanelImport)
 }
@@ -110,6 +122,12 @@ func (w *Worker) processNext(ctx context.Context, claim func(context.Context) (r
 	}
 	ctx, stop := w.heartbeat(ctx, job)
 	defer stop()
+	if job.Type == repository.TenantBackupExpiryJob {
+		return w.expireTenantBackups(ctx, job)
+	}
+	if job.Type == repository.TenantDeletionJob {
+		return w.deleteTenant(ctx, job)
+	}
 	var payload JobPayload
 	if err := json.Unmarshal([]byte(job.Payload), &payload); err != nil {
 		return w.finish(ctx, job, repository.JobFailed, "invalid job payload")

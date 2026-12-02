@@ -194,3 +194,7 @@ func (s *Store) Deployments() repository.DeploymentRepository {
 func (s *Store) CPanelSources() repository.CPanelSources {
 	return repository.SQLCPanelSources{DB: s.db}
 }
+
+func (s *Store) Deletions() repository.DeletionRepository {
+	return repository.SQLDeletion{DB: s.db, Postgres: false}
+}

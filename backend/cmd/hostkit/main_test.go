@@ -169,3 +169,30 @@ func TestPrivateFileRejectsSymlinks(t *testing.T) {
 		t.Fatal("symlink was accepted")
 	}
 }
+
+func TestTenantDeleteRequiresExactNameOption(t *testing.T) {
+	for _, tc := range []struct {
+		args       []string
+		path, body string
+	}{
+		{[]string{"--confirm", "Example Studio"}, "/api/v1/admin/tenants/deletion", `{"confirm":true,"name":"Example Studio"}`},
+		{[]string{"123", "--confirm", "Example Studio", "--purge-backups"}, "/api/v1/admin/tenants/123/deletion", `{"backups":"purge","confirm":true,"name":"Example Studio"}`},
+		{[]string{"123"}, "", ""},
+		{[]string{"../123", "--confirm", "Example Studio"}, "", ""},
+	} {
+		cmd, args, options, err := parse(append([]string{"tenants", "delete"}, tc.args...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		op, err := cmd.operation(args, options, nil)
+		if tc.path == "" {
+			if err == nil {
+				t.Fatalf("accepted %v", tc.args)
+			}
+			continue
+		}
+		if err != nil || op.method != "POST" || op.path != tc.path || string(op.body) != tc.body {
+			t.Fatalf("%v produced %s %s %s: %v", tc.args, op.method, op.path, op.body, err)
+		}
+	}
+}

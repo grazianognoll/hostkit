@@ -48,3 +48,7 @@ Human mode shows tables or log text. Pass `--json` for compact API envelopes on 
 | 6 | The job was still running when the wait ended |
 
 Use `hostkit --help` for flags. Enable completion with `source <(hostkit completion bash)` in Bash or `source <(hostkit completion zsh)` in Zsh. [Customer API](API-V1.md)
+
+### Customer deletion
+
+Use an administrator key with `admin:write`. Run `hostkit tenants preview TENANT_ID` to review the inventory or check progress. Run `hostkit tenants delete TENANT_ID --confirm NAME` with the exact customer name. The ID is optional when selecting by exact name. Use the ID to pin a previously reviewed customer on retry. Backups are kept for the retention window by default. Add `--purge-backups` to forget and prune them during deletion. Retry with the same name and backup choice after resolving a failed step. [Customer deletion](TENANT-DELETION.md)

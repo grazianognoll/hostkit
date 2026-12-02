@@ -7,6 +7,7 @@
 - [x] Session auth, Argon2id, admin MFA, tenant identity and HMAC-signed agent actions.
 - [x] Tenant and administrator API keys with scoped authentication, session-only management, limits, and audit attribution.
 - [x] Tenant provisioning and suspension, SFTP policy, site runtimes and routing, disk quotas and per-tenant aggregate container limits.
+- [x] Administrator customer deletion with preview, checkpoints, backup retention or purge, and audited tombstones. [Customer deletion](docs/TENANT-DELETION.md)
 - [x] Managed MySQL and PostgreSQL, quota enforcement, and opt-in remote MySQL.
 - [x] Mailcow and Docker Mailserver lifecycle, managed aliases and manual or Cloudflare DNS.
 - [x] Control-plane follow-ups for tenant webhooks, credential revocation, impersonation, MFA rate limits, DNS ownership expiry and Mailcow deletion.
@@ -21,6 +22,8 @@
 - [x] Opt-in and on-demand recreation of missing managed resources with throttling, alerts, auditing and password resets.
 
 ## Operator acceptance
+
+- [ ] Exercise customer deletion with a disposable tenant on the Linux deployment, including the configured DNS, mail, billing, and backup providers.
 
 - Verify the cPanel workflow on a real WHM and UAPI source, including restricted SSH authorization and revocation, Debian or Ubuntu staging mounts, and a live test Cloudflare cutover and rollback.
 

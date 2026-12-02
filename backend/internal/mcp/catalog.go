@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,6 +61,8 @@ type Tool struct {
 	method, path, scope                             string
 	parameters                                      []parameter
 	async, destructive, apiDestructive, idempotency bool
+
+	bodyConfirm bool
 }
 
 type Catalog struct {
@@ -150,6 +153,7 @@ func ParseCatalog(document []byte) (*Catalog, error) {
 					properties[field] = property
 				}
 				input.Required = append(input.Required, body.Required...)
+				tool.bodyConfirm = slices.Contains(body.Required, "confirm")
 			} else if len(op.RequestBody.Content) > 0 {
 				return nil, errors.New("API operation requires an explicit MCP exclusion")
 			}
@@ -171,7 +175,7 @@ func ParseCatalog(document []byte) (*Catalog, error) {
 					input.Required = append(input.Required, p.Name)
 				}
 			}
-			if tool.destructive {
+			if tool.destructive && !tool.bodyConfirm {
 				properties["confirm"] = &schema{Type: "boolean", Const: true, Description: "Confirm after reviewing the effect of this operation."}
 				input.Required = append(input.Required, "confirm")
 			}
@@ -307,10 +311,12 @@ func (t Tool) request(arguments json.RawMessage) (string, []byte, string) {
 		delete(args, "wait_seconds")
 	}
 	if t.destructive {
-		if t.apiDestructive {
+		if t.apiDestructive && !t.bodyConfirm {
 			query.Set("confirm", "true")
 		}
-		delete(args, "confirm")
+		if !t.bodyConfirm {
+			delete(args, "confirm")
+		}
 	}
 	if len(query) > 0 {
 		path += "?" + query.Encode()

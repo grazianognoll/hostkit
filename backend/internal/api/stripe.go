@@ -128,6 +128,9 @@ func (s *Server) startStripeCheckout(ctx context.Context, user repository.User, 
 	var key string
 	// Commit the reservation before creating Stripe resources so retries reuse the same key.
 	err := s.store.WithDatabaseTransaction(ctx, id, func(ctx context.Context) error {
+		if err := s.requireTenantMutation(ctx, id); err != nil {
+			return mailRequestError{http.StatusConflict, "customer deletion is in progress"}
+		}
 		state, err := store.StripeState(ctx, id)
 		if err != nil {
 			return err
@@ -170,6 +173,9 @@ func (s *Server) startStripeCheckout(ctx context.Context, user repository.User, 
 	}
 	var destination string
 	err = s.store.WithDatabaseTransaction(ctx, id, func(ctx context.Context) error {
+		if err := s.requireTenantMutation(ctx, id); err != nil {
+			return mailRequestError{http.StatusConflict, "customer deletion is in progress"}
+		}
 		state, err := store.StripeState(ctx, id)
 		if err != nil {
 			return err
@@ -350,6 +356,12 @@ func (s *Server) processStripeEvent(ctx context.Context, event stripe.Event) err
 	}
 	return s.store.Plans().WithCatalogTransaction(ctx, func(ctx context.Context) error {
 		return s.store.WithDatabaseTransaction(ctx, id, func(ctx context.Context) error {
+			if err := s.requireTenantMutation(ctx, id); err != nil {
+				if errors.Is(err, repository.ErrTenantDeletionConflict) {
+					return nil
+				}
+				return err
+			}
 			now := time.Now()
 			fresh, err := store.ClaimStripeEvent(ctx, event.ID, now.Unix())
 			if err != nil || !fresh {

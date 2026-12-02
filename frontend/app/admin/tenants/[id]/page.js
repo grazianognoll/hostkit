@@ -6,6 +6,7 @@ import Link from "next/link";
 import { AppShell } from "../../../../components/layout/app-shell";
 import { AdminSection, Resource, useOperation } from "../../../../components/admin-operations";
 import { AdminLink } from "../../../../components/admin-fields";
+import { AdminTenantDeletion } from "../../../../components/admin-tenant-deletion";
 import { AdminTenantPlan } from "../../../../components/admin-tenant-plan";
 import { AdminBackupPanel } from "../../../../components/admin-backups";
 import { AdminFeatures } from "../../../../components/admin-features";
@@ -57,7 +58,7 @@ function TenantDetail({ id }) {
         const identity = tenantIdentity(details);
         const user = provisionedUser(audit.data?.audit_logs ?? [], identity.id);
         return <Tabs label="Tenant details" tabs={[
-          { label: "Overview", content: <Overview tenant={details} user={user} busy={busy} onQueued={setJob} /> },
+          { label: "Overview", content: <div className="admin-stack"><Overview tenant={details} user={user} busy={busy} onQueued={setJob} /><AdminTenantDeletion base={base} status={identity.status} onChange={tenant.refresh} /></div> },
           { label: "Plan & limits", content: <AdminTenantPlan tenant={id} plans={plans} /> },
           { label: "Features", content: <AdminFeatures tenant={id} /> },
           { label: "Backups", content: showBackups ? <AdminBackupPanel tenant={id} /> :
@@ -109,7 +110,7 @@ function Overview({ tenant, user, busy, onQueued }) {
     <div className="ui-actions">
       {action && <Button variant={suspend ? "danger" : "primary"} onClick={change} loading={statusMutation.loading}
         disabled={busy || impersonation.loading} disabledReason="Wait for the current tenant operation to finish.">{action}</Button>}
-      <Button variant="secondary" onClick={viewAsTenant} loading={impersonation.loading} disabled={!user || operation.busy}
+      <Button variant="secondary" onClick={viewAsTenant} loading={impersonation.loading} disabled={!user || !action || operation.busy}
         disabledReason={!user ? "The tenant audit log must identify the provisioned client account." : "Wait for the current request."}>View as tenant</Button>
     </div>
     <Disclosure summary="Account security guidance">
