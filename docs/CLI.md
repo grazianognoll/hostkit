@@ -99,11 +99,12 @@ Use a customer key with `read` for retrieval and `notifications:write` for updat
 ```sh
 hostkit wordpress install 42 "My blog" site-admin operator@example.com --locale fr_FR --yes
 hostkit wordpress status 42
+hostkit wordpress versions 42
 hostkit wordpress password 42 --yes
 hostkit wordpress resume 42 --yes
 ```
 
-Pass `--confirm-overwrite` when intentionally replacing a non-empty webroot. Use `password` only when ready to save the credential, since it consumes the saved result. [WordPress setup and recovery](WORDPRESS.md)
+The `versions` command reports available core, plugin, and theme updates from WordPress.org. Pass `--confirm-overwrite` when intentionally replacing a non-empty webroot. Use `password` only when ready to save the credential, since it consumes the saved result. [WordPress setup and recovery](WORDPRESS.md)
 
 ## Stripe billing
 

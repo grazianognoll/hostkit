@@ -41,6 +41,7 @@ var commands = []command{
 	{"deploy", "POST", "/sites/{1}/deploy", "", "git ref tar wait", false},
 	{"logs", "GET", "/sites/{1}/logs", "", "f deployment tail stream since until grep", false},
 	{"wordpress install", "POST", "/sites/{1}/wordpress", "title admin_user admin_email", "locale confirm-overwrite wait", true},
+	{"wordpress versions", "GET", "/sites/{1}/wordpress-versions", "", "", false},
 	{"wordpress status", "GET", "/sites/{1}/wordpress", "", "", false},
 	{"wordpress resume", "POST", "/sites/{1}/wordpress-resume", "", "wait", true},
 	{"wordpress password", "POST", "/sites/{1}/wordpress-password", "", "", true},

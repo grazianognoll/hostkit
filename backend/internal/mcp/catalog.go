@@ -103,6 +103,7 @@ var toolNames = map[string]string{
 	"patch_cron_id":                        "update_cron_job",
 	"delete_cron_id":                       "delete_cron_job",
 	"post_cron_id_run":                     "run_cron_job",
+	"get_sites_id_wordpress_versions":      "get_wordpress_versions",
 	"get_sites_id_wordpress":               "get_wordpress_status",
 	"post_sites_id_wordpress_resume":       "resume_wordpress_install",
 	"post_sites_id_wordpress":              "install_wordpress",

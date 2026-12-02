@@ -67,7 +67,7 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 	}
 
 	lock := &e.operations[crc32.ChecksumIEEE([]byte(tenant))%uint32(len(e.operations))]
-	if action == ActionCronRun || action == ActionSiteStatus || action == ActionSiteLogs || action == ActionSiteFiles || action == ActionBackupList || action == ActionBackupUsage {
+	if action == ActionCronRun || action == ActionSiteStatus || action == ActionSiteLogs || action == ActionSiteFiles || action == ActionBackupList || action == ActionBackupUsage || action == ActionWordPressCoreVersion {
 		if !lock.TryLock() {
 			return "", fmt.Errorf("tenant operation in progress")
 		}
@@ -178,7 +178,7 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		if action == ActionSiteFiles {
 			return scoped.siteFiles(ctx, tenant, payload)
 		}
-		if action == ActionWordPressInstall || action == ActionWordPressPreflight {
+		if action == ActionWordPressInstall || action == ActionWordPressPreflight || action == ActionWordPressCoreVersion {
 			return scoped.installWordPress(ctx, action, payload)
 		}
 		if action == ActionCronRun {

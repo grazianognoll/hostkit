@@ -45,7 +45,8 @@ type siteService struct {
 	composeService `yaml:",inline"`
 	Restart        string            `yaml:"restart"`
 	Entrypoint     []string          `yaml:"entrypoint"`
-	Networks       []string          `yaml:"networks"`
+	Networks       []string          `yaml:"networks,omitempty"`
+	NetworkMode    string            `yaml:"network_mode,omitempty"`
 	Volumes        []siteBind        `yaml:"volumes"`
 	Labels         map[string]string `yaml:"labels,omitempty"`
 	DependsOn      []string          `yaml:"depends_on,omitempty"`

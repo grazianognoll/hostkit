@@ -121,7 +121,7 @@ Use `get_notification_preferences` with `read` and `update_notification_preferen
 
 The shared HTTP and stdio catalog includes `list_cron_jobs`, `get_cron_job`, `create_cron_job`, `update_cron_job`, `delete_cron_job` and `run_cron_job`. Run and delete require explicit MCP confirmation. A successful run request queues execution. Use `get_cron_job` to check the latest status and output. [Cron jobs](CRON.md)
 
-Use `get_wordpress_status` to read the site installation. `install_wordpress` requires `confirm: true`, a title, an administrator username and email, and optionally a locale. Set `confirm_overwrite: true` only if the user authorized replacing existing release 0 files. Use `resume_wordpress_install` with `confirm: true` after resolving an interrupted install. Retrieve the one-time password through the panel, API, or CLI. [WordPress setup and recovery](WORDPRESS.md)
+Use `get_wordpress_status` for installation progress and `get_wordpress_versions` to check the current core version, available core update, and plugin and theme update counts. `install_wordpress` requires `confirm: true`, a title, an administrator username and email, and optionally a locale. Set `confirm_overwrite: true` only if the user authorized replacing existing release 0 files. Use `resume_wordpress_install` with `confirm: true` after resolving an interrupted install. Retrieve the one-time password through the panel, API, or CLI. [WordPress setup and recovery](WORDPRESS.md)
 
 ## Stripe billing tools
 

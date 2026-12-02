@@ -106,6 +106,43 @@ func (e *Executor) installWordPress(ctx context.Context, action string, payload 
 	if target, err := e.files.Readlink(filepath.Join(base, "current")); err == nil && target != "public" || err != nil && !os.IsNotExist(err) {
 		return "", errors.New("WordPress requires active release zero")
 	}
+	if action == ActionWordPressCoreVersion {
+		if !manifest.WordPress {
+			return "", errors.New("WordPress site has no managed runtime")
+		}
+		if err := validateHostname(req.Hostname); err != nil {
+			return "", err
+		}
+		if _, err := checkedSitePublic(e.files, req.SiteID, 0); err != nil {
+			return "", err
+		}
+		var output wordpressVersionOutput
+		err := e.withWordPressCLI(ctx, req, home, public, site, manifest, false, func(run wordpressCLI) error {
+			return run(10*time.Second, nil, &output, "core", "version")
+		})
+		if err != nil {
+			return "", err
+		}
+		version := strings.TrimSpace(output.String())
+		if !wordpress.ValidVersion(version) {
+			return "", errors.New("invalid installed WordPress version")
+		}
+		type coreResult struct {
+			available string
+			err       error
+		}
+		core := make(chan coreResult, 1)
+		go func() {
+			available, err := wordpress.AvailableVersion(ctx, version, os.Getenv("HOSTKIT_GIT_DENY_CIDRS"))
+			core <- coreResult{available, err}
+		}()
+		status := wordpress.CoreStatus{InstalledVersion: version}
+		status.ExtensionCheckFailed = e.wordpressExtensionCounts(ctx, req, home, public, site, manifest, &status) != nil
+		result := <-core
+		status.AvailableVersion, status.CheckFailed = result.available, result.err != nil
+		body, marshalErr := json.Marshal(status)
+		return string(body), marshalErr
+	}
 	checkEmpty := func() (bool, error) {
 		if _, err := checkedSitePublic(e.files, req.SiteID, 0); err != nil {
 			return false, err
@@ -252,6 +289,54 @@ func (e *Executor) stageWordPress(ctx context.Context, req wordpressInstallInput
 }
 
 func (e *Executor) runWordPress(ctx context.Context, req wordpressInstallInput, home, app string, site siteDeployment, manifest siteManifest) error {
+	return e.withWordPressCLI(ctx, req, home, app, site, manifest, true, func(run wordpressCLI) error {
+		locale := req.Locale
+		if locale == "" {
+			locale = "en_US"
+		}
+
+		if err := run(40*time.Second, strings.NewReader(req.AdminPassword+"\n"), io.Discard, "core", "install",
+			"--title="+req.Title, "--admin_user="+req.AdminUser, "--admin_email="+req.AdminEmail,
+			"--locale="+locale, "--skip-email", "--prompt=admin_password"); err != nil {
+			return errors.New("WordPress CLI install did not complete")
+		}
+		// A crash after MySQL committed may leave the site already installed on
+		// retry. Verify that the intended credentials actually work in either case.
+		credentials, err := json.Marshal([2]string{req.AdminUser, req.AdminPassword})
+		if err != nil {
+			return err
+		}
+		const verify = `[$name,$password]=json_decode(stream_get_contents(STDIN),true);
+$user=get_user_by('login',$name);
+exit($user && user_can($user,'manage_options') && wp_check_password($password,$user->user_pass,$user->ID) ? 0 : 1);`
+		if err := run(15*time.Second, strings.NewReader(string(credentials)), io.Discard, "eval", verify); err != nil {
+			return errors.New("WordPress CLI could not verify administrator credentials")
+		}
+		return nil
+	})
+}
+
+type wordpressVersionOutput struct {
+	data []byte
+}
+
+func (w *wordpressVersionOutput) Write(p []byte) (int, error) {
+	if len(p) > 64-len(w.data) {
+		return 0, errors.New("WordPress version output exceeded limit")
+	}
+	w.data = append(w.data, p...)
+	return len(p), nil
+}
+
+func (w *wordpressVersionOutput) String() string { return string(w.data) }
+
+type wordpressCLI func(time.Duration, io.Reader, io.Writer, ...string) error
+
+func (e *Executor) withWordPressCLI(ctx context.Context, req wordpressInstallInput, home, app string, site siteDeployment, manifest siteManifest, writable bool, use func(wordpressCLI) error) error {
+	return e.runWordPressCLI(ctx, req, home, app, site, manifest, writable, nil, use)
+}
+
+func (e *Executor) runWordPressCLI(ctx context.Context, req wordpressInstallInput, home, app string, site siteDeployment, manifest siteManifest, writable bool, metadata *siteBind, use func(wordpressCLI) error) error {
 	if err := e.checkComposeProject(ctx, composeProject(req.Tenant), home); err != nil {
 		return err
 	}
@@ -267,17 +352,12 @@ func (e *Executor) runWordPress(ctx context.Context, req wordpressInstallInput, 
 		source.Image != extendedPHPImage(site.Version) {
 		return errors.New("WordPress requires a deployed extended PHP image")
 	}
-	network := prefix + "db"
-	networkConfig := manifest.Networks[network]
-	if networkConfig.Name != siteNetworkName(req.Tenant, req.SiteID, "db") || !networkConfig.External {
-		return errors.New("invalid WordPress database network")
-	}
-	bridge, err := e.inspectSiteBridge(ctx, networkConfig.Name, true)
-	if err != nil || bridge.ID == "" {
-		return errors.New("WordPress database network unavailable")
+	serviceName, path := wordpressService, ".hostkit/wordpress-run.yml"
+	if !writable {
+		serviceName, path = "hostkit-wordpress-version", ".hostkit/wordpress-version.yml"
 	}
 	cleanup := func(ctx context.Context) error {
-		old, err := e.cronContainer(ctx, home, req.Tenant, wordpressService, true)
+		old, err := e.cronContainer(ctx, home, req.Tenant, serviceName, true)
 		if err != nil || old.ID == "" {
 			return err
 		}
@@ -291,52 +371,79 @@ func (e *Executor) runWordPress(ctx context.Context, req wordpressInstallInput, 
 	if err != nil {
 		return err
 	}
-	// Reuse the PHP container's allocation for the installer. The nginx
-	// container remains up while its previous webroot is being replaced.
-	fpm := append(siteComposeArgs(req.Tenant, home, req.SiteID), "stop", "--", prefix+"fpm")
-	if _, err := e.host.run(ctx, home, nil, nil, "docker", fpm...); err != nil {
-		return err
+	webroot := readOnlySiteBind(app, siteWebRoot)
+	loopImage := e.tenantHasLoopImage(req.Tenant)
+	if loopImage {
+		webroot.Bind.Propagation = "rslave"
+	}
+	if !writable {
+		share.cpu = min(share.cpu, 0.25)
+		share.memory = min(share.memory, 64)
+		share.pids = min(share.pids, 16)
+	}
+	service := siteService{
+		composeService: limitedService(container.Image, uid, share.cpu, share.memory, share.pids),
+		Restart:        "no", Init: true,
+		Labels:      map[string]string{"traefik.enable": "false"},
+		Volumes:     []siteBind{webroot},
+		Environment: map[string]string{"HOME": "/tmp", "WP_CLI_CONFIG_PATH": "/dev/null", "PHP_INI_SCAN_DIR": ""},
+	}
+	var networks map[string]siteNetwork
+	if writable || metadata != nil {
+		network := prefix + "db"
+		networkConfig := manifest.Networks[network]
+		if networkConfig.Name != siteNetworkName(req.Tenant, req.SiteID, "db") || !networkConfig.External {
+			return errors.New("invalid WordPress database network")
+		}
+		bridge, err := e.inspectSiteBridge(ctx, networkConfig.Name, true)
+		if err != nil || bridge.ID == "" {
+			return errors.New("WordPress database network unavailable")
+		}
+		networks = map[string]siteNetwork{network: networkConfig}
+		service.Networks = []string{network}
+	}
+	if metadata != nil {
+		service.Volumes = append(service.Volumes, *metadata)
+	}
+	if writable {
+		uploads := readOnlySiteBind(wordpressUploadsPath(req.SiteID), wordpressUploadsTarget)
+		uploads.ReadOnly = false
+		if loopImage {
+			uploads.Bind.Propagation = "rslave"
+		}
+		service.Volumes = append(service.Volumes, uploads)
+		fpm := append(siteComposeArgs(req.Tenant, home, req.SiteID), "stop", "--", prefix+"fpm")
+		if _, err := e.host.run(ctx, home, nil, nil, "docker", fpm...); err != nil {
+			return err
+		}
+	} else if metadata == nil {
+		service.NetworkMode = "none"
 	}
 	defer func() {
 		recoverCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
 		defer done()
-		if cleanup(recoverCtx) == nil {
+		if cleanup(recoverCtx) == nil && writable {
 			args := append(siteComposeArgs(req.Tenant, home, req.SiteID), "start", "--", prefix+"fpm")
 			_, _ = e.host.run(recoverCtx, home, nil, nil, "docker", args...)
 		}
 	}()
 
-	locale := req.Locale
-	if locale == "" {
-		locale = "en_US"
-	}
-	uploads := readOnlySiteBind(wordpressUploadsPath(req.SiteID), wordpressUploadsTarget)
-	uploads.ReadOnly = false
-	webroot := readOnlySiteBind(app, siteWebRoot)
-	if e.tenantHasLoopImage(req.Tenant) {
-		webroot.Bind.Propagation = "rslave"
-		uploads.Bind.Propagation = "rslave"
-	}
-	service := siteService{
-		composeService: limitedService(container.Image, uid, share.cpu, share.memory, share.pids),
-		Restart:        "no", Init: true,
-		Labels:   map[string]string{"traefik.enable": "false"},
-		Networks: []string{network}, Volumes: []siteBind{webroot, uploads},
-		Environment: map[string]string{"HOME": "/tmp", "WP_CLI_CONFIG_PATH": "/dev/null", "PHP_INI_SCAN_DIR": ""},
-	}
 	service.Logging = composeLogging{Driver: "none"}
-	path := ".hostkit/wordpress-run.yml"
 	defer e.files.Remove(path)
-	run := func(timeout time.Duration, input io.Reader, args ...string) error {
-		service.Entrypoint = append([]string{"php", "-d", "extension=mysqli", "/usr/local/lib/wp-cli.phar",
+	run := func(timeout time.Duration, input io.Reader, output io.Writer, args ...string) error {
+		service.Entrypoint = []string{"php", "-d", "extension=mysqli", "/usr/local/lib/wp-cli.phar",
 			"--path=" + siteWebRoot, "--skip-plugins", "--skip-themes", "--skip-packages",
-			"--url=https://" + req.Hostname}, args...)
+			"--url=https://" + req.Hostname}
+		if metadata != nil {
+			service.Entrypoint = append(service.Entrypoint, "--require=/run/hostkit/metadata.php")
+		}
+		service.Entrypoint = append(service.Entrypoint, args...)
 		for i, arg := range service.Entrypoint {
 			// Compose interpolates dollars in YAML strings before Docker sees argv.
 			service.Entrypoint[i] = strings.ReplaceAll(arg, "$", "$$")
 		}
-		body, err := yaml.Marshal(siteManifest{Services: map[string]siteService{wordpressService: service},
-			Networks: map[string]siteNetwork{network: networkConfig}})
+		body, err := yaml.Marshal(siteManifest{Services: map[string]siteService{serviceName: service},
+			Networks: networks})
 		if err != nil {
 			return err
 		}
@@ -345,30 +452,12 @@ func (e *Executor) runWordPress(ctx context.Context, req wordpressInstallInput, 
 		}
 		call, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		// WP-CLI's prompt can echo input. Discard the attached streams and
-		// use Docker's none log driver so credentials are never recorded.
-		return e.host.runStream(call, input, io.Discard, "docker", "compose",
+		// The install caller discards stdout because WP-CLI can echo prompts.
+		return e.host.runStream(call, input, output, "docker", "compose",
 			"--project-name", composeProject(req.Tenant), "--env-file", os.DevNull, "--project-directory", home,
-			"-f", filepath.Join(home, path), "run", "--rm", "--no-deps", "--pull", "never", "-T", "--", wordpressService)
+			"-f", filepath.Join(home, path), "run", "--rm", "--no-deps", "--pull", "never", "-T", "--", serviceName)
 	}
-	if err := run(40*time.Second, strings.NewReader(req.AdminPassword+"\n"), "core", "install",
-		"--title="+req.Title, "--admin_user="+req.AdminUser, "--admin_email="+req.AdminEmail,
-		"--locale="+locale, "--skip-email", "--prompt=admin_password"); err != nil {
-		return errors.New("WordPress CLI install did not complete")
-	}
-	// A crash after MySQL committed may leave the site already installed on
-	// retry. Verify that the intended credentials actually work in either case.
-	credentials, err := json.Marshal([2]string{req.AdminUser, req.AdminPassword})
-	if err != nil {
-		return err
-	}
-	const verify = `[$name,$password]=json_decode(stream_get_contents(STDIN),true);
-$user=get_user_by('login',$name);
-exit($user && user_can($user,'manage_options') && wp_check_password($password,$user->user_pass,$user->ID) ? 0 : 1);`
-	if err := run(15*time.Second, strings.NewReader(string(credentials)), "eval", verify); err != nil {
-		return errors.New("WordPress CLI could not verify administrator credentials")
-	}
-	return nil
+	return use(run)
 }
 
 func (e *Executor) prepareWordPressUploads(siteID, uid int64) error {

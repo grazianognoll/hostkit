@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect } from "@playwright/test";
 import { test } from "./mock-api.mjs";
 
@@ -17,6 +18,12 @@ test("installs WordPress with explicit replacement and claims the password once"
   await dialog.getByRole("button", { name: "Replace and install" }).click();
   await expect(page.getByRole("progressbar", { name: "WordPress installation progress" })).toBeVisible();
   await expect(page.getByText("WordPress 7.1.5 is installed.", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Check for updates" }).click();
+  await expect(page.getByText("WordPress 7.1.6 is installed.", { exact: false })).toBeVisible();
+  await expect(page.getByText("WordPress 7.2 is available.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Plugin updates available: 2")).toBeVisible();
+  await expect(page.getByText("Theme updates available: 0")).toBeVisible();
+  expect((await new AxeBuilder({ page }).include('[role="tabpanel"]').analyze()).violations).toEqual([]);
   await page.getByRole("button", { name: "Show administrator password" }).click();
   await expect(page.getByText("fixture-wordpress-admin-secret", { exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "PHP", exact: true }).click();
