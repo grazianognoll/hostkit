@@ -44,6 +44,7 @@
 - Stripe metered billing and HostKit-generated invoices. Customers can access Stripe invoices through the Customer Portal.
 - An automated database rename or swap after a staged restore, and a general managed database credential-rotation workflow.
 - Automatic recovery of quota-blocked databases and remaining unmanaged drift, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
-- Tenant team roles, browser file management, searchable archival access logs, one-click installs, staging workflows. [Release deployment status](docs/DEPLOYS.md)
+- Tenant team roles, searchable archival access logs, one-click WordPress installation and updates, and staging workflows. [WordPress status](docs/WORDPRESS.md)
+- Streamed file transfers, recursive file operations, ZIP creation and ZIP or tar.gz extraction. [File manager](docs/FILES.md)
 
 - Git deployments in container host mode, internet-enabled package builds, remote artifact URLs, and raw masked build process logs. The systemd Git path, repository-bound credentials, push webhooks, and panel deployment controls are implemented. Production Git and webhook acceptance still requires a quota-enabled Linux test host. [Deployment limits](docs/DEPLOYS.md)

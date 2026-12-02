@@ -117,6 +117,15 @@ func v1Operation(route v1Route) v1Schema {
 			properties[name] = v1FieldSchema(kind)
 		}
 	}
+	if route.path == siteFilesPath {
+		properties["entries"] = v1Schema{"type": "array", "items": v1Schema{
+			"type": "object", "required": []string{"name", "directory", "size"}, "properties": v1Schema{
+				"name": v1StringSchema(), "directory": v1FieldSchema("boolean"), "size": v1FieldSchema("integer"),
+			},
+		}}
+		properties["truncated"] = v1FieldSchema("boolean")
+		properties["data"] = v1Schema{"type": "string", "contentEncoding": "base64"}
+	}
 	envelope := v1Schema{"type": "object", "required": required, "properties": envelopeProps}
 	responses := v1Schema{"200": v1JSONResponse("Successful request.", envelope), "default": v1JSONResponse("Error with a stable machine code.", v1Ref("ErrorEnvelope"))}
 	slug := strings.NewReplacer("/", "_", "-", "_", "{", "", "}", "").Replace(strings.Trim(route.path, "/"))
@@ -156,7 +165,7 @@ func v1Operation(route v1Route) v1Schema {
 	}
 	if route.method == PUT && route.path == "/sites/{id}/deploy-webhook" {
 		properties["secret"] = v1StringSchema()
-	} else {
+	} else if route.path != siteFilesPath {
 		params = append(params, v1Param("Idempotency-Key", "header", false, v1Schema{"type": "string", "pattern": v1IdempotencyKey.String()}, "Replay an identical mutation for 24 hours."))
 	}
 	if route.object != "cron_job" {
@@ -182,7 +191,11 @@ func v1Operation(route v1Route) v1Schema {
 		case "privilege":
 			schema["enum"] = []string{"ALL", "SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "DROP", "ALTER"}
 		case "mode":
-			schema["enum"] = []string{"export", "replace", "import"}
+			if route.path == siteFilesPath {
+				schema["enum"] = []string{"0600", "0640", "0644", "0700", "0750", "0755"}
+			} else {
+				schema["enum"] = []string{"export", "replace", "import"}
+			}
 		case "target":
 			schema["enum"] = []string{"local", "s3"}
 		case "kind":
@@ -194,7 +207,11 @@ func v1Operation(route v1Route) v1Schema {
 		case "snapshot":
 			schema["pattern"] = v1SnapshotID.String()
 		case "operation":
-			schema["enum"] = []string{"list", "drop", "truncate", "vacuum"}
+			if route.path == siteFilesPath {
+				schema["enum"] = []string{"list", "read", "download", "edit", "upload", "create", "mkdir", "move", "copy", "chmod", "delete"}
+			} else {
+				schema["enum"] = []string{"list", "drop", "truncate", "vacuum"}
+			}
 		case "canonical":
 			schema["enum"] = []string{"", "apex", "www"}
 		case "type":

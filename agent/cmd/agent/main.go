@@ -16,6 +16,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "site-files-worker" {
+		os.Exit(actions.SiteFilesWorker())
+	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 
 	addr := envOrDefault("AGENT_ADDR", ":8081")

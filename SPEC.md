@@ -22,6 +22,7 @@ The panel provides self-service tools for clients and management/provisioning to
 - Self-hosted email forwarding management
 - Audit logs with 30-day retention
 - Job-based execution for infrastructure mutations
+- Synchronous signed agent operations for the [release 0 file manager](docs/FILES.md), using tenant credentials and filesystem quota enforcement for new allocations
 
 ### Out of Scope (v1)
 
