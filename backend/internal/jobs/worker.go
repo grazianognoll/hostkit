@@ -114,6 +114,9 @@ func (w *Worker) processNext(ctx context.Context, claim func(context.Context) (r
 		return w.finish(ctx, job, repository.JobDead, detail)
 	}
 
+	if payload.Action == DeployReleaseAction || payload.Action == RollbackReleaseAction {
+		return w.deployRelease(ctx, job, payload)
+	}
 	if payload.Action == cpanel.WebJob {
 		return w.importCPanelWeb(ctx, job, payload)
 	}

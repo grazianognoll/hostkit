@@ -22,6 +22,8 @@ type v1ErrorDescription struct {
 }
 
 var v1Errors = map[string]v1ErrorDescription{
+	"deploy_in_progress":      {"A deployment is already queued or running for this site.", "Wait for the existing deployment.", true},
+	"artifact_too_large":      {"The deployment archive exceeds the upload limit.", "Reduce the compressed artifact size.", false},
 	"invalid_request":         {"The request is invalid.", "Check the request parameters and JSON syntax in the OpenAPI document.", false},
 	"validation_failed":       {"The supplied fields are invalid.", "Check the field types and resource requirements in the OpenAPI document.", false},
 	"unauthenticated":         {"A valid bearer API key is required.", "Send a customer API key in Authorization: Bearer.", false},
@@ -188,7 +190,9 @@ func (s *Server) v1Render(w http.ResponseWriter, r *http.Request, route v1Route,
 	delete(data, "job_id")
 	delete(data, "job_status")
 	id := v1String(data["id"])
-	if r.PathValue("id") != "" {
+	if dep := r.PathValue("dep"); dep != "" {
+		id = dep
+	} else if r.PathValue("id") != "" && route.object != "deployment" {
 		id = r.PathValue("id")
 	}
 	if route.object == "site_environment_entry" {

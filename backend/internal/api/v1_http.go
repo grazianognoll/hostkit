@@ -131,6 +131,11 @@ func (s *Server) v1HTTP(mux *routeMux, next http.Handler) http.Handler {
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(95 * time.Second))
 		}
 		_, pattern := mux.Handler(r)
+		if pattern == "PUT "+v1Base+deploymentCollection {
+			controller := http.NewResponseController(w)
+			_ = controller.SetReadDeadline(time.Now().Add(5 * time.Minute))
+			_ = controller.SetWriteDeadline(time.Now().Add(7 * time.Minute))
+		}
 		if _, registered := mux.policies[pattern]; !registered && pattern != "" {
 			writeV1Error(w, 404, "not_found", nil)
 			return
@@ -177,7 +182,7 @@ func (s *Server) serveV1(w http.ResponseWriter, r *http.Request, route v1Route) 
 		writeV1Error(w, 405, "method_not_allowed", nil)
 		return
 	}
-	for _, field := range []string{"site", "id"} {
+	for _, field := range []string{"site", "id", "dep"} {
 		if strings.Contains(route.path, "{"+field+"}") && !validV1ID(r.PathValue(field)) {
 			writeV1Error(w, 404, "not_found", nil)
 			return
@@ -198,6 +203,11 @@ func (s *Server) serveV1(w http.ResponseWriter, r *http.Request, route v1Route) 
 	wait, err := v1Duration(r.URL.Query().Get("wait"))
 	if err != nil || (r.Method == GET && wait != 0) {
 		writeV1Error(w, 400, "invalid_request", map[string]any{"param": "wait"})
+		return
+	}
+
+	if route.artifact {
+		s.uploadDeployment(w, r, route, tenantID, p.APIKey.ID, wait, page)
 		return
 	}
 
@@ -242,7 +252,7 @@ func (s *Server) v1Dispatch(w http.ResponseWriter, r, legacy *http.Request, rout
 		}
 		query.Set("target", target)
 	}
-	if route.path == "/sites/{id}/logs" {
+	if route.path == "/sites/{id}/logs" || route.path == deploymentCollection+"/{dep}/logs" {
 		query = r.URL.Query()
 	}
 	if route.legacyPath != "" {
@@ -266,8 +276,10 @@ func v1CheckQuery(w http.ResponseWriter, r *http.Request, route v1Route) bool {
 	for name, entries := range values {
 		allowed := false
 		switch name {
-		case "limit", "cursor":
+		case "limit":
 			allowed = route.list != ""
+		case "cursor":
+			allowed = route.list != "" || route.path == deploymentCollection+"/{dep}/logs"
 		case "tail", "since", "stream":
 			allowed = route.path == "/sites/{id}/logs"
 		case "target":

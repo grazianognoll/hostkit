@@ -49,7 +49,7 @@ func v1JSONResponse(description string, schema v1Schema) v1Schema {
 
 func v1Operation(route v1Route) v1Schema {
 	params := []v1Schema{v1Param("X-Request-ID", "header", false, v1Schema{"type": "string", "pattern": v1RequestID.String()}, "Optional request correlation ID.")}
-	for _, id := range []string{"site", "id"} {
+	for _, id := range []string{"site", "id", "dep"} {
 		if strings.Contains(route.path, "{"+id+"}") {
 			params = append(params, v1Param(id, "path", true, v1FieldSchema("id"), "Resource ID from this account."))
 		}
@@ -64,6 +64,9 @@ func v1Operation(route v1Route) v1Schema {
 			v1Param("tail", "query", false, v1Schema{"type": "integer", "minimum": 1, "maximum": 5000, "default": 200}, "Maximum lines returned."),
 			v1Param("since", "query", false, v1Schema{"type": "string", "format": "date-time"}, "Only logs since this RFC3339 timestamp."),
 			v1Param("stream", "query", false, v1Schema{"type": "string", "enum": []string{"stdout", "stderr", "all"}, "default": "all"}, "Container stream to read."))
+	}
+	if route.path == deploymentCollection+"/{dep}/logs" {
+		params = append(params, v1Param("cursor", "query", false, v1StringSchema(), "Next event cursor from the previous response."))
 	}
 	if route.list != "" {
 		params = append(params,
@@ -183,6 +186,15 @@ func v1Operation(route v1Route) v1Schema {
 		}
 		operation["requestBody"] = v1Schema{"required": len(requiredFields) > 0, "content": v1Schema{"application/json": v1Schema{"schema": schema}}}
 	}
+	if route.artifact {
+		binary := v1Schema{"schema": v1Schema{"type": "string", "format": "binary"}}
+		operation["requestBody"] = v1Schema{"required": true, "content": v1Schema{"application/gzip": binary, "application/zip": binary}}
+		codes = append(codes, "artifact_too_large", "deploy_in_progress")
+		responses["413"] = v1JSONResponse("Archive exceeds the upload limit.", v1Ref("ErrorEnvelope"))
+	}
+	if route.path == "/sites/{id}/rollback" {
+		codes = append(codes, "deploy_in_progress")
+	}
 	operation["parameters"], operation["x-error-codes"] = params, codes
 	return operation
 }
@@ -192,6 +204,10 @@ var v1ResourceFields = map[string]string{
 	"usage":                  "limits:object sites:object domains:object databases:object mailboxes:object disk_bytes:object containers:object runtime_services:object cpu_cores:object memory_mb:object measured_at:timestamp",
 	"site":                   "name:string path:string runtime:string runtime_version:string deployment_status:string created_at:timestamp updated_at:timestamp",
 	"site_status":            "deployment_status:string",
+	"deployment":             "site_id:id release_number:integer operation:string status:string phases:objects created_at:timestamp",
+	"deployment_logs":        "entries:objects next_cursor:string done:boolean",
+	"deployment_settings":    "retain_releases:integer build_preset:string working_dir:string output_dir:string",
+	"release":                "number:integer source:string artifact_sha256:string status:string created_at:timestamp activated_at:timestamp size_bytes:integer pruned:boolean",
 	"site_logs":              "text:string",
 	"site_environment":       "entries:objects",
 	"site_environment_entry": "site_id:id name:string value:string secret:boolean updated_at:timestamp fingerprint:string",

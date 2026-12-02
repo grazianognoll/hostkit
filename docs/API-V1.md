@@ -101,3 +101,14 @@ Log reads accept `tail` from 1 to 5,000, optional RFC 3339 `since`, and `stream`
 - List aliases using `GET /mail/aliases` with `read`. Use `mail:write` to create an alias or update and delete it by ID. The source hostname must be an active, verified managed mail domain. An alias can change its local part or destination within the same source domain. Mailcow and Docker Mailserver use their existing managed-alias synchronization and limits.
 - Use `PATCH /mailboxes/{id}` to edit `quota_mb`. Use `POST /mailboxes/{id}/reset-password` with `mail:write` for a password rotation. Supply `password` or omit it to generate one. The generated password appears only in the original response. Save it securely and wait for the job to succeed before using it.
 - Use `GET /backups/{id}` with `read` for run details. Call `POST /backups/restores?dry_run=true` with `backups:write` using the intended selection. The preview resolves owned source and destination resources and describes the replacement or import without queueing work. It does not contact the repository to confirm snapshot contents or availability. Use the snapshot listing before confirming a restore.
+
+## Artifact deployments
+
+Upload a raw ZIP or tar.gz with `PUT /sites/{id}/deployments` using the `deploy` scope. Send `application/zip` or `application/gzip` and use the normal idempotency and job wait options. For example, with the authenticated `hk` helper above:
+
+```sh
+hk -X PUT -H 'Content-Type: application/gzip' -H 'Idempotency-Key: docs-artifact-1' \
+  --data-binary @site.tar.gz "$PANEL/api/v1/sites/$SITE_ID/deployments"
+```
+
+Read the returned job or poll the deployment and its `logs` link. Use `GET /sites/{id}/releases` to list releases and `POST /sites/{id}/rollback` to activate a retained release. [Deployment API and limits](DEPLOYS.md)

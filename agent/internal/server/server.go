@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/emanuele/hostkit/agent/internal/actions"
@@ -28,6 +29,7 @@ type Server struct {
 	tokenConfigured bool
 	signatures      *requestVerifier
 	metrics         *agentMetrics
+	deployments     sync.Map
 }
 
 type executeRequest struct {
@@ -38,8 +40,9 @@ type executeRequest struct {
 }
 
 type executeResponse struct {
-	Status string `json:"status"`
-	Output string `json:"output"`
+	Status string            `json:"status"`
+	Output string            `json:"output"`
+	Phases []deploymentPhase `json:"phases,omitempty"`
 }
 
 func New(registry actions.Registry, sharedToken string) *Server {
@@ -109,6 +112,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("/actions", s.handleActions)
 	mux.HandleFunc("/v1/execute", s.handleExecute)
+	mux.HandleFunc("POST /v1/deployment", s.handleDeployment)
+	mux.HandleFunc("POST /v1/deployment/cancel", s.cancelDeployment)
 	mux.HandleFunc("POST /v1/ping", s.handlePing)
 	return mux
 }

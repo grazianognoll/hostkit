@@ -143,6 +143,9 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		if action == ActionCPanelImportTLS {
 			return scoped.importCPanelTLS(ctx, tenant, payload)
 		}
+		if action == ActionDeployRelease || action == ActionRollbackRelease {
+			return scoped.deployment(ctx, action, payload)
+		}
 		if action == ActionSiteLogs {
 			return scoped.siteLogs(ctx, payload)
 		}

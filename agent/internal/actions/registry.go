@@ -82,6 +82,8 @@ func NewRegistry() Registry {
 		ActionSyncAuthorizedKeys:   scopeFilesystem,
 		ActionUpdateDomainRouting:  scopeFilesystem,
 		ActionSiteDeploy:           scopeFilesystem,
+		ActionDeployRelease:        scopeFilesystem,
+		ActionRollbackRelease:      scopeFilesystem,
 		ActionSiteStart:            scopeFilesystem,
 		ActionSiteStop:             scopeFilesystem,
 		ActionSiteRestart:          scopeFilesystem,

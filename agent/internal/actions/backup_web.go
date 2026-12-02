@@ -21,7 +21,10 @@ func (e *Executor) replaceWebroot(ctx context.Context, tenant, home, stage, site
 	if err != nil || siteID <= 0 || strconv.FormatInt(siteID, 10) != site {
 		return "", fmt.Errorf("invalid restore site ID")
 	}
-	destination := sitePublicPath(siteID)
+	destination, err := activeSitePublic(e.files, siteID)
+	if err != nil {
+		return "", err
+	}
 	current := filepath.Join(home, destination)
 	staged := filepath.Join(stage, "data", "public")
 	for _, path := range []string{current, staged} {
@@ -68,7 +71,7 @@ func (e *Executor) replaceWebroot(ctx context.Context, tenant, home, stage, site
 		if err := os.Rename(stage, filepath.Join(filepath.Dir(stage), name)); err != nil {
 			message += fmt.Sprintf(" Previous files remain in %s because retention rename failed.", staged)
 		} else {
-			message += fmt.Sprintf(" Previous files were kept in %s.", filepath.Join(filepath.Dir(destination), name, "data", "public"))
+			message += fmt.Sprintf(" Previous files were kept in %s.", filepath.Join(siteReleaseBase(siteID), name, "data", "public"))
 		}
 	} else if err := os.RemoveAll(stage); err != nil {
 		message += fmt.Sprintf(" Cleanup failed. Check %s for remaining previous files.", stage)

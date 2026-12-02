@@ -6,6 +6,7 @@
 
 - Session authentication with Argon2id, admin MFA by default, optional client MFA, TOTP and passkeys, recovery codes, atomic password resets with credential revocation, recent sign-in for factor changes, access audit and tenant-scoped client APIs.
 - Tenant provisioning and suspension, SFTP keys and password controls, static/PHP/Node site lifecycle, renewable DNS ownership checks, DNS pointing diagnostics and per-domain redirects.
+- API artifact deployment with ZIP and tar.gz uploads, offline build presets, numbered releases, rollback and structured lifecycle logs. [Artifact deployments](docs/DEPLOYS.md)
 - Per-site environment variables with write-only secrets, queued runtime changes and restart, bounded site logs, and verified-zone DNS records through the customer API. [Site operations](docs/WEBSITES.md#environment-and-logs) · [Customer DNS records](docs/DNS-API.md)
 - Private customer MySQL and PostgreSQL with agent-confirmed lifecycle, scoped users and grants, usage collection and size-limit enforcement. MySQL remote allowlists require a separate TLS-enabled deployment.
 - Mailcow and Docker Mailserver ownership-checked domain deletion and mailbox lifecycle, alias sync, quotas and health, manual DNS instructions and Cloudflare mail DNS publishing and verification.
@@ -39,4 +40,6 @@
 - Stripe metered billing and HostKit-generated invoices. Customers can access Stripe invoices through the Customer Portal.
 - An automated database rename or swap after a staged restore, and a general managed database credential-rotation workflow.
 - Automatic recovery of quota-blocked databases and remaining unmanaged drift, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
-- Tenant team roles, browser file management, searchable archival access logs, cron management, one-click installs, Git deployment and staging workflows. [Release deployment status](docs/DEPLOYS.md)
+- Tenant team roles, browser file management, searchable archival access logs, cron management, one-click installs, staging workflows. [Release deployment status](docs/DEPLOYS.md)
+
+- Git deployment credentials and webhooks, panel deployment controls, internet-enabled build egress policy, and masked build process logs. [Artifact deployment limits](docs/DEPLOYS.md)

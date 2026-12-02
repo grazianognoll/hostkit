@@ -5,6 +5,7 @@ package deployarchive
 import (
 	"archive/tar"
 	"archive/zip"
+	"bufio"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -36,6 +37,7 @@ type stage struct {
 	seen    map[string]struct{}
 	dirs    map[string]struct{}
 	nodes   int
+	files   int
 }
 
 // Stage extracts an archive to a fresh private directory under parent. The caller
@@ -91,6 +93,9 @@ func Stage(ctx context.Context, parent string, archive *os.File, format string, 
 	if err := ctx.Err(); err != nil {
 		return "", 0, err
 	}
+	if staging.files == 0 {
+		return "", 0, ErrInvalid
+	}
 	success = true
 	return directory, staging.written, nil
 }
@@ -122,11 +127,13 @@ func (r *boundedReader) Read(p []byte) (int, error) {
 }
 
 func (s *stage) extractTar(ctx context.Context, input io.Reader) error {
-	gzipReader, err := gzip.NewReader(input)
+	compressed := bufio.NewReader(input)
+	gzipReader, err := gzip.NewReader(compressed)
 	if err != nil {
 		return ErrInvalid
 	}
 	defer gzipReader.Close()
+	gzipReader.Multistream(false)
 	// Bound the entire decoded stream, including invisible extension headers,
 	// padding and trailing data.
 	decoded := &boundedReader{ctx: ctx, reader: gzipReader, remaining: s.budget}
@@ -134,9 +141,15 @@ func (s *stage) extractTar(ctx context.Context, input io.Reader) error {
 	for {
 		header, err := reader.Next()
 		if err == io.EOF {
-			// Read through the gzip checksum and account for all trailing bytes.
-			_, err := io.Copy(io.Discard, decoded)
-			return archiveReadError(err)
+			// Allow conventional tar block padding, check the gzip checksum,
+			// and reject concatenated gzip members or trailing data.
+			if _, err := io.Copy(zeroPadding{}, decoded); err != nil {
+				return archiveReadError(err)
+			}
+			if _, err := compressed.Peek(1); err != io.EOF {
+				return ErrInvalid
+			}
+			return nil
 		}
 		if err != nil {
 			return archiveReadError(err)
@@ -239,6 +252,7 @@ func (s *stage) add(ctx context.Context, name string, directory bool, size int64
 		return ErrInvalid
 	}
 	s.written += n
+	s.files++
 	return closeErr
 }
 
@@ -268,4 +282,15 @@ func archiveReadError(err error) error {
 		return err
 	}
 	return ErrInvalid
+}
+
+type zeroPadding struct{}
+
+func (zeroPadding) Write(p []byte) (int, error) {
+	for _, b := range p {
+		if b != 0 {
+			return 0, ErrInvalid
+		}
+	}
+	return len(p), nil
 }

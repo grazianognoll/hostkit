@@ -36,8 +36,9 @@ type ExecuteRequest struct {
 }
 
 type ExecuteResponse struct {
-	Status string `json:"status"`
-	Output string `json:"output"`
+	Status string            `json:"status"`
+	Output string            `json:"output"`
+	Phases []DeploymentPhase `json:"phases,omitempty"`
 }
 
 func New(baseURL, sharedToken string) *Client {
@@ -72,7 +73,11 @@ func (c *Client) Execute(ctx context.Context, req ExecuteRequest) (ExecuteRespon
 	if err != nil {
 		return ExecuteResponse{}, err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/execute", bytes.NewReader(body))
+	path := "/v1/execute"
+	if req.Action == "cancel_deploy_release" {
+		path = "/v1/deployment/cancel"
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return ExecuteResponse{}, err
 	}

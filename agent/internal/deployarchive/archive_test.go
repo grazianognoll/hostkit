@@ -134,3 +134,17 @@ func TestZipDirectoryRejectsMisreportedCount(t *testing.T) {
 		t.Fatalf("stage error = %v", err)
 	}
 }
+
+func TestTarRejectsConcatenatedGzipMembers(t *testing.T) {
+	file := fixture(t, "tar.gz", "index.html", "content", 0, 0)
+	extra := gzip.NewWriter(file)
+	if _, err := extra.Write([]byte("hidden member")); err != nil {
+		t.Fatal(err)
+	}
+	if err := extra.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Stage(t.Context(), t.TempDir(), file, "tar.gz", Limits{1 << 20, 1 << 20, 10, 100}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("stage error = %v", err)
+	}
+}
