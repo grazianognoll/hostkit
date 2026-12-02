@@ -8,6 +8,7 @@ import (
 
 // Store groups repository interfaces so implementations can be swapped.
 type Store interface {
+	Notifications() NotificationRepository
 	Cron() CronRepository
 	APIIdempotency() APIIdempotencyRepository
 	APIKeys() APIKeyRepository

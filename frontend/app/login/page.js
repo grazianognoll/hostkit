@@ -95,6 +95,6 @@ export default function LoginPage() {
       </>}
       <Button loading={loading} type="submit">{loading ? "Signing in…" : challenge === "passkey" && !code ? "Retry passkey" : "Sign in"}</Button>
     </form>
-    <p className="auth-footer"><Link href="/auth/reset-password">Forgot password?</Link></p>
+    <p className="auth-footer"><Link href="/auth/forgot-password">Forgot password?</Link></p>
   </AuthLayout>;
 }

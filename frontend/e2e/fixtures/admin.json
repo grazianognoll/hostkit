@@ -1,4 +1,5 @@
 {
+  "GET /api/admin/notifications": {"smtp_enabled":true,"deliveries":[{"id":"notification-1","created_at":1767355200,"recipient":"customer@example.test","template":"welcome","status":"sent","attempts":1,"error":""}]},
   "GET /api/admin/tenants/1/cron": {"items":[{"id":7,"site_id":1,"schedule":"@hourly","timezone":"UTC","enabled":true,"last_status":"succeeded","last_run_at":1767355200}]},
   "GET /api/admin/dashboard": {
     "tenants": {

@@ -105,6 +105,10 @@ Serve `/mcp` on the same HTTPS origin and API upstream as `/api/*`. HostKit's Go
 
 The stdlib implementation uses JSON-RPC 2.0 with MCP initialize negotiation through revision `2025-11-25`. The HTTP transport is stateless and returns JSON. The server accepts one request per HTTP POST or stdio line with a 1 MiB request cap. Use a client that supports JSON responses and static bearer headers. [MCP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
+## Customer notification preferences
+
+Use `get_notification_preferences` with `read` and `update_notification_preferences` with `notifications:write`. The tools act on the authenticated key owner and accept only the optional `quota` and `certificate` settings. [Customer notifications](NOTIFICATIONS.md)
+
 ## Cron jobs
 
 The shared HTTP and stdio catalog includes `list_cron_jobs`, `get_cron_job`, `create_cron_job`, `update_cron_job`, `delete_cron_job` and `run_cron_job`. Run and delete require explicit MCP confirmation. A successful run request queues execution. Use `get_cron_job` to check the latest status and output. [Cron jobs](CRON.md)

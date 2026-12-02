@@ -14,6 +14,7 @@
 - Admin cPanel backup upload, SSH or WHM API pull, saved dry-run plans, resumable restores, and confirmed Cloudflare DNS cutover with managed-record rollback. [cPanel migration](docs/MIGRATION-CPANEL.md)
 - Restic backup runs, retention, history and restore for managed webroots, customer database dumps and Maildir. Web replacement automatically recreates and verifies active site containers and rolls back on failure. Database imports stage into a fresh managed database. Mail import records per-mailbox completion and reports partial results.
 - Job leases, retries, dead letters, idempotency for supported operations, tenant drift inventory and limited repairs, including PostgreSQL table, sequence and default-privilege grants, audit, monitoring, plans, tenant overrides, daily usage summaries and signed billing webhook delivery and public HTTPS tenant job webhooks. Admin views cover global health, tenant details, plans and billing delivery.
+- SMTP customer email with a leased outbox, self-service password reset, notification preferences and admin delivery history. [Notification setup](docs/NOTIFICATIONS.md)
 - Optional Stripe subscriptions with hosted Checkout and Customer Portal, linked plan prices, and billing-specific grace, suspension and recovery.
 - Opt-in recreation for missing managed databases, logins, grants, mail resources and routes on running sites. Manual recreation uses the same tenant safeguards. Recovery creates empty databases and mailboxes, and affected users must set a new password.
 - Production installation and upgrade instructions, secret generation, doctor, SQLite/PostgreSQL migration parity and a disposable Compose smoke workflow.
@@ -27,7 +28,7 @@
 
 - Systemd installs require the host agent, SSH policy and configured quota filesystem. Compose-only hard limits require loop devices, shared mount propagation and agent mount capabilities. Measurement mode leaves SFTP writes to the filesystem.
 - Traefik ingress with public DNS and ACME, deployment-specific firewall rules, and private CA provisioning and rotation. Generated sites use dedicated bridges and per-site PHP-FPM sockets. Replacing shared infrastructure containers requires redeploying affected sites to restore their bridge attachments. Plans bound the combined CPU, memory and PIDs of each tenant’s site services.
-- Production mail deployment and external delivery verification, Cloudflare credentials if using managed DNS, and Prometheus targets and alert recipients.
+- Production mail deployment, notification mailbox setup and external delivery verification, Cloudflare credentials if using managed DNS, and Prometheus targets and alert recipients.
 - Off-host repository storage, backup key escrow, panel database and arbitrary container-volume recovery. Database staging needs scoped credentials and an operator-approved cutover. Mail import needs Dovecot staging. Interrupted mailbox appends can require operator review. Encrypted Mailcow archives also require the corresponding encryption keys.
 - Stripe sandbox and deployment acceptance, Customer Portal configuration, webhook delivery and dunning settings. [Stripe setup](docs/BILLING.md)
 - Agent-mediated PostgreSQL cleanup windows should be verified on a live customer PostgreSQL instance.
@@ -39,7 +40,7 @@
 
 - Online shrink of Compose-only loop-backed filesystems and automatic migration from measured homes. The standalone agent uses the raw Docker socket.
 
-- End-to-end SMTP delivery probes, a general DNS records editor in the panel, and certificate issuance or expiry reporting.
+- Automated end-to-end inbox delivery probes, a general DNS records editor in the panel, and certificate issuance.
 - Stripe metered billing and HostKit-generated invoices. Customers can access Stripe invoices through the Customer Portal.
 - An automated database rename or swap after a staged restore, and a general managed database credential-rotation workflow.
 - Automatic recovery of quota-blocked databases and remaining unmanaged drift, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.

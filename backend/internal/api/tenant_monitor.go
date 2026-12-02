@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -16,6 +17,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
 	"github.com/emanuele/hostkit/backend/internal/alerting"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
+	"github.com/emanuele/hostkit/backend/internal/notify"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
 
@@ -109,7 +111,7 @@ func (s *Server) collectTenant(ctx context.Context, p *operationSnapshot, tenant
 			p.alert("BackupFailures", tenant.SystemID, failures > 0)
 		}
 	}
-	counts := s.quotaObservations(ctx, tenant)
+	counts := s.quotaObservations(ctx, tenant, now)
 	sites, err := s.store.Sites().ListByTenantID(ctx, tenant.ID)
 	if err != nil {
 		return counts
@@ -131,7 +133,12 @@ func (s *Server) collectTenant(ctx context.Context, p *operationSnapshot, tenant
 			p.alert("CertificateProbeFailing", id, err != nil)
 			if err == nil {
 				m.sample(p, "cert_expiry_timestamp_seconds", float64(expiry.Unix()), id)
-				p.alert("CertificateExpiring", id, expiry.Sub(now) < 14*24*time.Hour)
+				expiring := expiry.Sub(now) <= 14*24*time.Hour
+				p.alert("CertificateExpiring", id, expiring)
+				if err := s.cfg.Notifications.Observe(ctx, tenant.ID, id, notify.Certificate, expiring,
+					notify.Params{Resource: domain.Hostname, Date: expiry.UTC().Format("2006-01-02")}, now); err != nil {
+					slog.Warn("certificate notification enqueue failed", "domain_id", domain.ID)
+				}
 			}
 		}
 	}
@@ -186,10 +193,30 @@ func verifyObservedCertificate(host string, roots *x509.CertPool, state tls.Conn
 	return err
 }
 
-func (s *Server) quotaObservations(ctx context.Context, tenant repository.Tenant) map[string]int {
+func (s *Server) observeQuota(ctx context.Context, tenant int64, key, name string, used, limit int64, now time.Time) {
+	if s.cfg.Notifications == nil || limit <= 0 {
+		return
+	}
+	for _, threshold := range []int{80, 100} {
+		// ceil(80% of limit), without multiplying an unbounded byte count.
+		minimum := limit
+		if threshold == 80 {
+			minimum = limit - limit/5
+		}
+		if err := s.cfg.Notifications.Observe(ctx, tenant, fmt.Sprintf("%s:%d", key, threshold), notify.Quota, used >= minimum,
+			notify.Params{Resource: name, Threshold: threshold}, now); err != nil {
+			slog.Warn("quota notification enqueue failed", "tenant_id", tenant)
+		}
+	}
+}
+
+func (s *Server) quotaObservations(ctx context.Context, tenant repository.Tenant, now time.Time) map[string]int {
 	over := map[string]int{}
-	if usage, err := s.measureTenantUsage(ctx, tenant.ID); err == nil && usage.DiskBytes > usage.DiskLimitBytes {
-		over["disk"] = 1
+	if usage, err := s.measureTenantUsage(ctx, tenant.ID); err == nil {
+		if usage.DiskBytes > usage.DiskLimitBytes {
+			over["disk"] = 1
+		}
+		s.observeQuota(ctx, tenant.ID, "disk", "Disk storage", usage.DiskBytes, usage.DiskLimitBytes, now)
 	}
 	limits, limitErr := repository.EffectiveLimits(ctx, s.store, tenant.ID)
 	if limitErr != nil {
@@ -197,19 +224,22 @@ func (s *Server) quotaObservations(ctx context.Context, tenant repository.Tenant
 	}
 	if databases, err := s.store.ManagedDatabases().ListByTenantID(ctx, tenant.ID); err == nil {
 		for _, db := range databases {
-			if db.Status == "over_quota" || (db.Status == "active" && db.SizeLimitMB > 0 && db.UsageBytes > min(int64(db.SizeLimitMB), limits["max_database_size_mb"])*1024*1024) {
+			limit := min(int64(db.SizeLimitMB), limits["max_database_size_mb"]) * 1024 * 1024
+			if db.Status == "active" || db.Status == "over_quota" {
+				s.observeQuota(ctx, tenant.ID, fmt.Sprintf("db:%d", db.ID), "Database "+db.DBName, db.UsageBytes, limit, now)
+			}
+			if db.Status == "over_quota" || (db.Status == "active" && db.SizeLimitMB > 0 && db.UsageBytes > limit) {
 				over["db"] = 1
-				break
 			}
 		}
 	}
-	if s.readiness.mail && s.mailOverQuota(ctx, tenant, limits) {
+	if s.readiness.mail && s.mailOverQuota(ctx, tenant, limits, now) {
 		over["mail"] = 1
 	}
 	return over
 }
 
-func (s *Server) mailOverQuota(ctx context.Context, tenant repository.Tenant, limits repository.Limits) bool {
+func (s *Server) mailOverQuota(ctx context.Context, tenant repository.Tenant, limits repository.Limits, now time.Time) bool {
 	domains, err := s.store.MailcowDomains().ListByTenantID(ctx, tenant.ID)
 	if err != nil || len(domains) == 0 {
 		return false
@@ -222,6 +252,7 @@ func (s *Server) mailOverQuota(ctx context.Context, tenant repository.Tenant, li
 	if err != nil {
 		return false
 	}
+	over := false
 	for _, domain := range domains {
 		if !domain.MailcowActive {
 			continue
@@ -235,27 +266,38 @@ func (s *Server) mailOverQuota(ctx context.Context, tenant repository.Tenant, li
 		}
 		quotas := repository.PlanMailboxQuotas(domainBoxes, domainQuota, mailboxQuota)
 		var total int64
+		complete := true
 		for _, box := range domainBoxes {
-			if !box.Active || ctx.Err() != nil {
+			if !box.Active {
 				continue
+			}
+			if ctx.Err() != nil {
+				complete = false
+				break
 			}
 			probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			bytes, err := readMailboxUsage(probeCtx, client, tenant, domain, box)
 			cancel()
 			if err != nil {
+				complete = false
 				continue
 			}
 			limit := int64(quotas[box.ID]) * 1024 * 1024
+			s.observeQuota(ctx, tenant.ID, fmt.Sprintf("mailbox:%d", box.ID), "Mailbox "+box.LocalPart+"@"+domain.DomainName, bytes, limit, now)
 			if limit > 0 && bytes > limit {
-				return true
+				over = true
 			}
 			// Both persisted quota fields and practical mailbox sizes are much
 			// smaller than this cap. Keep the sum bounded for faulty replies.
 			total = min(total+min(bytes, int64(1<<50)), int64(1<<60))
 		}
-		if total > int64(domainQuota)*1024*1024 {
-			return true
+		domainLimit := int64(domainQuota) * 1024 * 1024
+		if complete || total >= domainLimit {
+			s.observeQuota(ctx, tenant.ID, fmt.Sprintf("mail-domain:%d", domain.ID), "Mail domain "+domain.DomainName, total, domainLimit, now)
+		}
+		if total > domainLimit {
+			over = true
 		}
 	}
-	return false
+	return over
 }

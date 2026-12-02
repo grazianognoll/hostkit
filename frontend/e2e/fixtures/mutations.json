@@ -1,4 +1,8 @@
 {
+  "POST /api/auth/forgot-password": [202, {"status":"accepted"}],
+  "PATCH /api/me/notifications/preferences": [200, {}],
+  "POST /api/admin/notifications": [202, {"status":"accepted"}],
+  "PUT /api/admin/notifications/contact": [200, {"status":"saved"}],
   "POST /api/me/cron": [201],
   "PATCH /api/me/cron/:id": [200],
   "POST /api/me/cron/:id/run": [202],

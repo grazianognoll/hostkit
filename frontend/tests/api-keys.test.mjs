@@ -23,5 +23,5 @@ test("each preset is explicit, excludes billing, and respects available scopes",
   assert.equal(full.some((scope) => scope.startsWith("admin:")), false);
   assert.deepEqual(presetScopes(full, ["read", "sites:write"]), ["read", "sites:write"]);
   const scopes = scopeGroups.flatMap(([, rows]) => rows.map(([scope]) => scope));
-  assert.equal(new Set(scopes).size, 10);
+  assert.equal(new Set(scopes).size, 11);
 });

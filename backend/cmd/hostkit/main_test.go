@@ -80,6 +80,8 @@ func TestCLIFlagsAndOperations(t *testing.T) {
 		{"env replace", "value", []string{"--json", "env", "set", "12", "APP_ENV"}, "PATCH", "/api/v1/sites/12/env/APP_ENV", `"secret":true`},
 		{"env unset", "", []string{"env", "unset", "12", "APP_ENV", "--yes"}, "DELETE", "/api/v1/sites/12/env/APP_ENV?confirm=true", ""},
 		{"deployment logs", "", []string{"logs", "12", "--deployment=42", "-f"}, "GET", "/api/v1/sites/12/deployments/42/logs", ""},
+		{"notifications get", "", []string{"notifications", "get"}, "GET", "/api/v1/notifications/preferences", ""},
+		{"notifications set", "", []string{"notifications", "set", "--quota=false"}, "PATCH", "/api/v1/notifications/preferences", `"quota":false`},
 		{"mail alias", "", []string{"mail", "alias", "from@example.test", "to@example.test"}, "POST", "/api/v1/mail/aliases", `"destination":"to@example.test"`},
 		{"backup restore", "", []string{"backups", "restore", "web", "12", "local", "snapshot", "export", "--yes"}, "POST", "/api/v1/backups/restores?confirm=true", `"mode":"export"`},
 		{"generic webhook", "", []string{"api", "PUT", "/sites/12/deploy-webhook", "--yes"}, "PUT", "/api/v1/sites/12/deploy-webhook", ""},
@@ -106,6 +108,7 @@ func TestCLIFlagsAndOperations(t *testing.T) {
 		{"--api-key", canaryKey, "whoami"}, {"login", "--api-key=" + canaryKey},
 		{"sites", "delete", "12"}, {"sites", "show", "12/../../account"},
 		{"deploy", "12", "--git", "https://example.test/repo"}, {"deploy", "12", "--tar", "x", "--git", "https://example.test/repo", "--ref", "main"},
+		{"notifications", "set", "--quota=0"}, {"notifications", "set"},
 		{"api", "GET", "//evil.example.test"}, {"whoami", "--wait"}, {"env", "set", "12", "SECRET", "value-in-argv"},
 	} {
 		if code, _, _ := runTestCLI(t, "", args...); code != 2 {

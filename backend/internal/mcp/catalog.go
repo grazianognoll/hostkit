@@ -69,6 +69,8 @@ type Catalog struct {
 }
 
 var toolNames = map[string]string{
+	"get_notifications_preferences":        "get_notification_preferences",
+	"patch_notifications_preferences":      "update_notification_preferences",
 	"get_sites":                            "list_sites",
 	"post_sites":                           "create_site",
 	"get_sites_id":                         "get_site",
