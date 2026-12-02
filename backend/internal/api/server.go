@@ -246,6 +246,21 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/admin/tenants/{tenant}/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet, http.MethodPost))
 	mux.Handle("/api/admin/tenants/{tenant}/plan", admin(s.handleTenantPlan))
 	mux.Handle("/api/admin/tenants/{tenant}/billing/usage", admin(s.handleBillingUsage))
+	for pattern, handler := range map[string]http.HandlerFunc{
+		"GET /api/admin/cpanel-imports":                   s.handleCPanelImports,
+		"POST /api/admin/cpanel-imports":                  s.handleCPanelUpload,
+		"GET /api/admin/cpanel-imports/{import}":          s.handleCPanelImport,
+		"POST /api/admin/cpanel-imports/{import}/cancel":  s.handleCPanelCancel,
+		"POST /api/admin/cpanel-imports/{import}/confirm": s.handleCPanelConfirm,
+		"POST /api/admin/cpanel-imports/pull":             s.handleCPanelPull,
+		"POST /api/admin/cpanel-imports/{import}/resume":  s.handleCPanelResume,
+	} {
+		mux.Handle(pattern, s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(handler, repository.RoleAdmin))), http.MethodGet, http.MethodPost))
+	}
+	for _, path := range []string{"/api/admin/cpanel-imports", "/api/admin/cpanel-imports/pull", "/api/admin/cpanel-imports/{import}",
+		"/api/admin/cpanel-imports/{import}/confirm", "/api/admin/cpanel-imports/{import}/cancel", "/api/admin/cpanel-imports/{import}/resume"} {
+		mux.Handle("OPTIONS "+path, s.withBrowserOrigin(http.HandlerFunc(http.NotFound), http.MethodGet, http.MethodPost))
+	}
 	mux.Handle("/api/admin/tenants", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenants), repository.RoleAdmin))))
 	mux.Handle("/api/admin/tenants/{tenant}/reconcile", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminReconcile), repository.RoleAdmin))), http.MethodGet, http.MethodPost))
 	mux.Handle("/api/admin/tenants/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantFeatures), repository.RoleAdmin))))
@@ -1246,6 +1261,10 @@ func (s *Server) handleAdminJobs(w http.ResponseWriter, r *http.Request) {
 		decoder.UseNumber()
 		if err := decoder.Decode(&payloadAny); err != nil || payloadAny == nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "input must be a JSON object"})
+			return
+		}
+		if strings.HasPrefix(req.Action, "cpanel_") {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "use the dedicated cPanel importer"})
 			return
 		}
 		if strings.HasPrefix(req.Action, "backup_") {

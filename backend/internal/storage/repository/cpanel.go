@@ -1,0 +1,112 @@
+package repository
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"time"
+)
+
+type CPanelImport struct {
+	JobStatus  JobStatus       `json:"job_status,omitempty"`
+	UserID     *int64          `json:"user_id,omitempty"`
+	Checkpoint int             `json:"checkpoint"`
+	Websites   string          `json:"-"`
+	ID         string          `json:"id"`
+	TenantID   *int64          `json:"tenant_id,omitempty"`
+	JobID      *int64          `json:"job_id,omitempty"`
+	Plan       json.RawMessage `json:"plan,omitempty"`
+	Status     string          `json:"status"`
+	CreatedAt  time.Time       `json:"created_at"`
+}
+
+type CPanelImports interface {
+	Create(context.Context, CPanelImport, *int64) error
+	ByID(context.Context, string) (CPanelImport, error)
+	List(context.Context) ([]CPanelImport, error)
+	Cancel(context.Context, string) error
+	Lock(context.Context, string) error
+	Reserve(context.Context, string, int64) error
+	Queue(context.Context, string, int64, int64, int64, string, string) error
+	Advance(context.Context, string, Job, int) error
+	HostnameExists(context.Context, string) (bool, error)
+}
+
+type SQLCPanelImports struct{ DB *sql.DB }
+
+func (r SQLCPanelImports) Create(ctx context.Context, item CPanelImport, actorID *int64) error {
+	_, err := r.DB.ExecContext(ctx, "INSERT INTO cpanel_imports(id, actor_id, plan, status) VALUES ($1,$2,$3,'planned')",
+		item.ID, actorID, string(item.Plan))
+	return err
+}
+
+func (r SQLCPanelImports) ByID(ctx context.Context, id string) (CPanelImport, error) {
+	var item CPanelImport
+	var plan string
+	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, "SELECT id,tenant_id,user_id,job_id,plan,status,created_at,checkpoint,websites FROM cpanel_imports WHERE id=$1", id).
+		Scan(&item.ID, &item.TenantID, &item.UserID, &item.JobID, &plan, &item.Status, &item.CreatedAt, &item.Checkpoint, &item.Websites)
+	item.Plan = json.RawMessage(plan)
+	return item, err
+}
+
+func (r SQLCPanelImports) List(ctx context.Context) ([]CPanelImport, error) {
+	rows, err := r.DB.QueryContext(ctx, `SELECT i.id,i.tenant_id,i.job_id,i.status,i.created_at,COALESCE(j.status,'')
+		FROM cpanel_imports i LEFT JOIN jobs j ON j.id=i.job_id ORDER BY i.created_at DESC, i.id DESC LIMIT 100`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]CPanelImport, 0)
+	for rows.Next() {
+		var item CPanelImport
+		if err := rows.Scan(&item.ID, &item.TenantID, &item.JobID, &item.Status, &item.CreatedAt, &item.JobStatus); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (r SQLCPanelImports) Cancel(ctx context.Context, id string) error {
+	result, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, "UPDATE cpanel_imports SET status='canceled' WHERE id=$1 AND status IN ('planned','queued','canceled')", id)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err == nil && count == 0 {
+		return sql.ErrNoRows
+	}
+	return err
+}
+
+func (r SQLCPanelImports) HostnameExists(ctx context.Context, hostname string) (bool, error) {
+	var found bool
+	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM domains WHERE LOWER(hostname)=$1)
+		OR EXISTS(SELECT 1 FROM mailcow_domains WHERE LOWER(domain_name)=$1)`, hostname).Scan(&found)
+	return found, err
+}
+
+// Reserve locks the plan against concurrent confirmation or cancellation until
+// the tenant, draft sites and job can be committed together.
+func (r SQLCPanelImports) Reserve(ctx context.Context, id string, actor int64) error {
+	return DatabaseConn(ctx, r.DB).QueryRowContext(ctx,
+		"UPDATE cpanel_imports SET actor_id=$2 WHERE id=$1 AND status='planned' RETURNING id", id, actor).Scan(&id)
+}
+
+func (r SQLCPanelImports) Queue(ctx context.Context, id string, tenant, user, job int64, websites, plan string) error {
+	return DatabaseConn(ctx, r.DB).QueryRowContext(ctx,
+		"UPDATE cpanel_imports SET tenant_id=$2, user_id=$3, job_id=$4, websites=$5, plan=$6, status='queued' WHERE id=$1 AND status='planned' RETURNING id",
+		id, tenant, user, job, websites, plan).Scan(&id)
+}
+
+func (r SQLCPanelImports) Advance(ctx context.Context, id string, job Job, checkpoint int) error {
+	return DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `UPDATE cpanel_imports SET checkpoint=$3
+		WHERE id=$1 AND job_id=$2 AND checkpoint=$3-1
+		AND EXISTS(SELECT 1 FROM jobs WHERE id=$2 AND status='running' AND worker_id=$4)
+		RETURNING id`, id, job.ID, checkpoint, job.WorkerID).Scan(&id)
+}
+
+func (r SQLCPanelImports) Lock(ctx context.Context, id string) error {
+	return DatabaseConn(ctx, r.DB).QueryRowContext(ctx,
+		"UPDATE cpanel_imports SET status=status WHERE id=$1 RETURNING id", id).Scan(&id)
+}

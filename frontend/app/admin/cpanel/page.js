@@ -1,0 +1,162 @@
+"use client";
+
+import { useState } from "react";
+import { AppShell } from "../../../components/layout/app-shell";
+import { AdminSection, Resource, Table } from "../../../components/admin-operations";
+import { AdminLink, RelativeTime } from "../../../components/admin-fields";
+import { Button } from "../../../components/ui/button";
+import { Dialog } from "../../../components/ui/dialog";
+import { Alert, StatusPill } from "../../../components/ui/feedback";
+import { Input } from "../../../components/ui/input";
+import { useApi, useMutation } from "../../../hooks/use-api";
+import { formatBytes } from "../../../lib/format.mjs";
+
+const endpoint = "/api/admin/cpanel-imports";
+
+export default function CPanelImportsPage() {
+  const imports = useApi(endpoint, { interval: 10000 });
+  const [selection, select] = useState(null);
+  const [parts, setParts] = useState([]);
+  const [operation, setOperation] = useState(null);
+  const [planID, setPlanID] = useState("");
+  const detail = useApi(selection ? `${endpoint}/${selection}` : null, { interval: 5000 });
+  const upload = useMutation(endpoint);
+  const pull = useMutation(`${endpoint}/pull`);
+  const change = useMutation(`${endpoint}/${selection}/${operation}`);
+
+  async function stage(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const body = new FormData();
+    parts.forEach((file) => body.append("archive", file));
+    try {
+      const saved = await upload.mutate(body);
+      form.reset();
+      setParts([]);
+      select(saved.id);
+      imports.refresh();
+    } catch {}
+  }
+
+  async function fetchBackup(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    try {
+      const saved = await pull.mutate({ account: new FormData(form).get("account") });
+      form.reset();
+      select(saved.id);
+      imports.refresh();
+    } catch {}
+  }
+
+  async function apply(event) {
+    event.preventDefault();
+    const body = operation === "confirm" ? { confirm_web_only: true, plan_id: Number(planID) || 0 } : {};
+    try {
+      await change.mutate(body);
+      detail.refresh();
+      imports.refresh();
+      setOperation(null);
+      setPlanID("");
+    } catch {}
+  }
+
+  return <AppShell title="cPanel imports" subtitle="Review a full backup and copy website files into draft HostKit sites.">
+    <div className="admin-stack">
+      <AdminSection title="Upload a backup">
+        <form onSubmit={stage} className="admin-stack">
+          <label htmlFor="cpanel-archive">Archive or split parts</label>
+          <Input id="cpanel-archive" type="file" multiple required disabled={upload.loading}
+            aria-describedby="cpanel-parts"
+            onChange={(event) => setParts(Array.from(event.target.files).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0))} />
+          <div id="cpanel-parts">
+            Sign in again before uploading if your session is older than ten minutes. Split parts are joined in filename order.
+            {parts.length > 1 && <ol>{parts.map((part, index) => <li key={`${index}-${part.name}`}>{part.name}</li>)}</ol>}
+          </div>
+          {upload.error && <Alert tone="danger">{upload.error.message}</Alert>}
+          <div><Button type="submit" loading={upload.loading}>Upload and plan</Button></div>
+        </form>
+      </AdminSection>
+      <AdminSection title="Pull from cPanel over SSH">
+        <form onSubmit={fetchBackup} className="admin-stack">
+          <label htmlFor="cpanel-account">Account on the configured source</label>
+          <Input id="cpanel-account" name="account" required maxLength={32} pattern="[a-z][a-z0-9]{0,31}" />
+          {pull.error && <Alert tone="danger">{pull.error.message}</Alert>}
+          <div><Button type="submit" loading={pull.loading}>Pull and plan</Button></div>
+        </form>
+      </AdminSection>
+      <AdminSection title="Saved imports">
+        <Resource resource={imports}>{({ items }) => <Table columns={["Import", "Created", "Status", "Action"]}
+          empty="No saved imports"
+          rows={items.map((row) => [row.id, <RelativeTime value={row.created_at} />, <StatusPill status={row.job_status || row.status} />,
+            <Button size="sm" variant="secondary" onClick={() => select(row.id)}>Review plan</Button>])} />}</Resource>
+      </AdminSection>
+      {selection && <AdminSection title="Import plan">
+        <Resource resource={detail}>{(item) => <>
+          <PlanInventory plan={item.plan} />
+          {item.job_id && <div className="admin-stack">
+            <div><StatusPill status={item.job_status} /> {item.checkpoint} of {item.steps} steps complete</div>
+            <div role="status">{item.job_detail}</div>
+            <div><AdminLink href="/admin/jobs">Open jobs</AdminLink></div>
+          </div>}
+          <div className="admin-actions">
+            {item.status === "planned" && <Button disabled={Boolean(item.plan?.conflicts?.length)} onClick={() => setOperation("confirm")}>Import draft websites</Button>}
+            {(item.status === "planned" || item.job_status === "pending") &&
+              <Button variant="secondary" onClick={() => setOperation("cancel")}>Cancel import</Button>}
+            {item.status === "queued" && item.job_status === "dead" &&
+              <Button variant="secondary" onClick={() => setOperation("resume")}>Resume import</Button>}
+          </div>
+        </>}</Resource>
+      </AdminSection>}
+      {operation && <Dialog open title={{ confirm: "Import draft websites", cancel: "Cancel cPanel import", resume: "Resume cPanel import" }[operation]}
+        onClose={() => { if (!change.loading) setOperation(null); }}>
+        <form onSubmit={apply} className="admin-stack">
+          {operation === "confirm" && <>
+            <p>HostKit will create a tenant and copy the website files into draft sites. Databases, mail, DNS changes and archived certificates require separate migration.</p>
+            <label htmlFor="cpanel-plan">HostKit service plan ID (optional)</label>
+            <Input id="cpanel-plan" type="number" min="1" step="1" value={planID} onChange={(event) => setPlanID(event.target.value)} />
+          </>}
+          {operation === "cancel" && <p>Cancel a plan or pending job. If provisioning already started, its resources are kept for review.</p>}
+          {operation === "resume" && <p>Resume from the first incomplete step.</p>}
+          {change.error && <Alert tone="danger">{change.error.message}</Alert>}
+          <div><Button type="submit" loading={change.loading}>Confirm</Button></div>
+        </form>
+      </Dialog>}
+    </div>
+  </AppShell>;
+}
+
+function PlanInventory({ plan }) {
+  if (!plan) return null;
+  return <div className="admin-stack">
+    <p>{plan.tenant_suggestion} · {plan.version ? `Archive version ${plan.version}` : "Archive version unavailable"}
+      {plan.quota_bytes > 0 && ` · Source quota ${formatBytes(plan.quota_bytes)}`}</p>
+    {plan.conflicts?.length > 0 && <Alert tone="danger"><Inventory title="Conflicts" items={plan.conflicts} /></Alert>}
+    <Inventory title="Warnings" items={plan.warnings} />
+    <Inventory title="Unsupported and manual work" items={plan.unsupported} />
+    <Table columns={["Domain", "Type", "Document root", "Runtime"]} empty="No websites found"
+      rows={(plan.domains ?? []).map((domain) => [domain.name, domain.kind, domain.docroot, `${domain.runtime} ${domain.runtime_version ?? ""}`])} />
+    <Inventory title="MySQL databases" items={plan.databases} />
+    <Inventory title="MySQL users" items={plan.database_users?.map((user) => [user, plan.database_user_schemes?.[user]].filter(Boolean).join(" · "))} />
+    <Inventory title="Mailboxes" items={plan.mailboxes?.map((box) => [box.address, box.password_scheme, box.maildir && "Maildir"].filter(Boolean).join(" · "))} />
+    <Inventory title="Forwarders" items={plan.forwarders?.map((rule) => `${rule.source} → ${rule.destination}`)} />
+    <Inventory title="Suggested database names" items={mappings(plan.database_mapping)} />
+    <Inventory title="Suggested database users" items={mappings(plan.database_user_mapping)} />
+    <Inventory title="Suggested mailbox addresses" items={mappings(plan.mailbox_mapping)} />
+    {plan.cron && <p>The backup contains a crontab for operator review.</p>}
+    <Inventory title="Certificate and key locations" items={plan.certificates} />
+    {plan.zones?.map((zone) => <details key={zone.name}>
+      <summary>DNS records for {zone.name}</summary>
+      <Inventory title="Records" items={zone.records} />
+    </details>)}
+  </div>;
+}
+
+function Inventory({ title, items }) {
+  if (!items?.length) return null;
+  return <div><h3>{title}</h3><ul>{items.map((item, index) => <li key={index}>{item}</li>)}</ul></div>;
+}
+
+function mappings(values) {
+  return Object.entries(values ?? {}).map(([source, target]) => `${source} → ${target}`);
+}

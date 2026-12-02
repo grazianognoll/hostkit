@@ -13,7 +13,7 @@ import (
 var errNotImplemented = errors.New("not implemented")
 
 func (r *userRepository) Create(ctx context.Context, user repository.User) (repository.User, error) {
-	res, err := r.db.ExecContext(ctx, `
+	res, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `
 	INSERT INTO users (tenant_id, role, username, password_hash, status, created_at, updated_at)
 	VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 	`, nullableInt64(user.TenantID), user.Role, user.Username, user.PasswordHash, user.Status)
@@ -91,7 +91,7 @@ func (r *tenantRepository) Create(ctx context.Context, tenant repository.Tenant)
 	if err != nil {
 		return repository.Tenant{}, err
 	}
-	res, err := r.db.ExecContext(ctx, `
+	res, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `
  INSERT INTO tenants (client_name, linux_user, base_path, status, agent_id, system_id, unix_uid)
  SELECT ?, ?, ?, ?, ?, ?, COALESCE(MAX(unix_uid) + 1, ?)
  FROM tenants WHERE unix_uid BETWEEN ? AND ?

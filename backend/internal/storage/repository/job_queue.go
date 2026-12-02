@@ -48,10 +48,12 @@ func (r SQLJobs) ByID(ctx context.Context, id int64) (Job, error) {
 	return scanJob(DatabaseConn(ctx, r.DB).QueryRowContext(ctx, "SELECT "+jobColumns+" FROM jobs WHERE id=$1", id))
 }
 
-func (r SQLJobs) ClaimNextPending(ctx context.Context) (Job, error) { return r.claim(ctx, false) }
-func (r SQLJobs) ClaimBackup(ctx context.Context) (Job, error)      { return r.claim(ctx, true) }
+func (r SQLJobs) ClaimNextPending(ctx context.Context) (Job, error) { return r.claim(ctx, "general") }
+func (r SQLJobs) ClaimBackup(ctx context.Context) (Job, error)      { return r.claim(ctx, "backup") }
 
-func (r SQLJobs) claim(ctx context.Context, backup bool) (Job, error) {
+func (r SQLJobs) ClaimCPanelImport(ctx context.Context) (Job, error) { return r.claim(ctx, "cpanel") }
+
+func (r SQLJobs) claim(ctx context.Context, lane string) (Job, error) {
 	now := time.Now().UTC()
 	due := "next_run_at <= CURRENT_TIMESTAMP"
 	leaseAge := "lease_until <= CURRENT_TIMESTAMP"
@@ -68,13 +70,14 @@ func (r SQLJobs) claim(ctx context.Context, backup bool) (Job, error) {
 	return scanJob(r.DB.QueryRowContext(ctx, `UPDATE jobs SET status='running',
 		attempts=attempts+1, worker_id=$1, lease_until=$2, started_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP
 		WHERE id=(SELECT id FROM jobs
-			WHERE ((type IN ('backup_run','backup_restore')) = $3)
+			WHERE (CASE WHEN type IN ('backup_run','backup_restore') THEN 'backup'
+				WHEN type = 'cpanel_import_web' THEN 'cpanel' ELSE 'general' END) = $3
 			AND ((status='pending' AND `+due+`) OR (status='running' AND (lease_until IS NULL OR `+leaseAge+`)))
 			AND NOT EXISTS (SELECT 1 FROM jobs earlier WHERE earlier.tenant_id=jobs.tenant_id
 				AND earlier.id<>jobs.id
 				AND ((earlier.status='running' AND ((earlier.lease_until IS NOT NULL AND NOT (`+earlierLeaseAge+`)) OR jobs.status='pending' OR earlier.id<jobs.id))
 				OR (earlier.status='pending' AND jobs.status='pending' AND earlier.id<jobs.id)))
-			ORDER BY id LIMIT 1`+lock+`) RETURNING `+jobColumns, rand.Text(), r.timestamp(now.Add(JobLease)), backup))
+			ORDER BY id LIMIT 1`+lock+`) RETURNING `+jobColumns, rand.Text(), r.timestamp(now.Add(JobLease)), lane))
 }
 
 func (r SQLJobs) Heartbeat(ctx context.Context, j Job) error {
@@ -110,10 +113,10 @@ func (r SQLJobs) MarkRetry(ctx context.Context, id int64, attempt int, delay tim
 func (r SQLJobs) ChangeJob(ctx context.Context, j Job, status JobStatus, payload string) error {
 	switch status {
 	case JobCanceled:
-		return jobUpdated(r.DB.ExecContext(ctx, `UPDATE jobs SET status='canceled',payload=$1,
+		return jobUpdated(DatabaseConn(ctx, r.DB).ExecContext(ctx, `UPDATE jobs SET status='canceled',payload=$1,
 			finished_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$2 AND status='pending'`, payload, j.ID))
 	case JobPending:
-		return jobUpdated(r.DB.ExecContext(ctx, `UPDATE jobs SET status='pending', attempts=0, error=NULL,
+		return jobUpdated(DatabaseConn(ctx, r.DB).ExecContext(ctx, `UPDATE jobs SET status='pending', attempts=0, error=NULL,
 			finished_at=NULL,next_run_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP
 			WHERE id=$1 AND status='dead'`, j.ID))
 	default:

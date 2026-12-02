@@ -166,3 +166,7 @@ func (s *Store) WithCredentialSession(ctx context.Context, userID int64, passwor
 func (s *Store) PostgresCleanup() repository.CleanupRepository {
 	return repository.SQLCleanup{DB: s.db}
 }
+
+func (s *Store) CPanelImports() repository.CPanelImports {
+	return repository.SQLCPanelImports{DB: s.db}
+}

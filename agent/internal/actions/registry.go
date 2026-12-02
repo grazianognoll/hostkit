@@ -82,6 +82,7 @@ func NewRegistry() Registry {
 		ActionSiteStop:             scopeFilesystem,
 		ActionSiteDelete:           scopeFilesystem,
 		ActionSiteStatus:           scopeFilesystem,
+		ActionCPanelCopyWeb:        scopeFilesystem,
 		ActionSetDiskQuota:         scopeFilesystem,
 		ActionCollectResourceUsage: scopeFilesystem,
 		ActionSetContainerLimits:   scopeFilesystem,

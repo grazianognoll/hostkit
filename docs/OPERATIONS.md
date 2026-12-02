@@ -4,7 +4,7 @@ Apply the numbered panel migrations and deploy matching backend and agent versio
 
 ## Jobs and recovery
 
-The workers claim ready jobs and serialize dispatch per tenant. A claim has a five-minute lease and renews it every minute. On startup and during normal polling, either worker can reclaim an expired lease for its queue. A stale claim cannot finish or reschedule a reclaimed job. A pending job in backoff retains its place in the tenant queue.
+The general, backup, and cPanel import workers claim ready jobs and serialize dispatch per tenant. A claim has a five-minute lease and renews it every minute. On startup and during normal polling, either worker can reclaim an expired lease for its queue. A stale claim cannot finish or reschedule a reclaimed job. A pending job in backoff retains its place in the tenant queue.
 
 Retryable actions use exponential backoff with jitter. The first delay ranges from 2.5 to 5 seconds. It doubles on later failures up to a 300-second ceiling. The attempt budget includes the initial dispatch and crashed attempts. Exhausted agent jobs move to `dead` with the most recent error. Invalid payloads and other terminal workflow errors can use `failed`. An interrupted restore requires destination verification and ends in `failed` without automatic replay. Backup jobs keep their one-attempt policy.
 
@@ -19,6 +19,10 @@ Retryable actions use exponential backoff with jitter. The first delay ranges fr
 `POST /api/admin/jobs` and the on-demand reconcile route accept `Idempotency-Key`. Use the same key for repeated submissions of the same intent and a fresh key for new work. The key is scoped to the actor, tenant, and action. Reuse returns the original job even if the submitted contents differ. Periodic scans and automated corrections also use stored keys. Resource-specific endpoints have their own reservation or lifecycle rules and do not use this header. A lease and a database idempotency key do not provide an atomic commit across the panel and an external service. An agent call interrupted before confirmation can have applied its changes.
 
 List jobs at `GET /api/admin/jobs`. The admin retry and cancel routes accept standalone disk-limit and read-only jobs. Retry is allowed from `dead` for payloads without scrubbed credentials. Cancel is allowed from `pending`. Use the applicable tenant, database, website, mail, or backup workflow for other jobs. Terminal payloads remain scrubbed.
+
+## cPanel imports
+
+Use the [cPanel migration runbook](MIGRATION-CPANEL.md) to provision private staging and the agent delivery mount. The dedicated import page supports cancellation of pending requests and resuming exhausted website-copy jobs.
 
 ## Reconciliation
 
