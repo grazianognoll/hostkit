@@ -165,6 +165,19 @@ func (e *Executor) siteCommand(action string, payload json.RawMessage) (string, 
 	if err != nil {
 		return "", err
 	}
+	if action == ActionSiteRestart {
+		if !exists {
+			return "", fmt.Errorf("site has no deployed manifest")
+		}
+		if _, err := e.files.Lstat(siteStopPath(req.SiteID)); !os.IsNotExist(err) {
+			return "", fmt.Errorf("restart requires an active site")
+		}
+		args := append(siteComposeArgs(req.Tenant, home, req.SiteID), "restart")
+		if _, err := e.host.run(ctx, home, nil, nil, "docker", args...); err != nil {
+			return "", fmt.Errorf("site restart failed")
+		}
+		return "site restarted", nil
+	}
 	if exists {
 		args := siteComposeArgs(req.Tenant, home, req.SiteID)
 		if _, err := e.host.run(ctx, home, nil, nil, "docker", append(args, "stop")...); err != nil {

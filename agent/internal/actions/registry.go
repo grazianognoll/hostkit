@@ -6,20 +6,24 @@ import (
 )
 
 const (
-	ActionSetTenantSuspension = "set_tenant_suspension"
-	ActionDeleteLinuxUser     = "delete_linux_user"
-	ActionCreateLinuxUser     = "create_linux_user"
-	ActionScaffoldTenantFiles = "scaffold_tenant_files"
-	ActionDeployTenantStack   = "deploy_tenant_stack"
-	ActionRotateSFTPPassword  = "rotate_sftp_password"
-	ActionSetSFTPPasswordAuth = "set_sftp_password_auth"
-	ActionSyncAuthorizedKeys  = "sync_authorized_keys"
-	ActionUpdateDomainRouting = "update_domain_routing"
-	ActionSiteDeploy          = "site_deploy"
-	ActionSiteStart           = "site_start"
-	ActionSiteStop            = "site_stop"
-	ActionSiteDelete          = "site_delete"
-	ActionSiteStatus          = "site_status"
+	ActionSetTenantSuspension  = "set_tenant_suspension"
+	ActionDeleteLinuxUser      = "delete_linux_user"
+	ActionCreateLinuxUser      = "create_linux_user"
+	ActionScaffoldTenantFiles  = "scaffold_tenant_files"
+	ActionDeployTenantStack    = "deploy_tenant_stack"
+	ActionRotateSFTPPassword   = "rotate_sftp_password"
+	ActionSetSFTPPasswordAuth  = "set_sftp_password_auth"
+	ActionSyncAuthorizedKeys   = "sync_authorized_keys"
+	ActionUpdateDomainRouting  = "update_domain_routing"
+	ActionSiteDeploy           = "site_deploy"
+	ActionSiteStart            = "site_start"
+	ActionSiteApplyRuntime     = "site_apply_runtime"
+	ActionSiteApplyEnvironment = "site_apply_environment"
+	ActionSiteRestart          = "site_restart"
+	ActionSiteStop             = "site_stop"
+	ActionSiteDelete           = "site_delete"
+	ActionSiteLogs             = "site_logs"
+	ActionSiteStatus           = "site_status"
 
 	ActionSetDiskQuota         = "set_disk_quota"
 	ActionCollectResourceUsage = "collect_resource_usage"
@@ -80,7 +84,11 @@ func NewRegistry() Registry {
 		ActionSiteDeploy:           scopeFilesystem,
 		ActionSiteStart:            scopeFilesystem,
 		ActionSiteStop:             scopeFilesystem,
+		ActionSiteRestart:          scopeFilesystem,
+		ActionSiteApplyRuntime:     scopeFilesystem,
+		ActionSiteApplyEnvironment: scopeFilesystem,
 		ActionSiteDelete:           scopeFilesystem,
+		ActionSiteLogs:             scopeFilesystem,
 		ActionSiteStatus:           scopeFilesystem,
 		ActionCPanelCopyWeb:        scopeFilesystem,
 		ActionCPanelImportMySQL:    scopeFilesystem,

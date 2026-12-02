@@ -102,3 +102,18 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.customer-site-logs {
+  max-block-size: 28rem;
+  max-inline-size: min(100%, 72rem);
+  overflow: auto;
+  margin: 0;
+  font-family: monospace;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.customer-site-logs--wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

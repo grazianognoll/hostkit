@@ -242,6 +242,9 @@ func (s *Server) v1Dispatch(w http.ResponseWriter, r, legacy *http.Request, rout
 		}
 		query.Set("target", target)
 	}
+	if route.path == "/sites/{id}/logs" {
+		query = r.URL.Query()
+	}
 	if route.legacyPath != "" {
 		legacy.URL.Path = strings.NewReplacer("{id}", r.PathValue("id"), "{site}", r.PathValue("site")).Replace(route.legacyPath)
 	}
@@ -265,6 +268,8 @@ func v1CheckQuery(w http.ResponseWriter, r *http.Request, route v1Route) bool {
 		switch name {
 		case "limit", "cursor":
 			allowed = route.list != ""
+		case "tail", "since", "stream":
+			allowed = route.path == "/sites/{id}/logs"
 		case "target":
 			allowed = route.path == "/backups/snapshots"
 		case "timeout":
@@ -299,7 +304,7 @@ func (s *Server) v1PrepareMutation(w http.ResponseWriter, r, legacy *http.Reques
 	if route.destructive {
 		delete(input, "confirm")
 	}
-	if route.destructive && !confirmed {
+	if route.destructive && !confirmed && !(route.path == "/backups/restores" && r.URL.Query().Get("dry_run") == "true") {
 		writeV1Error(w, 400, "confirmation_required", map[string]any{"hint": route.description + " Resubmit with confirm set to true."})
 		return false
 	}

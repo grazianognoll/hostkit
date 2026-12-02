@@ -28,7 +28,7 @@ Choose each scope explicitly. Write and deploy scopes grant no read permissions.
 | `deploy` | Deploy the tenant stack or deploy, start, and stop individual sites. |
 | `databases:write` | Create and manage databases, database users, remote access settings and grants. Requires the tenant's database feature (`mysql`). |
 | `mail:write` | Change mail domains, mailboxes and forwarding rules. Requires the tenant's `mailcow` feature. |
-| `dns:write` | POST to check or publish mail DNS at `/api/me/mailcow/dns`. Requires the tenant's `mailcow` feature and the existing DNS ownership and provider checks. |
+| `dns:write` | Edit verified zones through `/api/v1/dns/zones/{domain}/records`. Checking and publishing mail DNS still requires the tenant's `mailcow` feature. [Customer DNS records](DNS-API.md) |
 | `backups:write` | Start backups and restore snapshots when backups are enabled. |
 | `billing:read` | GET on `/api/me/billing` for plan and subscription data. |
 | `admin:read` | GET on exactly `/api/admin/tenants`, `/api/admin/jobs`, `/api/admin/health`, and `/api/admin/plans`. |

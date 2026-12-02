@@ -37,7 +37,7 @@ type scope struct {
 
 var scopes = map[string]scope{
 	Read: {}, SitesWrite: {}, Deploy: {}, DatabasesWrite: {feature: "mysql"},
-	MailWrite: {feature: "mailcow"}, DNSWrite: {feature: "mailcow"},
+	MailWrite: {feature: "mailcow"}, DNSWrite: {},
 	BackupsWrite: {}, BillingRead: {},
 	AdminRead: {admin: true}, AdminWrite: {admin: true},
 }

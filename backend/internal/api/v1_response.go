@@ -191,6 +191,10 @@ func (s *Server) v1Render(w http.ResponseWriter, r *http.Request, route v1Route,
 	if r.PathValue("id") != "" {
 		id = r.PathValue("id")
 	}
+	if route.object == "site_environment_entry" {
+		data["site_id"] = r.PathValue("id")
+		id = v1String(data["name"])
+	}
 	if id == "" {
 		for _, name := range []string{"deleted_domain_id", "deleted_rule_id", "domain_id"} {
 			if id = v1String(data[name]); id != "" {

@@ -8,14 +8,15 @@ import (
 )
 
 type Record struct {
-	ID       string `json:"id,omitempty"`
-	Type     string `json:"type"`
-	Name     string `json:"name"`
-	Content  string `json:"content"`
-	TTL      uint32 `json:"ttl,omitempty"`
-	Priority uint16 `json:"priority,omitempty"`
-	Comment  string `json:"comment,omitempty"`
-	Proxied  bool   `json:"proxied,omitempty"`
+	ID       string         `json:"id,omitempty"`
+	Type     string         `json:"type"`
+	Name     string         `json:"name"`
+	Content  string         `json:"content"`
+	TTL      int            `json:"ttl,omitempty"`
+	Data     map[string]any `json:"-"`
+	Priority uint16         `json:"priority,omitempty"`
+	Comment  string         `json:"comment,omitempty"`
+	Proxied  bool           `json:"proxied,omitempty"`
 }
 
 type Provider interface {

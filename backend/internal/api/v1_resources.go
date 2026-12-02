@@ -365,6 +365,21 @@ func (s *Server) v1Audit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"items": entries})
 }
 
+func (s *Server) v1BackupRun(w http.ResponseWriter, r *http.Request) {
+	if !s.cfg.BackupsEnabled {
+		writeJSON(w, 403, map[string]string{"code": "feature_not_enabled"})
+		return
+	}
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	job, err := s.store.Jobs().ByID(r.Context(), id)
+	if err != nil || job.TenantID == nil || *job.TenantID != v1Tenant(r) ||
+		(job.Type != repository.BackupRunJob && job.Type != repository.BackupRestoreJob) {
+		http.NotFound(w, r)
+		return
+	}
+	writeJSON(w, 200, v1JobView(job))
+}
+
 func (s *Server) v1BackupRuns(w http.ResponseWriter, r *http.Request) {
 	if !s.cfg.BackupsEnabled {
 		writeJSON(w, 403, map[string]string{"code": "feature_not_enabled"})

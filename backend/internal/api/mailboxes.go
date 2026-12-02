@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -51,15 +53,21 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var req struct {
-		ID          int64  `json:"mailbox_id"`
-		DomainID    int64  `json:"mailcow_domain_id"`
-		LocalPart   string `json:"local_part"`
-		DisplayName string `json:"display_name"`
-		Password    string `json:"password"`
-		QuotaMB     *int   `json:"quota_mb"`
-		Active      *bool  `json:"active"`
+		ID          int64   `json:"mailbox_id"`
+		DomainID    int64   `json:"mailcow_domain_id"`
+		LocalPart   string  `json:"local_part"`
+		DisplayName string  `json:"display_name"`
+		Password    *string `json:"password"`
+		QuotaMB     *int    `json:"quota_mb"`
+		Active      *bool   `json:"active"`
 	}
-	switch r.Method {
+	reset := strings.HasSuffix(r.URL.Path, "/reset-password") && principalFromContext(r.Context()).APIKey != nil
+	method := r.Method
+	if reset {
+		method = http.MethodPatch
+	}
+	generated := ""
+	switch method {
 	case http.MethodPost, http.MethodPatch:
 		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -76,19 +84,30 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	password := ""
+	if req.Password != nil {
+		password = *req.Password
+	} else if reset {
+		generated = rand.Text()
+		password = generated
+	}
+	if reset && password == "" {
+		writeJSON(w, 400, map[string]string{"error": "invalid mailbox password"})
+		return
+	}
 	req.LocalPart = strings.ToLower(strings.TrimSpace(req.LocalPart))
 	req.DisplayName = strings.TrimSpace(req.DisplayName)
-	if r.Method == http.MethodPost &&
-		(req.DomainID <= 0 || !mailLocalPart.MatchString(req.LocalPart) || len(req.LocalPart) > 64 || len(req.Password) < 8) {
+	if method == http.MethodPost &&
+		(req.DomainID <= 0 || !mailLocalPart.MatchString(req.LocalPart) || len(req.LocalPart) > 64 || len(password) < 8) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "valid domain ID, mailbox name and password of at least 8 characters are required"})
 		return
 	}
-	if r.Method == http.MethodPatch && req.Password != "" && (len(req.Password) < 8 || len(req.Password) > 1024 || strings.ContainsRune(req.Password, 0)) {
+	if method == http.MethodPatch && password != "" && (len(password) < 8 || len(password) > 1024 || strings.ContainsRune(password, 0)) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid mailbox password"})
 		return
 	}
-	if (r.Method == http.MethodPost || (r.Method == http.MethodPatch && req.Password != "")) && mailconfig.Backend() == "docker-mailserver" &&
-		(len(req.Password) > 72 || strings.ContainsRune(req.Password, 0) || strings.HasPrefix(req.LocalPart, "-")) {
+	if (method == http.MethodPost || (method == http.MethodPatch && password != "")) && mailconfig.Backend() == "docker-mailserver" &&
+		(len(password) > 72 || strings.ContainsRune(password, 0) || strings.HasPrefix(req.LocalPart, "-")) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "DMS requires a password of at most 72 bytes without NUL and a mailbox name that does not start with a hyphen"})
 		return
 	}
@@ -99,7 +118,7 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 	err := s.store.WithDatabaseTransaction(r.Context(), tenantID, func(ctx context.Context) error {
 		var err error
 		domainID := req.DomainID
-		if r.Method != http.MethodPost {
+		if method != http.MethodPost {
 			item, err = boxes.ByID(ctx, req.ID)
 			if err != nil || item.TenantID != tenantID {
 				return mailRequestError{http.StatusNotFound, "mailbox not found"}
@@ -117,13 +136,13 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 			return err
 		}
 		var limits planLimits
-		if r.Method != http.MethodDelete {
+		if !reset && method != http.MethodDelete {
 			limits, err = s.loadPlanLimits(ctx, tenantID)
 			if err != nil {
 				return err
 			}
 		}
-		if r.Method == http.MethodPost {
+		if method == http.MethodPost {
 			count, err := boxes.CountByTenantID(ctx, tenantID)
 			if err != nil {
 				return err
@@ -145,7 +164,7 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 			}
 			item = repository.MailcowMailbox{TenantID: tenantID, MailcowDomainID: domain.ID, LocalPart: req.LocalPart, Active: true}
 		}
-		if r.Method != http.MethodDelete {
+		if !reset && method != http.MethodDelete {
 			requested := item.QuotaMB
 			if req.QuotaMB != nil {
 				requested = *req.QuotaMB
@@ -165,7 +184,7 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 			return nil
 		}
 		address := item.LocalPart + "@" + domain.DomainName
-		if r.Method == http.MethodPatch && req.Password != "" {
+		if !reset && method == http.MethodPatch && password != "" {
 			resets, err := s.store.Drift().CredentialResets(ctx, tenantID, "mail")
 			if err != nil {
 				return err
@@ -176,20 +195,22 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 		}
 		input := map[string]any{"domain": domain.DomainName, "domain_id": domain.ID}
 		var action string
-		switch r.Method {
+		switch method {
 		case http.MethodPost:
 			item, err = boxes.Create(ctx, item)
-			input["local_part"], input["password"] = req.LocalPart, req.Password
+			input["local_part"], input["password"] = req.LocalPart, password
 			action, auditAction = "mailcow_add_mailbox", "create"
 		case http.MethodPatch:
 			if req.Active != nil {
 				item.Active = *req.Active
 			}
-			item, err = boxes.Update(ctx, item)
+			if !reset {
+				item, err = boxes.Update(ctx, item)
+			}
 			input["mailbox"] = address
 			action, auditAction = "mailcow_edit_mailbox", "update"
-			if req.Password != "" {
-				input["password"] = req.Password
+			if password != "" {
+				input["password"] = password
 				auditAction = "reset_password"
 			}
 		case http.MethodDelete:
@@ -200,7 +221,7 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 			return err
 		}
 		input["mailbox_id"] = item.ID
-		if r.Method != http.MethodDelete {
+		if method != http.MethodDelete {
 			input["name"], input["active"], input["quota_mb"] = item.DisplayName, item.Active, item.QuotaMB
 		}
 		job, err = s.enqueueAgentActionJob(ctx, user, action, &tenantID, input)
@@ -222,5 +243,35 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 		return
 	}
 	_ = s.audit(r.Context(), &user, "me.mailcow.mailbox."+auditAction, fmt.Sprintf("mailcow_mailbox:%d", item.ID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
+	if reset {
+		out := map[string]any{"job_id": job.ID}
+		if generated != "" {
+			out["password"] = generated
+		}
+		writeJSON(w, http.StatusAccepted, out)
+		return
+	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"mailbox": item, "job_id": job.ID})
+}
+
+// A managed alias must have an active source domain backed by HostKit mail.
+func (s *Server) managedAliasDomain(ctx context.Context, rule repository.EmailForwardRule) (repository.MailcowDomain, error) {
+	_, hostname, _ := strings.Cut(rule.Source, "@")
+	domain, err := s.store.MailcowDomains().ByDomainName(ctx, hostname)
+	missing := mailRequestError{http.StatusNotFound, "managed alias source domain not found"}
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain, missing
+	}
+	if err != nil {
+		return domain, err
+	}
+	if domain.TenantID != rule.TenantID || !domain.MailcowActive {
+		return domain, missing
+	}
+	err = s.requireMailOwnership(ctx, domain, false)
+	var failure mailRequestError
+	if errors.As(err, &failure) {
+		return domain, missing
+	}
+	return domain, err
 }

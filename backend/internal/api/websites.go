@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
 
@@ -58,6 +59,18 @@ func (s *Server) handleMeSiteSubpath(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/me/sites/"), "/")
+	if len(parts) >= 2 && parts[1] == "env" {
+		id, _ := strconv.ParseInt(parts[0], 10, 64)
+		switch {
+		case len(parts) == 2 && (r.Method == http.MethodGet || r.Method == http.MethodPost):
+			s.siteEnvironment(w, r, id, "")
+		case len(parts) == 3 && parts[2] != "" && (r.Method == http.MethodGet || r.Method == http.MethodPatch || r.Method == http.MethodDelete):
+			s.siteEnvironment(w, r, id, parts[2])
+		default:
+			http.NotFound(w, r)
+		}
+		return
+	}
 	if len(parts) == 2 || r.Method == http.MethodDelete {
 		s.handleSiteOperation(w, r, parts)
 		return
@@ -89,6 +102,7 @@ func (s *Server) handleMeSiteSubpath(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	var job repository.Job
 	err = s.store.WithDatabaseTransaction(r.Context(), *user.TenantID, func(ctx context.Context) error {
 		sites, err := s.store.Sites().ListByTenantID(ctx, *user.TenantID)
 		if err != nil {
@@ -108,7 +122,14 @@ func (s *Server) handleMeSiteSubpath(w http.ResponseWriter, r *http.Request) {
 					return withQuota(http.StatusForbidden, "tenant runtime budget cannot accommodate the new runtime", int64(limits.SiteServiceCapacity()), int64(repository.SiteServiceCount(sites)))
 				}
 			}
-			return s.store.Sites().UpdateRuntime(ctx, *user.TenantID, id, input.Runtime, input.Version)
+			if err := s.store.Sites().UpdateRuntime(ctx, site.TenantID, id, input.Runtime, input.Version); err != nil {
+				return err
+			}
+			if _, versioned := ctx.Value(v1PageKey).(v1Page); versioned {
+				job, err = s.enqueueAgentActionJob(ctx, user, jobs.SiteApplyRuntime, &site.TenantID, map[string]any{"site_id": id})
+				return err
+			}
+			return nil
 		}
 		return sql.ErrNoRows
 	})
@@ -120,6 +141,10 @@ func (s *Server) handleMeSiteSubpath(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.audit(r.Context(), &user, "me.sites.runtime", fmt.Sprintf("site:%d", id), "success", "{}")
+	if job.ID != 0 {
+		writeJSON(w, http.StatusAccepted, map[string]any{"job_id": job.ID})
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -279,18 +304,26 @@ func (s *Server) handleSiteOperation(w http.ResponseWriter, r *http.Request, par
 		s.handleSiteStatus(w, r, site)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "logs" && r.Method == http.MethodGet {
+		s.siteLogs(w, r, site)
+		return
+	}
 	var action string
 	if len(parts) == 1 && r.Method == http.MethodDelete {
 		action = "site_delete"
 	}
 	if len(parts) == 2 && r.Method == http.MethodPost {
 		switch parts[1] {
-		case "deploy", "start", "stop":
+		case "deploy", "start", "stop", "restart":
 			action = "site_" + parts[1]
 		}
 	}
 	if action == "" {
 		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if action == "site_restart" && site.DeploymentStatus != "active" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "restart requires an active site"})
 		return
 	}
 	if action == "site_deploy" || action == "site_start" {

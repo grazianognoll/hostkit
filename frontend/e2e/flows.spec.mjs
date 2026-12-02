@@ -212,3 +212,35 @@ test("customer creates an API key, saves it once, and revokes it", async ({ page
   await page.getByRole("dialog").getByRole("button", { name: "Revoke key", exact: true }).click();
   await expect(row.getByText("Revoked", { exact: true })).toBeVisible();
 });
+
+test("manage site environment and read logs", async ({ page, apiMock }) => {
+  const mock = await apiMock("client");
+  await page.goto("/sites/domains");
+  await page.getByRole("tab", { name: "Environment" }).click();
+  await expect(page.getByText("54321abcde12")).toBeVisible();
+  await page.getByRole("button", { name: "Add variable" }).click();
+  await page.getByLabel("Variable name").fill("NEW_TOKEN");
+  await page.getByLabel("Value", { exact: true }).fill("write-only-value");
+  await page.getByRole("button", { name: "Save variable" }).click();
+  await expect(page.getByRole("row").filter({ hasText: "NEW_TOKEN" })).toBeVisible();
+  await expect(page.getByText("write-only-value")).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit NEW_TOKEN" }).click();
+  await expect(page.getByLabel("Value", { exact: true })).toHaveValue("");
+  await page.getByLabel("Value", { exact: true }).fill("replacement");
+  await page.getByRole("button", { name: "Save variable" }).click();
+  await page.getByRole("button", { name: "Delete NEW_TOKEN" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete variable" }).click();
+  await expect(page.getByRole("row").filter({ hasText: "NEW_TOKEN" })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Logs", exact: true }).click();
+  const logs = page.getByRole("region", { name: "Site logs" });
+  await expect(logs).toContainText("Application ready");
+  await page.getByRole("switch", { name: "Wrap lines" }).click();
+  await expect(logs).toHaveCSS("white-space", "pre");
+  await expect(page.getByRole("button", { name: "Copy logs" })).toBeEnabled();
+  await page.getByLabel("Stream").selectOption("stderr");
+  await expect(logs).toContainText("Application ready");
+  const seen = page.waitForRequest((request) => request.url().includes("/logs?tail=200&stream=stderr"));
+  await page.getByRole("button", { name: "Refresh logs" }).click();
+  await seen;
+  expect(mock.calls.some(({method, path}) => method === "PATCH" && path.endsWith("/env/NEW_TOKEN"))).toBe(true);
+});

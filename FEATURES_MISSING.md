@@ -6,6 +6,7 @@
 
 - Session authentication with Argon2id, admin MFA by default, optional client MFA, TOTP and passkeys, recovery codes, atomic password resets with credential revocation, recent sign-in for factor changes, access audit and tenant-scoped client APIs.
 - Tenant provisioning and suspension, SFTP keys and password controls, static/PHP/Node site lifecycle, renewable DNS ownership checks, DNS pointing diagnostics and per-domain redirects.
+- Per-site environment variables with write-only secrets, queued runtime changes and restart, bounded site logs, and verified-zone DNS records through the customer API. [Site operations](docs/WEBSITES.md#environment-and-logs) · [Customer DNS records](docs/DNS-API.md)
 - Private customer MySQL and PostgreSQL with agent-confirmed lifecycle, scoped users and grants, usage collection and size-limit enforcement. MySQL remote allowlists require a separate TLS-enabled deployment.
 - Mailcow and Docker Mailserver ownership-checked domain deletion and mailbox lifecycle, alias sync, quotas and health, manual DNS instructions and Cloudflare mail DNS publishing and verification.
 - Admin cPanel backup upload or SSH pull, saved dry-run plans, and resumable draft website and optional MySQL, mail, and TLS restore. [cPanel migration](docs/MIGRATION-CPANEL.md)
@@ -34,8 +35,8 @@
 
 - Online shrink of Compose-only loop-backed filesystems and automatic migration from measured homes. The standalone agent uses the raw Docker socket.
 
-- End-to-end SMTP delivery probes, generic DNS zone management and certificate issuance or expiry reporting in the panel.
+- End-to-end SMTP delivery probes, a general DNS records editor in the panel, and certificate issuance or expiry reporting.
 - Stripe metered billing and HostKit-generated invoices. Customers can access Stripe invoices through the Customer Portal.
 - An automated database rename or swap after a staged restore, and a general managed database credential-rotation workflow.
 - Automatic recovery of quota-blocked databases and remaining unmanaged drift, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
-- Tenant team roles, browser file management, full access-log viewer, cron management, one-click installs, Git deploy and staging workflows.
+- Tenant team roles, browser file management, searchable archival access logs, cron management, one-click installs, Git deploy and staging workflows.

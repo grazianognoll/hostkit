@@ -2,7 +2,7 @@
 
 Use the panel's HTTPS origin and the `/api/v1/` base path. Discover the contract at `/api/v1/openapi.json` and agent recipes at `/llms.txt`. These documents and the error catalogue at `/api/v1/errors` are public and cacheable.
 
-Create a **customer API key** in the panel with the scopes listed for the intended operations. Send it as an Authorization bearer credential and omit cookies. Browser sessions, administrator keys, SSH key management, password changes and key management are outside this API. Legacy `/api/me/*` endpoints retain their own contracts.
+Create a **customer API key** in the panel with the scopes listed for the intended operations. Send it as an Authorization bearer credential and omit cookies. Browser sessions, administrator keys, SSH key management, account password changes and key management are outside this API. Legacy `/api/me/*` endpoints retain their own contracts.
 
 ## Requests and responses
 
@@ -78,3 +78,26 @@ hk -H 'Content-Type: application/json' -H 'Idempotency-Key: restore-docs-export-
 Apply the SQLite or PostgreSQL migrations with the normal upgrade procedure. Use the existing [API-key configuration](API-KEYS.md#environment), with a stable pepper shared by all API instances so digests and cursors remain valid across instances and restarts. Key budgets and wait slots are local to each process. The database coordinates replay reservations across processes.
 
 Route both `/api/*` and `/llms.txt` to the Go API. The systemd production and Compose-only Traefik overlays include both. If the panel uses Next.js as its proxy, set `HOSTKIT_API_UPSTREAM` at build time and runtime. Keep external proxy response deadlines long enough for the operation and its requested wait. Next.js allows up to 100 seconds for its upstream rewrites. API key scopes, feature toggles, mail, DNS, backup, and agent configuration remain prerequisites for the corresponding operations.
+
+## Site operations
+
+| Scope | Operation | Behavior |
+| --- | --- | --- |
+| `read` | `GET /sites/{id}/env` or `GET /sites/{id}/env/{name}` | Read metadata and non-secret values |
+| `sites:write` | `POST /sites/{id}/env` | Create a variable with `name`, `value`, and explicit `secret` |
+| `sites:write` | `PATCH /sites/{id}/env/{name}` | Replace `value` and `secret` |
+| `sites:write` | `DELETE /sites/{id}/env/{name}?confirm=true` | Remove a variable |
+| `sites:write` | `PATCH /sites/{id}` | Queue a validated runtime change. Supported versions are PHP 8.2, 8.3 and 8.4, and Node 22 |
+| `deploy` | `POST /sites/{id}/restart` | Restart existing containers for an active site |
+| `read` | `GET /sites/{id}/logs?tail=200&stream=all` | Return recent logs in `data.text` |
+
+Environment mutations return the apply job. Use the job status to confirm application. A successful job for a draft or stopped site saves the change for its next deployment or start. Secret values are write-only. Environment list results use `data.entries`. Read the [website operations guide](WEBSITES.md#environment-and-logs) for value limits, Compose requirements and log retention.
+
+Log reads accept `tail` from 1 to 5,000, optional RFC 3339 `since`, and `stream` set to `all`, `stdout` or `stderr`. The tenant shares a dedicated log bucket across its API keys and panel sessions.
+
+## DNS, mail and backups
+
+- Manage verified customer zones with `dns:write`. Manual zones return publication instructions. [Customer DNS records](DNS-API.md)
+- List aliases using `GET /mail/aliases` with `read`. Use `mail:write` to create an alias or update and delete it by ID. The source hostname must be an active, verified managed mail domain. An alias can change its local part or destination within the same source domain. Mailcow and Docker Mailserver use their existing managed-alias synchronization and limits.
+- Use `PATCH /mailboxes/{id}` to edit `quota_mb`. Use `POST /mailboxes/{id}/reset-password` with `mail:write` for a password rotation. Supply `password` or omit it to generate one. The generated password appears only in the original response. Save it securely and wait for the job to succeed before using it.
+- Use `GET /backups/{id}` with `read` for run details. Call `POST /backups/restores?dry_run=true` with `backups:write` using the intended selection. The preview resolves owned source and destination resources and describes the replacement or import without queueing work. It does not contact the repository to confirm snapshot contents or availability. Use the snapshot listing before confirming a restore.

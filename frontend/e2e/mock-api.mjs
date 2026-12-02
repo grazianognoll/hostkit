@@ -73,8 +73,9 @@ export async function mockApi(page, role) {
       "GET /api/admin/tenants/1/billing/outbox",
     ].includes(key);
     const keyRequest = /^\/api\/(?:me|admin)\/api-keys(?:\/\d+|\/revoke-all)?$/.test(url.pathname);
+    const envMutation = method !== "GET" && /^\/api\/me\/sites\/1\/env(?:\/[A-Z0-9_]+)?$/.test(url.pathname);
     const mutation = mutations[key] ?? mutations[template];
-    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || mutation || loginFinish || keyRequest)) {
+    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || mutation || envMutation || loginFinish || keyRequest)) {
       unmocked.push(`${key}${url.search}`);
       return send(404, { error: "Unmocked API call" });
     }
@@ -93,6 +94,16 @@ export async function mockApi(page, role) {
       return send(403, { error: "Invalid CSRF token" });
     }
 
+    if (envMutation) {
+      const entries = data["GET /api/me/sites/1/env"].entries;
+      const input = method === "DELETE" ? {} : request.postDataJSON();
+      const name = input.name || url.pathname.split("/").at(-1);
+      const index = entries.findIndex((entry) => entry.name === name);
+      if (index >= 0) entries.splice(index, 1);
+      if (method !== "DELETE") entries.push({ name, secret: input.secret, fingerprint: "abcdef012345",
+        updated_at: "2026-01-02T12:00:00Z", ...(!input.secret && { value: input.value }) });
+      return send(202, { job_id: completedJob.id });
+    }
     if (keyRequest) {
       if (method === "GET") {
         return send(200, {

@@ -215,13 +215,13 @@ func TestScopeJobChecksTenantResources(t *testing.T) {
  CREATE TABLE managed_database_users (tenant_id INTEGER, username TEXT);
  INSERT INTO managed_database_users VALUES (1, 't0000000000000001_user'), (2, 't0000000000000002_user');
  CREATE TABLE feature_toggles (id INTEGER, tenant_id INTEGER, feature_name TEXT, enabled INTEGER, limit_value INTEGER, created_at DATETIME, updated_at DATETIME);
- CREATE TABLE sites (id INTEGER, tenant_id INTEGER, name TEXT, path TEXT, metadata TEXT, runtime TEXT, runtime_version TEXT, created_at DATETIME, updated_at DATETIME, deployment_status TEXT);
+ CREATE TABLE sites (id INTEGER PRIMARY KEY, tenant_id INTEGER, name TEXT, path TEXT, metadata TEXT, runtime TEXT, runtime_version TEXT, created_at DATETIME, updated_at DATETIME, deployment_status TEXT);
  INSERT INTO sites VALUES (1, 1, 'owned', '/srv/clients/client1', '{}', 'static', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'draft'), (2, 2, 'foreign', '/srv/clients/client2', '{}', 'static', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'draft');
  CREATE TABLE domains (id INTEGER, site_id INTEGER, hostname TEXT, dns_status TEXT, active INTEGER, verified BOOLEAN, created_at DATETIME, updated_at DATETIME, verification_token TEXT, verification_status TEXT, checked_at BIGINT, routing TEXT, claim_expires_at BIGINT, routing_revision BIGINT, proof_checked_at BIGINT, proof_missing_since BIGINT);
  INSERT INTO domains VALUES (1, 1, 'example.test', 'unchecked', 1, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '', 'verified', 0, '{}', 0, 0, unixepoch(), 0);`); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"0029_plans.sql", "0035_stripe.sql", "0038_runtime_budget.sql"} {
+	for _, name := range []string{"0029_plans.sql", "0035_stripe.sql", "0038_runtime_budget.sql", "0042_site_environment.sql"} {
 		migration, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -251,6 +251,9 @@ func TestScopeJobChecksTenantResources(t *testing.T) {
 		{"owned routing domain", "update_domain_routing", `{"domains":["example.test"]}`, "t0000000000000001", &tenantID},
 		{"unowned routing domain", "update_domain_routing", `{"domains":["other.test"]}`, "", &tenantID},
 		{"unowned routing site", "update_domain_routing", `{"site_id":2}`, "", &tenantID},
+		{"unowned restart", "site_restart", `{"site_id":2}`, "", &tenantID},
+		{"unowned environment apply", SiteApplyEnvironment, `{"site_id":2}`, "", &tenantID},
+		{"unowned runtime apply", SiteApplyRuntime, `{"site_id":2}`, "", &tenantID},
 		{"unowned site delete", "site_delete", `{"site_id":2}`, "", &tenantID},
 		{"invalid direct start", "site_start", `{"site_id":0}`, "", &tenantID},
 		{"missing tenant", "rotate_sftp_password", `{}`, "", nil},

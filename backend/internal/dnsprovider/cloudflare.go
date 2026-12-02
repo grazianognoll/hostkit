@@ -62,6 +62,9 @@ func (c *Cloudflare) call(ctx context.Context, method, path string, body any) (e
 		return out, fmt.Errorf("Cloudflare request failed: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return out, ErrRecordNotFound
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return out, fmt.Errorf("Cloudflare returned HTTP %d", resp.StatusCode)
 	}

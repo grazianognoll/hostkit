@@ -19,6 +19,8 @@ type Store interface {
 	SFTPSettings() SFTPSettingRepository
 	SSHKeys() SSHKeyRepository
 	Sites() SiteRepository
+	SiteEnvironment() SiteEnvironmentRepository
+	DNSZones() DNSZoneRepository
 	Domains() DomainRepository
 	EmailForwardRules() EmailForwardRuleRepository
 	Jobs() JobRepository
