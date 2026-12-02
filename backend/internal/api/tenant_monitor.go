@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"errors"
 	"log/slog"
@@ -124,7 +125,7 @@ func (s *Server) collectTenant(ctx context.Context, p *operationSnapshot, tenant
 			}
 			id := strconv.FormatInt(domain.ID, 10)
 			probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-			expiry, err := certificateExpiry(probeCtx, domain.Hostname, alerting.PublicDial)
+			expiry, err := certificateExpiry(probeCtx, domain.Hostname, alerting.PublicDial, nil)
 			cancel()
 			m.sample(p, "cert_probe_success", metricBool(err == nil), id)
 			p.alert("CertificateProbeFailing", id, err != nil)
@@ -137,7 +138,7 @@ func (s *Server) collectTenant(ctx context.Context, p *operationSnapshot, tenant
 	return counts
 }
 
-func certificateExpiry(ctx context.Context, host string, dial func(context.Context, string, string) (net.Conn, error)) (time.Time, error) {
+func certificateExpiry(ctx context.Context, host string, dial func(context.Context, string, string) (net.Conn, error), roots *x509.CertPool) (time.Time, error) {
 	host, err := normalizeHostname(host)
 	if err != nil {
 		return time.Time{}, err
@@ -152,18 +153,37 @@ func certificateExpiry(ctx context.Context, host string, dial func(context.Conte
 	defer conn.Close()
 	// This observation checks hostname and expiry separately so an expired
 	// leaf remains visible. No HTTP requests or credentials cross this connection.
-	client := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: true})
+	client := tls.Client(conn, &tls.Config{
+		ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: roots,
+		InsecureSkipVerify: true, // handshake must complete so expired leaves can be read
+		VerifyConnection: func(state tls.ConnectionState) error {
+			return verifyObservedCertificate(host, roots, state)
+		},
+	})
 	if err := client.HandshakeContext(ctx); err != nil {
 		return time.Time{}, err
 	}
-	certs := client.ConnectionState().PeerCertificates
-	if len(certs) == 0 {
-		return time.Time{}, errors.New("missing peer certificate")
+	return client.ConnectionState().PeerCertificates[0].NotAfter, nil
+}
+
+func verifyObservedCertificate(host string, roots *x509.CertPool, state tls.ConnectionState) error {
+	if len(state.PeerCertificates) == 0 {
+		return errors.New("missing peer certificate")
 	}
-	if err := certs[0].VerifyHostname(host); err != nil {
-		return time.Time{}, err
+	leaf := state.PeerCertificates[0]
+	if err := leaf.VerifyHostname(host); err != nil {
+		return err
 	}
-	return certs[0].NotAfter, nil
+	intermediates := x509.NewCertPool()
+	for _, cert := range state.PeerCertificates[1:] {
+		intermediates.AddCert(cert)
+	}
+	// Verify the chain as it stood just before expiry so expired-but-trusted
+	// certificates remain visible, while untrusted issuers are rejected.
+	_, err := leaf.Verify(x509.VerifyOptions{
+		DNSName: host, Intermediates: intermediates, Roots: roots, CurrentTime: leaf.NotAfter.Add(-time.Second),
+	})
+	return err
 }
 
 func (s *Server) quotaObservations(ctx context.Context, tenant repository.Tenant) map[string]int {

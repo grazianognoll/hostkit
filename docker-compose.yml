@@ -110,7 +110,7 @@ services:
       - gocache:/root/.cache/go-build
 
   backend:
-    image: golang:1.25
+    image: golang:1.26
     working_dir: /workspace
     command: ["/bin/sh", "/workspace/deploy/dev-backend.sh"]
     environment:

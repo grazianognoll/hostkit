@@ -18,10 +18,10 @@ jobs:
       run:
         working-directory: ${{ matrix.module }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.25.x"
+          go-version: "1.26.x"
           cache-dependency-path: |
             backend/go.sum
             agent/go.sum
@@ -37,8 +37,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm
@@ -59,10 +59,10 @@ jobs:
         options: --health-cmd "pg_isready -U postgres -d parity" --health-interval 2s --health-retries 20
         ports: ["5432/tcp"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.25.x"
+          go-version: "1.26.x"
           cache-dependency-path: backend/go.sum
       - name: Compare SQLite and PostgreSQL from empty to head
         working-directory: backend
@@ -83,7 +83,7 @@ jobs:
       COMPOSE_PROJECT_NAME: hostkitsmoke
       COMPOSE_FILE: docker-compose.yml:deploy/compose.smoke.yml
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Generate disposable configuration
         run: |
           scripts/gen-env.sh
@@ -108,7 +108,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Check standalone profile selection and merged configuration
         run: scripts/test-compose-pi.sh
       - name: Build the standalone images for Linux arm64
@@ -133,7 +133,7 @@ jobs:
       HOSTKIT_SFTP_PORT: "2222"
       HOSTKIT_RECONCILE_INTERVAL: "0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Generate disposable configuration and select quota capabilities
         run: |
           scripts/gen-env.sh --standalone

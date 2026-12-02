@@ -2,7 +2,7 @@ FROM docker:cli AS docker-cli
 FROM mysql:8.4 AS mysql-client
 FROM restic/restic:0.20.0 AS restic
 FROM postgres:16 AS postgres-client
-FROM golang:1.25-trixie
+FROM golang:1.26-trixie
 
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
