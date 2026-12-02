@@ -673,7 +673,7 @@ func manualZoneRecord(rr dns.RR) (dnsprovider.Record, bool) {
 	record := dnsprovider.Record{
 		Type: dns.TypeToString[header.Rrtype],
 		Name: strings.ToLower(strings.TrimSuffix(header.Name, ".")),
-		TTL:  header.Ttl,
+		TTL:  int(header.Ttl),
 	}
 	if header.Class != dns.ClassINET {
 		return record, false

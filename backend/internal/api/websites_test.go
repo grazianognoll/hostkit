@@ -144,7 +144,7 @@ func TestSiteOperationsConfirmOnlyAfterAgentSuccess(t *testing.T) {
 			}
 		case "site_status":
 			res.Output = `[{"Service":"site-1-web","State":"running","Health":"healthy","ExitCode":0}]`
-		case "site_stop", "site_delete":
+		case "site_stop", "site_delete", "site_restart":
 		default:
 			t.Errorf("unexpected action %s", req.Action)
 		}
@@ -165,7 +165,7 @@ func TestSiteOperationsConfirmOnlyAfterAgentSuccess(t *testing.T) {
 			t.Fatalf("deployment = %q (%v), want %q", saved.DeploymentStatus, err, want)
 		}
 	}
-	for _, action := range []string{"/deploy", "/start", "/stop"} {
+	for _, action := range []string{"/deploy", "/start", "/stop", "/restart"} {
 		request(http.MethodPost, base+action, 2, http.StatusNotFound)
 	}
 	request(http.MethodGet, base+"/status", 2, http.StatusNotFound)
@@ -196,6 +196,11 @@ func TestSiteOperationsConfirmOnlyAfterAgentSuccess(t *testing.T) {
 	if result := request(http.MethodGet, base+"/status", 1, http.StatusOK); !strings.Contains(result.Body.String(), `"Health":"healthy"`) {
 		t.Fatalf("real container status missing: %s", result.Body)
 	}
+	request(http.MethodPost, base+"/restart", 1, http.StatusAccepted)
+	if err := worker.ProcessOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status("active")
 	request(http.MethodPost, base+"/stop", 1, http.StatusAccepted)
 	status("active")
 	if err := worker.ProcessOnce(ctx); err != nil {

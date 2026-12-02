@@ -191,12 +191,29 @@ func (s *Server) handleBackups(w http.ResponseWriter, r *http.Request) {
 				errorResponse(http.StatusInternalServerError, "could not load backup resources")
 				return
 			}
-			if _, err := jobs.ResolveBackupRestore(ctx, s.store, tenantID, assets, *request.Restore); err != nil {
+			resolved, err := jobs.ResolveBackupRestore(ctx, s.store, tenantID, assets, *request.Restore)
+			if err != nil {
 				if errors.Is(err, jobs.ErrBackupSelection) {
 					errorResponse(http.StatusNotFound, "restore resource not found")
 				} else {
 					errorResponse(http.StatusInternalServerError, "could not load restore resources")
 				}
+				return
+			}
+			if isV1DryRun(ctx) {
+				effects := map[string]string{"export": "Create a new export directory in the tenant home", "replace": "Replace the live site webroot and recreate its containers", "import": "Import into the selected destination"}
+				preview := map[string]any{"effect": effects[request.Restore.Mode], "mode": request.Restore.Mode,
+					"resource": resolved.Asset, "snapshot": request.Restore.Snapshot, "target": request.Restore.Target}
+				if request.Restore.Mode == "replace" {
+					preview["destination_path"] = fmt.Sprintf("sites/%d/public", resolved.Asset.ID)
+				}
+				if resolved.Destination.ID != 0 {
+					preview["destination"] = resolved.Destination
+				}
+				if len(resolved.Mailboxes) != 0 {
+					preview["mailboxes"] = resolved.Mailboxes
+				}
+				writeJSON(w, http.StatusOK, preview)
 				return
 			}
 		}

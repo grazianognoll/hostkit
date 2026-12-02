@@ -38,7 +38,7 @@ func TestScopesAndCIDRs(t *testing.T) {
 		{[]string{Deploy}, false, []string{Deploy}},
 		{[]string{DatabasesWrite}, false, []string{DatabasesWrite}},
 		{[]string{MailWrite}, false, nil},
-		{[]string{DNSWrite}, false, nil},
+		{[]string{DNSWrite}, false, []string{DNSWrite}},
 		{[]string{"read ", "READ"}, false, nil},
 		{[]string{AdminRead}, false, nil},
 		{[]string{AdminRead, AdminWrite}, true, []string{AdminRead, AdminWrite}},

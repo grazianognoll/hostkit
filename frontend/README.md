@@ -23,7 +23,7 @@ The customer overview shows resource usage, setup progress, recent activity, and
 
 ## Customer workflows
 
-Customer resource lists update while their tab is visible. Open a site’s Domains, Settings, and Status tabs to follow DNS setup, edit its runtime, or publish the site. Database connection details list the internal addresses for applications running on this host.
+Customer resource lists update while their tab is visible. Open a site’s Domains, Settings, Environment, Logs, and Status tabs to follow DNS setup, edit its runtime, or publish the site. Database connection details list the internal addresses for applications running on this host.
 
 Destructive actions show the effect before submitting. Site deletion, database drops, and mail domain deletion also require typing the resource name. The Backups page groups snapshots by resource type and explains the selected restore mode before it queues the restore.
 

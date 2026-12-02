@@ -92,6 +92,9 @@ func TestV1RouteScopeAndTenantMatrix(t *testing.T) {
 
 	domain, err := f.store.Domains().Create(ctx, repository.Domain{SiteID: f.foreignSite, Hostname: "foreign.example.test", Active: true})
 	domain = v1TestValue(t, domain, err)
+	if err := f.store.Domains().SetVerified(ctx, domain.ID, true); err != nil {
+		t.Fatal(err)
+	}
 	db, err := f.store.ManagedDatabases().Create(ctx, repository.ManagedDatabase{TenantID: foreignTenant, Engine: "postgres", DBName: "foreign_db", Status: "active", SizeLimitMB: 32})
 	db = v1TestValue(t, db, err)
 	dbUser, err := f.store.ManagedDatabaseUsers().Create(ctx, repository.ManagedDatabaseUser{TenantID: foreignTenant, Engine: "postgres", Username: "foreign_user", Status: "active"})
@@ -104,14 +107,14 @@ func TestV1RouteScopeAndTenantMatrix(t *testing.T) {
 	box = v1TestValue(t, box, err)
 	rule, err := f.store.EmailForwardRules().Create(ctx, repository.EmailForwardRule{TenantID: foreignTenant, Source: "test@foreign.example.test", Destination: "dest@example.test"})
 	rule = v1TestValue(t, rule, err)
-	job, err := f.store.Jobs().Create(ctx, repository.Job{TenantID: &foreignTenant, ActorID: f.other.ID, Type: "agent_action", Status: repository.JobPending, Payload: "canary_job_payload"})
+	job, err := f.store.Jobs().Create(ctx, repository.Job{TenantID: &foreignTenant, ActorID: f.other.ID, Type: repository.BackupRunJob, Status: repository.JobPending, Payload: "canary_job_payload"})
 	job = v1TestValue(t, job, err)
 	owned, err := f.store.Sites().Create(ctx, repository.Site{TenantID: tenant, Name: "owned", Runtime: "static"})
 	owned = v1TestValue(t, owned, err)
 
 	foreignIDs := map[string]int64{
 		"sites": f.foreignSite, "domains": domain.ID, "databases": db.ID, "database-users": dbUser.ID, "database-grants": grant.ID,
-		"mail-domains": mailDomain.ID, "mailboxes": box.ID, "forwarding-rules": rule.ID, "jobs": job.ID,
+		"mail-domains": mailDomain.ID, "mailboxes": box.ID, "forwarding-rules": rule.ID, "mail": rule.ID, "jobs": job.ID, "backups": job.ID,
 	}
 	pathFor := func(route v1Route, other bool) string {
 		path := strings.TrimSuffix(route.path, "{$}")
@@ -124,7 +127,11 @@ func TestV1RouteScopeAndTenantMatrix(t *testing.T) {
 				site = owned.ID
 			}
 		}
-		path = strings.NewReplacer("{id}", strconv.FormatInt(id, 10), "{site}", strconv.FormatInt(site, 10)).Replace(path)
+		zone := "missing.example.test"
+		if other {
+			zone = "foreign.example.test"
+		}
+		path = strings.NewReplacer("{id}", strconv.FormatInt(id, 10), "{site}", strconv.FormatInt(site, 10), "{name}", "APP_ENV", "{domain}", zone, "{record}", strings.Repeat("a", 32)).Replace(path)
 		if route.path == "/backups/snapshots" {
 			path += "?target=local"
 		}
@@ -134,18 +141,23 @@ func TestV1RouteScopeAndTenantMatrix(t *testing.T) {
 		return path
 	}
 	bodies := map[string]string{
-		"POST /sites":                             `{"name":"matrix","runtime":"static"}`,
-		"POST /sites/{site}/domains":              `{"hostname":"matrix.example.test"}`,
-		"PATCH /sites/{id}":                       `{"runtime":"static"}`,
-		"POST /databases":                         `{"name":"matrix","engine":"postgres"}`,
-		"POST /database-users":                    `{"name":"matrix","engine":"postgres","password":"example-password"}`,
-		"PUT /database-users/{id}/remote-access":  `{"remote_cidrs":[]}`,
-		"POST /database-grants":                   `{"database_id":"99999","user_id":"99998"}`,
-		"POST /databases/{id}/cleanup-operations": `{"operation":"drop","schema":"public","table":"item"}`,
-		"POST /mail-domains":                      `{"domain_name":"matrix.example.test"}`,
-		"POST /mailboxes":                         `{"mailcow_domain_id":"99999","local_part":"test","password":"example-password"}`,
-		"POST /forwarding-rules":                  `{"source":"test@matrix.example.test","destination":"end@example.test"}`,
-		"POST /backups/restores":                  fmt.Sprintf(`{"kind":"postgres","resource_id":"99999","target":"s3","snapshot":%q,"mode":"export"}`, strings.Repeat("a", 64)),
+		"POST /sites/{id}/env":                       `{"name":"APP_ENV","value":"test","secret":false}`,
+		"PATCH /sites/{id}/env/{name}":               `{"value":"test","secret":false}`,
+		"POST /dns/zones/{domain}/records":           `{"type":"A","name":"@","content":"192.0.2.1","ttl":300}`,
+		"PATCH /dns/zones/{domain}/records/{record}": `{"type":"A","name":"@","content":"192.0.2.1","ttl":300}`,
+		"POST /mail/aliases":                         `{"source":"test@matrix.example.test","destination":"end@example.test"}`,
+		"POST /sites":                                `{"name":"matrix","runtime":"static"}`,
+		"POST /sites/{site}/domains":                 `{"hostname":"matrix.example.test"}`,
+		"PATCH /sites/{id}":                          `{"runtime":"static"}`,
+		"POST /databases":                            `{"name":"matrix","engine":"postgres"}`,
+		"POST /database-users":                       `{"name":"matrix","engine":"postgres","password":"example-password"}`,
+		"PUT /database-users/{id}/remote-access":     `{"remote_cidrs":[]}`,
+		"POST /database-grants":                      `{"database_id":"99999","user_id":"99998"}`,
+		"POST /databases/{id}/cleanup-operations":    `{"operation":"drop","schema":"public","table":"item"}`,
+		"POST /mail-domains":                         `{"domain_name":"matrix.example.test"}`,
+		"POST /mailboxes":                            `{"mailcow_domain_id":"99999","local_part":"test","password":"example-password"}`,
+		"POST /forwarding-rules":                     `{"source":"test@matrix.example.test","destination":"end@example.test"}`,
+		"POST /backups/restores":                     fmt.Sprintf(`{"kind":"postgres","resource_id":"99999","target":"s3","snapshot":%q,"mode":"export"}`, strings.Repeat("a", 64)),
 	}
 	for _, route := range s.v1Routes() {
 		name := route.method + " " + route.path

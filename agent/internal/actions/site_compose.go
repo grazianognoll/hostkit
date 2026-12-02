@@ -18,12 +18,14 @@ const siteWebRoot = "/srv/site"
 const siteEdgeNetwork = "hostkit-edge"
 
 type siteDeployment struct {
-	ID             int64                    `json:"id"`
-	Runtime        string                   `json:"runtime"`
-	Version        string                   `json:"version"`
-	Domains        []string                 `json:"domains"`
-	Routing        map[string]domainRouting `json:"routing"`
-	WithdrawRoutes bool                     `json:"withdraw_routes,omitempty"`
+	ID                  int64                    `json:"id"`
+	Runtime             string                   `json:"runtime"`
+	Version             string                   `json:"version"`
+	Domains             []string                 `json:"domains"`
+	Routing             map[string]domainRouting `json:"routing"`
+	Environment         map[string]string        `json:"environment,omitempty"`
+	EnvironmentRevision string                   `json:"environment_revision,omitempty"`
+	WithdrawRoutes      bool                     `json:"withdraw_routes,omitempty"`
 }
 
 type siteManifest struct {
@@ -40,8 +42,14 @@ type siteService struct {
 	Labels         map[string]string `yaml:"labels,omitempty"`
 	DependsOn      []string          `yaml:"depends_on,omitempty"`
 	Environment    map[string]string `yaml:"environment,omitempty"`
+	EnvFile        []siteEnvFile     `yaml:"env_file,omitempty"`
 	Init           bool              `yaml:"init,omitempty"`
 	Healthcheck    *siteHealthcheck  `yaml:"healthcheck,omitempty"`
+}
+
+type siteEnvFile struct {
+	Path   string `yaml:"path"`
+	Format string `yaml:"format"`
 }
 
 type siteHealthcheck struct {
@@ -125,6 +133,21 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 		service.Volumes = append(service.Volumes, readOnlySiteBind(path, target))
 		return target
 	}
+	env, names, err := renderSiteEnv(site)
+	if err != nil {
+		return siteManifest{}, nil, err
+	}
+	setEnv := func(service *siteService) {
+		if len(names) == 0 {
+			return
+		}
+		service.EnvFile = []siteEnvFile{{Path: "./" + filepath.ToSlash(siteEnvPath(site.ID)), Format: "raw"}}
+		if service.Labels == nil {
+			service.Labels = make(map[string]string)
+		}
+		service.Labels["hostkit.environment-revision"] = site.EnvironmentRevision
+		config[siteEnvPath(site.ID)] = env
+	}
 	index, phpHandler := "index.html", siteStaticHandler
 	switch site.Runtime {
 	case "static":
@@ -148,7 +171,12 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 		fpm.Volumes = append(fpm.Volumes, socket)
 		children := max(1, min(4, memory/64))
 		ini := mountConfig(&fpm, "php.ini", fmt.Sprintf(sitePHPIni, max(8, min(128, memory/children/2))))
-		pool := mountConfig(&fpm, "fpm.conf", fmt.Sprintf(siteFPMConfig, children))
+		poolConfig := fmt.Sprintf(siteFPMConfig, children)
+		for _, name := range names {
+			poolConfig += fmt.Sprintf("env[%s] = $%s\n", name, name)
+		}
+		pool := mountConfig(&fpm, "fpm.conf", poolConfig)
+		setEnv(&fpm)
 		fpm.Entrypoint = []string{"php-fpm", "-F", "-c", ini, "-y", pool}
 		manifest.Services[fpmName] = fpm
 		web.DependsOn = []string{fpmName}
@@ -178,6 +206,7 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 			path := mountConfig(&web, "redirects.json", string(data))
 			web.Entrypoint = append(web.Entrypoint, path)
 		}
+		setEnv(&web)
 		web.Init = true
 		web.Environment = map[string]string{
 			"PORT": "8080", "HOST": "0.0.0.0", "HOME": "/tmp", "NODE_ENV": "production",
@@ -199,6 +228,9 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 		maps, handler := nginxSiteRedirects(hostnames, site.Routing)
 		nginxConfig := fmt.Sprintf(siteNginxConfig, maps, index, handler, phpHandler)
 		web.Entrypoint = []string{"nginx", "-g", "daemon off;", "-c", mountConfig(&web, "nginx.conf", nginxConfig)}
+	}
+	if site.Runtime == "static" {
+		setEnv(&web)
 	}
 	manifest.Services[prefix+"-web"] = web
 	return manifest, config, nil
@@ -322,13 +354,27 @@ func (e *Executor) siteComposeFiles(policy []byte, req containerInput) ([]string
 			}
 		}
 		for path, content := range rendered[i].config {
-			if err := atomicWrite(e.files, path, []byte(content), 0644); err != nil {
+			mode := os.FileMode(0644)
+			if path == siteEnvPath(site.ID) {
+				mode = 0600
+			}
+			if err := atomicWrite(e.files, path, []byte(content), mode); err != nil {
 				return nil, err
+			}
+			if path == siteEnvPath(site.ID) {
+				if err := e.host.chown(e.files, path, int(req.UID), int(req.UID)); err != nil {
+					return nil, err
+				}
 			}
 		}
 		path := siteManifestPath(site.ID)
 		if err := atomicWrite(e.files, path, rendered[i].manifest, 0600); err != nil {
 			return nil, err
+		}
+		if _, keep := rendered[i].config[siteEnvPath(site.ID)]; !keep {
+			if err := e.files.Remove(siteEnvPath(site.ID)); err != nil && !os.IsNotExist(err) {
+				return nil, err
+			}
 		}
 		files = append(files, path)
 	}

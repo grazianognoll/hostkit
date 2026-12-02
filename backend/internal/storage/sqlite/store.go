@@ -178,3 +178,11 @@ func (s *Store) APIKeys() repository.APIKeyRepository {
 func (s *Store) APIIdempotency() repository.APIIdempotencyRepository {
 	return repository.SQLAPIIdempotency{DB: s.db}
 }
+
+func (s *Store) SiteEnvironment() repository.SiteEnvironmentRepository {
+	return repository.SQLSiteEnvironment{DB: s.db}
+}
+
+func (s *Store) DNSZones() repository.DNSZoneRepository {
+	return repository.SQLDNSZones{DB: s.db}
+}

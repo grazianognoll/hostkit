@@ -385,7 +385,6 @@ func TestAPIKeyManagementAndStorage(t *testing.T) {
 				{`{"name":"Integration","scopes":["read"]}`, 403, "invalid_current_password"},
 				{withScopes(`["admin:read"]`), 403, "scope_forbidden"},
 				{withScopes(`["mail:write"]`), 403, "scope_forbidden"},
-				{withScopes(`["dns:write"]`), 403, "scope_forbidden"},
 				{withScopes(`["databases:write"]`), 403, "scope_forbidden"},
 				{`{"name":"x","scopes":["read"],"expires_in_days":"never"}`, 400, "invalid_expiry"},
 				{`{"name":"x","scopes":["read"],"expires_in_days":366}`, 400, "invalid_expiry"},

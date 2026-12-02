@@ -248,6 +248,14 @@ func (w *Worker) process(ctx context.Context, job repository.Job, payload JobPay
 			}
 		}
 	}
+	if usesSiteEnvironment(payload.Action) {
+		var private bool
+		input, private, err = w.attachSiteEnvironment(callCtx, tenant.ID, input)
+		if err != nil {
+			return w.handleFailure(ctx, job, "could not load site environment")
+		}
+		sensitive = sensitive || private
+	}
 	var serviceStatus string
 	var billingSuspension bool
 	if payload.Action == "set_tenant_suspension" {
@@ -316,7 +324,7 @@ func (w *Worker) confirmOperation(ctx context.Context, tenant repository.Tenant,
 	switch payload.Action {
 	case "site_deploy", "site_start", "site_stop", "site_delete", "deploy_tenant_stack", "update_domain_routing":
 		return w.confirmSiteOperation(ctx, tenant.ID, payload)
-	case "mailcow_add_domain", "mailcow_delete_domain", "mailcow_sync_aliases", "mailcow_add_mailbox", "mailcow_delete_mailbox":
+	case "mailcow_add_domain", "mailcow_delete_domain", "mailcow_sync_aliases", "mailcow_add_mailbox", "mailcow_edit_mailbox", "mailcow_delete_mailbox":
 		return w.confirmMailOperation(ctx, tenant.ID, payload, output)
 	case "collect_resource_usage":
 		var measured struct {
@@ -546,7 +554,7 @@ func ActionMaxAttempts(action string) int {
 	case "collect_resource_usage", "collect_access_stats", "site_status", TenantInventoryAction, DatabaseQuotaRepairAction, postgresObjectRepairAction, PlanDatabaseQuotaAction, PlanMailQuotaAction:
 		return 5
 	case cpanel.WebJob, "create_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys",
-		"set_disk_quota", "set_container_limits", "set_tenant_suspension", "site_start", "site_stop", "site_deploy",
+		"set_disk_quota", "set_container_limits", "set_tenant_suspension", "site_start", "site_stop", "site_deploy", SiteApplyEnvironment, SiteApplyRuntime,
 		"mysql_create_database", "mysql_drop_database", "mysql_create_user", "mysql_set_password", "postgres_set_password", "mysql_drop_user", "mysql_grant", "mysql_revoke",
 		"postgres_create_database", "postgres_drop_database", "postgres_create_user", "postgres_drop_user", "postgres_grant", "postgres_revoke",
 		"mailcow_add_domain", "mailcow_edit_mailbox", "mailcow_delete_mailbox":

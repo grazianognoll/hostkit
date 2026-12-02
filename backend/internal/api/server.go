@@ -82,6 +82,7 @@ type Server struct {
 	dbPinger         DBPinger
 	domainDNS        domainDNS
 	apiLimiter       *auth.APIRateLimiter
+	siteLogLimiter   *auth.APIRateLimiter
 	mailHealth       atomic.Pointer[mailHealth]
 	readiness        readinessConfig
 	operations       *operationsMonitor
@@ -212,6 +213,7 @@ func NewServer(store repository.Store, cfg Config) *Server {
 		store:                  store,
 		trustedProxies:         parseTrustedProxies(cfg.TrustedProxyCIDRs),
 		cfg:                    cfg,
+		siteLogLimiter:         auth.NewAPIRateLimiter(4, 0.2),
 		apiLimiter:             auth.NewAPIRateLimiter(100, 5.0), // 100 burst, 5 req/s refill
 		limiter:                auth.NewLoginLimiter(cfg.MaxBadLogins, cfg.LockWindow),
 		ipLimiter:              auth.NewLoginLimiter(4*cfg.MaxBadLogins, cfg.LockWindow),
@@ -1085,18 +1087,51 @@ func (s *Server) handleMeSiteDomains(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Request) {
+	managed := strings.HasPrefix(r.URL.Path, "/api/v1/mail/aliases")
+	checkManaged := func(ctx context.Context, rule repository.EmailForwardRule) error {
+		if !managed {
+			return nil
+		}
+		_, err := s.managedAliasDomain(ctx, rule)
+		return err
+	}
 	p := principalFromContext(r.Context())
 	if p.User.TenantID == nil {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant required"})
 		return
 	}
-
+	queue := func(ctx context.Context, rule repository.EmailForwardRule) (repository.Job, error) {
+		if !managed {
+			return s.enqueueMailForwardingRefresh(ctx, p.User, *p.User.TenantID)
+		}
+		domain, err := s.managedAliasDomain(ctx, rule)
+		if err != nil {
+			return repository.Job{}, err
+		}
+		return s.enqueueAgentActionJob(ctx, p.User, "mailcow_sync_aliases", &domain.TenantID, map[string]any{"domain": domain.DomainName, "domain_id": domain.ID})
+	}
 	switch r.Method {
 	case http.MethodGet:
 		items, err := s.store.EmailForwardRules().ListByTenantID(r.Context(), *p.User.TenantID)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load forwarding rules failed"})
 			return
+		}
+		if managed {
+			visible := items[:0]
+			for _, item := range items {
+				err := checkManaged(r.Context(), item)
+				var missing mailRequestError
+				if errors.As(err, &missing) && missing.code == http.StatusNotFound {
+					continue
+				}
+				if err != nil {
+					w.WriteHeader(500)
+					return
+				}
+				visible = append(visible, item)
+			}
+			items = visible
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"items":        items,
@@ -1137,6 +1172,9 @@ func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Req
 				TenantID: *p.User.TenantID, DomainID: req.DomainID, Source: normalizeForwardSource(req.Source),
 				Destination: normalizeDestinations(req.Destination), Enabled: enabled,
 			}
+			if err := checkManaged(ctx, candidate); err != nil {
+				return err
+			}
 			if err := s.checkAliasLimit(ctx, candidate); err != nil {
 				return err
 			}
@@ -1145,7 +1183,7 @@ func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Req
 			if err != nil {
 				return err
 			}
-			job, err = s.enqueueMailForwardingRefresh(ctx, p.User, *p.User.TenantID)
+			job, err = queue(ctx, item)
 			return err
 		})
 		if writeQuotaError(w, err, "create forwarding rule failed") {
@@ -1173,6 +1211,9 @@ func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Req
 			if err != nil {
 				return err
 			}
+			if err := checkManaged(ctx, item); err != nil {
+				return err
+			}
 			if req.DomainID != nil {
 				if err := s.validateForwardingOwnership(ctx, *p.User.TenantID, req.DomainID); err != nil {
 					return mailRequestError{http.StatusBadRequest, err.Error()}
@@ -1186,7 +1227,13 @@ func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Req
 				if err := validateForwardSource(req.Source); err != nil {
 					return mailRequestError{http.StatusBadRequest, err.Error()}
 				}
-				item.Source = normalizeForwardSource(req.Source)
+				updated := normalizeForwardSource(req.Source)
+				_, oldHost, _ := strings.Cut(item.Source, "@")
+				_, newHost, _ := strings.Cut(updated, "@")
+				if managed && oldHost != newHost {
+					return mailRequestError{400, "create a new alias to change its source domain"}
+				}
+				item.Source = updated
 			}
 			if req.Destination != "" {
 				if err := validateForwardDestination(req.Destination); err != nil {
@@ -1197,6 +1244,9 @@ func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Req
 			if req.Enabled != nil {
 				item.Enabled = *req.Enabled
 			}
+			if err := checkManaged(ctx, item); err != nil {
+				return err
+			}
 			if err := s.checkAliasLimit(ctx, item); err != nil {
 				return err
 			}
@@ -1204,7 +1254,7 @@ func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Req
 			if err != nil {
 				return err
 			}
-			job, err = s.enqueueMailForwardingRefresh(ctx, p.User, *p.User.TenantID)
+			job, err = queue(ctx, item)
 			return err
 		})
 		if writeQuotaError(w, err, "update forwarding rule failed") {
@@ -1229,10 +1279,13 @@ func (s *Server) handleMeEmailForwardingRules(w http.ResponseWriter, r *http.Req
 				return err
 			}
 
+			if err := checkManaged(ctx, item); err != nil {
+				return err
+			}
 			if err := s.store.EmailForwardRules().DeleteByID(ctx, ruleID); err != nil {
 				return err
 			}
-			job, err = s.enqueueMailForwardingRefresh(ctx, p.User, *p.User.TenantID)
+			job, err = queue(ctx, item)
 			return err
 		})
 		if writeQuotaError(w, err, "delete forwarding rule failed") {

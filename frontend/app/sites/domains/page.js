@@ -3,6 +3,7 @@
 import { useId, useMemo, useState } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { CustomerStatus, Identifier, Query, Rows, Section, Updated, useCustomerOperation } from "../../../components/customer-ui";
+import { SiteEnvironment, SiteLogs } from "../../../components/site-operations";
 import { Button } from "../../../components/ui/button";
 import { Disclosure, EmptyState, KeyValue } from "../../../components/ui/data";
 import { Dialog, useConfirm } from "../../../components/ui/dialog";
@@ -113,6 +114,7 @@ function SiteForm({ site, operation, onClose }) {
 
 function SiteDetails({ site, refresh, edit, lastFailure }) {
   const base = `${endpoint}/${site.ID}`;
+  const [tab, setTab] = useState("Domains");
   const domains = useApi(base + "/domains", { interval: 15000 });
   const status = useApi(base + "/status", { interval: 15000 });
   const [hostname, setHostname] = useState("");
@@ -132,7 +134,7 @@ function SiteDetails({ site, refresh, edit, lastFailure }) {
     await operation.run(action === "delete" ? base : `${base}/${action}`, {
       method: action === "delete" ? "DELETE" : "POST",
       onFailure: action === "deploy" ? () => setPublishFailed(true) : undefined,
-      message: { delete: "Site deleted", deploy: "Site published", start: "Site started", stop: "Site stopped" }[action],
+      message: { delete: "Site deleted", deploy: "Site published", start: "Site started", stop: "Site stopped", restart: "Site restarted" }[action],
     });
   }
   async function remove(domain) {
@@ -144,7 +146,7 @@ function SiteDetails({ site, refresh, edit, lastFailure }) {
     <Section title={site.Name}>
       {operation.feedback}
       {publicDomain && <div><a href={`https://${publicDomain.Hostname}`} target="_blank" rel="noreferrer">Open site (new tab)</a></div>}
-      <Tabs label="Site details" tabs={[
+      <Tabs label="Site details" onSelect={setTab} tabs={[
         { label: "Domains", content: <div className="customer-stack">
           <Query request={domains}>{items.length ? <>
             <div><Button onClick={() => setAdding(true)}>Add domain</Button></div>
@@ -185,10 +187,13 @@ function SiteDetails({ site, refresh, edit, lastFailure }) {
           <div className="ui-actions"><Button variant="secondary" onClick={edit}>Edit runtime</Button>
             <Button variant="danger" loading={operation.busy} onClick={() => change("delete")}>Delete site</Button></div>
         </div> },
+        { label: "Environment", content: <SiteEnvironment base={base} active={tab === "Environment"} /> },
+        { label: "Logs", content: <SiteLogs base={base} active={tab === "Logs"} /> },
         { label: "Status", content: <div className="customer-stack">
           {lastFailure && <><CustomerStatus status="failed" /><Disclosure summary="Latest operation error">{lastFailure}</Disclosure></>}
           <div className="ui-actions">
             <Button loading={operation.busy} onClick={() => change("deploy")}>{(publishFailed || lastFailure || site.DeploymentStatus === "failed") ? "Retry publishing" : live ? "Republish site" : "Publish site"}</Button>
+            {live && <Button variant="secondary" loading={operation.busy} onClick={() => change("restart")}>Restart site</Button>}
             {site.DeploymentStatus === "stopped" ? <Button variant="secondary" loading={operation.busy} onClick={() => change("start")}>Start site</Button>
               : site.DeploymentStatus !== "draft" && <Button variant="secondary" loading={operation.busy} onClick={() => change("stop")}>Stop site</Button>}
           </div>

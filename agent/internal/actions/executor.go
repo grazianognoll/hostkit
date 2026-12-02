@@ -23,6 +23,7 @@ type Executor struct {
 	files           *os.Root
 	mailcow         MailBackend
 	host            hostCommand
+	dockerLogs      dockerLogReader
 	loops           *loopVolumes
 	postgres        postgresHost
 	operations      *[64]sync.Mutex
@@ -35,6 +36,7 @@ func NewExecutor(registry Registry, clientsRoot string, mc MailBackend) *Executo
 		clientsRoot:     clientsRoot,
 		mailcow:         mc,
 		host:            linuxHost{},
+		dockerLogs:      dockerLogHTTP{},
 		postgres:        pgxHost{},
 		operations:      &[64]sync.Mutex{},
 		deleteSiteFiles: os.Getenv("HOSTKIT_DELETE_SITE_FILES") == "1",
@@ -61,8 +63,32 @@ func (e *Executor) execute(action string, payload json.RawMessage) (string, erro
 		return e.setSFTPPasswordAuth(payload)
 	case ActionSyncAuthorizedKeys:
 		return e.syncAuthorizedKeys(payload)
-	case ActionSiteStatus, ActionSiteStop, ActionSiteDelete:
+	case ActionSiteStatus, ActionSiteStop, ActionSiteDelete, ActionSiteRestart:
 		return e.siteCommand(action, payload)
+	case ActionSiteApplyEnvironment, ActionSiteApplyRuntime:
+		var req struct {
+			siteCommandInput
+			ApplyLive bool `json:"apply_live"`
+		}
+		if json.Unmarshal(payload, &req) != nil || req.SiteID <= 0 {
+			return "", fmt.Errorf("invalid site configuration job")
+		}
+		if !req.ApplyLive {
+			return "configuration saved for the next deployment or start", nil
+		}
+		exists, err := e.siteManifestExists(req.SiteID)
+		if err != nil {
+			return "", err
+		}
+		if !exists {
+			return "", fmt.Errorf("active site has no deployed manifest")
+		}
+		if _, err := e.files.Lstat(siteStopPath(req.SiteID)); err == nil {
+			return "", fmt.Errorf("active site has a stop marker")
+		} else if !os.IsNotExist(err) {
+			return "", err
+		}
+		return e.deployTenantStack(payload, action == ActionSiteApplyEnvironment, false, true)
 	case ActionSiteStart, ActionSiteDeploy:
 		return e.deployTenantStack(payload, false, action == ActionSiteDeploy, true)
 	case ActionUpdateDomainRouting:

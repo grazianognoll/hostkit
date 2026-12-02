@@ -66,8 +66,17 @@ func TestSiteActionsOnlyManageRequestedTenantAndSite(t *testing.T) {
 	if err != nil || output != `[{"Service":"site-7-web","State":"running","Health":"healthy","ExitCode":0}]` {
 		t.Fatalf("site status = %s, %v", output, err)
 	}
+	if _, err := executor.Execute(ActionSiteRestart, "t0000000000000002", payload); err == nil {
+		t.Fatal("cross-tenant restart was accepted")
+	}
+	if _, err := executor.Execute(ActionSiteRestart, isolationTenant, payload); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := executor.Execute(ActionSiteStop, isolationTenant, payload); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := executor.Execute(ActionSiteRestart, isolationTenant, payload); err == nil {
+		t.Fatal("restart accepted for explicitly stopped site")
 	}
 	if _, err := executor.Execute(ActionSiteDelete, isolationTenant, payload); err != nil {
 		t.Fatal(err)
@@ -76,7 +85,7 @@ func TestSiteActionsOnlyManageRequestedTenantAndSite(t *testing.T) {
 	if _, err := executor.Execute(ActionSiteDelete, isolationTenant, payload); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(operations, []string{"ps", "stop", "stop", "rm"}) {
+	if !slices.Equal(operations, []string{"ps", "restart", "stop", "stop", "rm"}) {
 		t.Fatalf("unexpected Compose operations: %v", operations)
 	}
 	for _, path := range []string{

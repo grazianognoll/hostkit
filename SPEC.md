@@ -260,4 +260,4 @@ Administrators can upload or pull cPanel full backups, review saved plans, and c
 
 ## Customer automation API
 
-Customer API keys authorize explicitly scoped resource operations under `/api/v1/`. The router and OpenAPI document share the same operation metadata. Mutations support idempotency, selected creation previews and explicit confirmation for destructive operations. Queue-backed operations expose tenant-scoped job status. See [Customer API v1](docs/API-V1.md) for the contract and operator setup.
+Customer API keys authorize explicitly scoped resource operations under `/api/v1/`. The router and OpenAPI document share the same operation metadata. Mutations support idempotency, selected creation previews and explicit confirmation for destructive operations. Queue-backed operations expose tenant-scoped job status. See [Customer API v1](docs/API-V1.md) for the contract and operator setup. The API queues site configuration and restart operations, bounds Docker logs, writes verified-zone DNS records, manages mail aliases and password resets, and previews restore destinations. Site variables are stored in tenant- and site-bound encrypted envelopes.

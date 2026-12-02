@@ -10,7 +10,7 @@ export const scopeGroups = [
   ["Data and mail", [
     ["databases:write", "Manage databases and grants", "Create and drop databases, rotate database passwords, and change access."],
     ["mail:write", "Manage mail", "Change mail domains, mailboxes, and forwarding rules."],
-    ["dns:write", "Publish mail DNS", "Check and publish mail records. Changes can interrupt delivery."],
+    ["dns:write", "Manage DNS records", "Edit verified DNS zones and publish mail records. Changes can interrupt traffic or mail delivery."],
     ["backups:write", "Run and restore backups", "Start backups and restore snapshots. Restores can replace data."],
   ]],
   ["Administration", [
