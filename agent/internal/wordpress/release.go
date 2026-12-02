@@ -28,6 +28,41 @@ var localePattern = regexp.MustCompile(`^[a-z]{2,3}(_[A-Z]{2})?(_[a-z]{2,12})?$`
 
 var versionPattern = regexp.MustCompile(`^[1-9][0-9]{0,2}\.[0-9]{1,3}(\.[0-9]{1,3})?$`)
 
+func ValidVersion(version string) bool { return versionPattern.MatchString(version) }
+
+func guardedClient(host, deniedCIDRs string) (*http.Client, func(), error) {
+	blocked, err := gitdeploy.LocalDenials(deniedCIDRs)
+	if err != nil {
+		return nil, nil, err
+	}
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	transport := &http.Transport{
+		DisableCompression:    true,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 15 * time.Second,
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			if address != host+":443" {
+				return nil, errors.New("WordPress download destination denied")
+			}
+			ip, err := gitdeploy.Pin(ctx, net.DefaultResolver, host, blocked)
+			if err != nil {
+				return nil, err
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), "443"))
+		},
+	}
+	client := &http.Client{Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if host == "downloads.wordpress.org" {
+			return checkRedirect(req, via)
+		}
+		if len(via) >= 5 || req.URL.Scheme != "https" || req.URL.Host != host || req.URL.User != nil {
+			return errors.New("WordPress redirect denied")
+		}
+		return nil
+	}}
+	return client, transport.CloseIdleConnections, nil
+}
+
 func allowedURL(u *url.URL) bool {
 	return u.Scheme == "https" && u.Host == "downloads.wordpress.org" && u.User == nil
 }
@@ -52,28 +87,11 @@ func StageLocaleRelease(ctx context.Context, parent, version, locale, mirror, de
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	blocked, err := gitdeploy.LocalDenials(deniedCIDRs)
+	client, closeClient, err := guardedClient("downloads.wordpress.org", deniedCIDRs)
 	if err != nil {
 		return "", err
 	}
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	transport := &http.Transport{
-		DisableCompression:    true,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 15 * time.Second,
-		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			if address != "downloads.wordpress.org:443" {
-				return nil, errors.New("WordPress download destination denied")
-			}
-			ip, err := gitdeploy.Pin(ctx, net.DefaultResolver, "downloads.wordpress.org", blocked)
-			if err != nil {
-				return nil, err
-			}
-			return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), "443"))
-		},
-	}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, CheckRedirect: checkRedirect}
+	defer closeClient()
 	name := "wordpress-" + version + ".zip"
 	resource := name
 	if locale != "" && locale != "en_US" {

@@ -99,6 +99,7 @@ Use a customer key with `read` for retrieval and `notifications:write` for updat
 ```sh
 hostkit wordpress install 42 "My blog" site-admin operator@example.com --locale fr_FR --yes
 hostkit wordpress status 42
+hostkit wordpress versions 42
 hostkit wordpress password 42 --yes
 hostkit wordpress resume 42 --yes
 ```

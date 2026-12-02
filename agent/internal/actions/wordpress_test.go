@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -71,13 +72,15 @@ func TestWordPressPreflightAndPublishResume(t *testing.T) {
 	if result, err := execute(ActionWordPressPreflight, isolationTenant, req); err != nil || result != "not_empty" {
 		t.Fatalf("non-empty webroot result %q: %v", result, err)
 	}
-	if _, err := execute(ActionWordPressPreflight, "t0000000000000002", req); !errors.Is(err, ErrScope) {
-		t.Fatalf("wrong signed tenant was accepted: %v", err)
-	}
 	foreignSite := req
 	foreignSite.SiteID++
-	if _, err := execute(ActionWordPressPreflight, isolationTenant, foreignSite); err == nil {
-		t.Fatal("site without a tenant-owned manifest was accepted")
+	for _, action := range []string{ActionWordPressPreflight, ActionWordPressCoreVersion} {
+		if _, err := execute(action, "t0000000000000002", req); !errors.Is(err, ErrScope) {
+			t.Fatalf("wrong signed tenant was accepted by %s: %v", action, err)
+		}
+		if _, err := execute(action, isolationTenant, foreignSite); err == nil {
+			t.Fatalf("%s accepted a site without a tenant-owned manifest", action)
+		}
 	}
 	foreignDB := req
 	foreignDB.DBName = "t0000000000000002_wpdb"
@@ -185,6 +188,7 @@ func TestWordPressRunnerUsesTenantContainerAndStdin(t *testing.T) {
 		AdminPassword: strings.Repeat("A", 26), DBPassword: strings.Repeat("B", 26),
 	}
 	var runs int
+	checking := false
 	stopped, restarted := false, false
 	host := fakeHost(func(_ context.Context, _ string, input io.Reader, _ []string, name string, args ...string) ([]byte, error) {
 		if name != "docker" {
@@ -220,10 +224,11 @@ func TestWordPressRunnerUsesTenantContainerAndStdin(t *testing.T) {
 			return nil, nil
 		case args[0] == "compose" && slices.Contains(args, "run"):
 			runs++
-			if !stopped || restarted {
-				t.Fatal("transient install used the PHP service budget concurrently")
+			serviceName, path := wordpressService, ".hostkit/wordpress-run.yml"
+			if checking {
+				serviceName, path = "hostkit-wordpress-version", ".hostkit/wordpress-version.yml"
 			}
-			raw, err := root.ReadFile(".hostkit/wordpress-run.yml")
+			raw, err := root.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -231,7 +236,19 @@ func TestWordPressRunnerUsesTenantContainerAndStdin(t *testing.T) {
 			if yaml.Unmarshal(raw, &generated) != nil || strings.Contains(string(raw), req.AdminPassword) || strings.Contains(string(raw), req.DBPassword) {
 				t.Fatal("invalid or sensitive runner manifest")
 			}
-			svc := generated.Services[wordpressService]
+			svc := generated.Services[serviceName]
+			if checking {
+				if stopped || restarted || svc.NetworkMode != "none" || len(svc.Networks) != 0 ||
+					len(svc.Volumes) != 1 || !svc.Volumes[0].ReadOnly || svc.Volumes[0].Source != "./sites/7/public" ||
+					!slices.Equal(svc.Entrypoint[len(svc.Entrypoint)-2:], []string{"core", "version"}) {
+					t.Fatalf("unsafe core version runner: %+v", svc)
+				}
+				return []byte("7.1.6\n"), nil
+			}
+			if !stopped || restarted {
+				t.Fatal("transient install used the PHP service budget concurrently")
+			}
+
 			if !svc.ReadOnly || !svc.Init || svc.User != "20000:20000" || svc.Image != image || svc.Logging.Driver != "none" ||
 				!slices.Equal(svc.Networks, []string{"site-7-db"}) || len(svc.Volumes) != 2 ||
 				svc.Volumes[0].Target != siteWebRoot || !svc.Volumes[0].ReadOnly ||
@@ -272,4 +289,18 @@ func TestWordPressRunnerUsesTenantContainerAndStdin(t *testing.T) {
 	if _, err := root.Lstat(".hostkit/wordpress-run.yml"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("transient manifest was retained")
 	}
+	checking, stopped, restarted = true, false, false
+	var output wordpressVersionOutput
+	if err := e.withWordPressCLI(t.Context(), req, home, "sites/7/public", site, manifest, false, func(run wordpressCLI) error {
+		return run(time.Second, nil, &output, "core", "version")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if output.String() != "7.1.6\n" || stopped || restarted || runs != 3 {
+		t.Fatalf("unexpected version probe output or service change: %q", output.String())
+	}
+	if _, err := output.Write(make([]byte, 65)); err == nil {
+		t.Fatal("oversized output was accepted")
+	}
+
 }

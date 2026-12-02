@@ -19,6 +19,8 @@ export function SiteWordPress({ base, live }) {
   const resume = useMutation(base + "/wordpress-resume");
   const claim = useMutation(base + "/wordpress-password");
   const [password, setPassword] = useState("");
+  const [checkVersions, setCheckVersions] = useState(false);
+  const versions = useApi(checkVersions ? base + "/wordpress-versions" : null);
   const confirm = useConfirm();
   const item = status.data;
   const failed = ["failed", "dead", "canceled"].includes(item?.job_status);
@@ -80,7 +82,17 @@ export function SiteWordPress({ base, live }) {
         {resume.error && <Alert tone="danger">{resume.error.message}</Alert>}
       </div>}
       {item?.status === "installed" && <>
-        <p role="status">WordPress {item.version} is installed. Administrator username: <strong>{item.admin_user}</strong></p>
+        <p role="status">WordPress {versions.data?.installed_version || item.version} is installed. Administrator username: <strong>{item.admin_user}</strong></p>
+        <div>
+          <Button loading={versions.loading || versions.refreshing}
+            onClick={() => checkVersions ? versions.refresh() : setCheckVersions(true)}>Check core updates</Button>
+          {versions.error && <Alert tone="danger">{versions.error.message}</Alert>}
+          {versions.data && <p role="status">{versions.data.check_failed
+            ? "WordPress.org version check unavailable."
+            : versions.data.available_version
+              ? `WordPress ${versions.data.available_version} is available.`
+              : "WordPress.org reports no core update."}</p>}
+        </div>
         {item.hostname && <a href={`https://${item.hostname}/wp-admin/`}>Open WordPress administrator</a>}
         {password ? <div>
           <p>Save this password now. You can retrieve it from HostKit only once.</p>

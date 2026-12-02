@@ -89,7 +89,7 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
       "GET /api/admin/tenants/1/billing/outbox",
     ].includes(key);
     const keyRequest = /^\/api\/(?:me|admin)\/api-keys(?:\/\d+|\/revoke-all)?$/.test(url.pathname);
-    const wordpressRequest = /^\/api\/me\/sites\/1\/wordpress(?:-password)?$/.test(url.pathname);
+    const wordpressRequest = /^\/api\/me\/sites\/1\/wordpress(?:-password|-versions)?$/.test(url.pathname);
     const phpMutation = key === "PATCH /api/me/sites/1/php";
     const envMutation = method !== "GET" && /^\/api\/me\/sites\/1\/env(?:\/[A-Z0-9_]+)?$/.test(url.pathname);
     const tenantDeletionRequest = url.pathname === "/api/admin/tenants/1/deletion";
@@ -189,6 +189,9 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
           Object.assign(wordpress, { status: "installed", phase: 7, job_status: "succeeded" });
         }
         return send(200, wordpress);
+      }
+      if (key === "GET /api/me/sites/1/wordpress-versions") {
+        return send(200, { installed_version: "7.1.6", available_version: "7.2" });
       }
       if (key === "POST /api/me/sites/1/wordpress-password") {
         if (wordpress?.status !== "installed" || wordpressPasswordClaimed) {

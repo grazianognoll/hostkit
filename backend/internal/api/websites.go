@@ -321,6 +321,9 @@ func (s *Server) handleSiteOperation(w http.ResponseWriter, r *http.Request, par
 		case parts[1] == "wordpress" && (r.Method == http.MethodGet || r.Method == http.MethodPost):
 			s.siteWordPress(w, r, site, false)
 			return
+		case parts[1] == "wordpress-versions" && r.Method == http.MethodGet:
+			s.siteWordPressVersions(w, r, site)
+			return
 		case parts[1] == "wordpress-resume" && r.Method == http.MethodPost:
 			s.resumeWordPress(w, r, site)
 			return
