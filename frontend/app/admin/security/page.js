@@ -1,76 +1,54 @@
 "use client";
 
-import { Table } from "../../../components/ui/data";
-import { useState, useEffect } from "react";
+import { useEffect, useRef } from "react";
+import Link from "next/link";
 import { AppShell } from "../../../components/layout/app-shell";
-import { TableEmpty, TableLoading } from "../../../components/ui/table-status";
+import { AdminSection, Resource } from "../../../components/admin-operations";
+import { Button } from "../../../components/ui/button";
+import { EmptyState, KeyValue } from "../../../components/ui/data";
+import { StatusPill } from "../../../components/ui/feedback";
+import { useApi } from "../../../hooks/use-api";
 
-const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
+const levels = [
+  ["At risk", ["D", "F"], "danger"],
+  ["Needs attention", ["C"], "warning"],
+  ["In good standing", ["A", "B"], "success"],
+];
 
-export default function AdminSecurityReportPage() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  useEffect(() => { load(); }, []);
-
-  async function load() {
-    setLoading(true);
-    try {
-      const res = await fetch(`${API}/api/admin/security-report`, { credentials: "include" });
-      if (!res.ok) { setError("Failed to load security report"); return; }
-      setData(await res.json());
-    } catch (err) { setError(`Network error: ${err.message}`); }
-    finally { setLoading(false); }
-  }
-
-  if (loading) return <AppShell title="Security Report"><p className="status-text">Loading...</p></AppShell>;
-  if (error) return <AppShell title="Security Report"><p className="status-text">{error}</p></AppShell>;
-  if (!data) return null;
-
-  const s = data.summary || {};
-  const avgColor = (s.avg_grade === "A" || s.avg_grade === "B") ? "" : "ui-badge--danger";
-
-  return (
-    <AppShell title="Security Report" subtitle="Security posture across all tenants">
-      <div className="grid-2">
-        <div className="ui-card" style={{ textAlign: "center", padding: "1.5rem" }}>
-          <div style={{ fontSize: "2.5rem", fontWeight: "bold" }}>{s.avg_score}<span style={{ fontSize: "1rem", opacity: 0.5 }}>/100</span></div>
-          <span className={`ui-badge ${avgColor}`} style={{ fontSize: "1.2rem" }}>Average: Grade {s.avg_grade}</span>
-          <p className="status-text" style={{ marginTop: "0.5rem" }}>{s.total} tenants scored</p>
-        </div>
-        <div className="ui-card">
-          <h2>Grade Distribution</h2>
-          <Table label="Security summary">
-            <tbody>
-              <tr><td><span className="ui-badge">A</span></td><td>{s.grade_a || 0} tenants</td></tr>
-              <tr><td><span className="ui-badge">B</span></td><td>{s.grade_b || 0} tenants</td></tr>
-              <tr><td><span className="ui-badge ui-badge--warning">C</span></td><td>{s.grade_c || 0} tenants</td></tr>
-              <tr><td><span className="ui-badge ui-badge--danger">D/F</span></td><td>{s.grade_d_f || 0} tenants</td></tr>
-            </tbody>
-          </Table>
-        </div>
-      </div>
-
-      <div className="ui-card" style={{ marginTop: "1rem" }}>
-        <h2>Per-Tenant Scores</h2>
-        <button className="ui-button" onClick={load}>Refresh</button>
-        <Table label="Tenant security scores" style={{ marginTop: "0.5rem" }}>
-          <thead><tr><th>Tenant</th><th>Score</th><th>Grade</th><th>Status</th></tr></thead>
-          <tbody>
-            {loading ? <TableLoading cols={4} /> :
-             (!data.tenants || data.tenants.length === 0) ? <TableEmpty cols={4} message="No tenants" /> :
-             data.tenants.map((t) => (
-              <tr key={t.tenant_id}>
-                <td>{t.client_name}</td>
-                <td>{t.score}/100</td>
-                <td><span className={`ui-badge ${(t.grade === "A" || t.grade === "B") ? "" : (t.grade === "C" ? "ui-badge--warning" : "ui-badge--danger")}`}>{t.grade}</span></td>
-                <td><span className="ui-badge">{t.status}</span></td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      </div>
-    </AppShell>
-  );
+export default function SecurityPage() {
+  const report = useApi("/api/admin/security-report");
+  const scrolled = useRef(false);
+  useEffect(() => {
+    if (!report.data || scrolled.current) return;
+    const target = document.getElementById(location.hash.slice(1));
+    if (target) {
+      scrolled.current = true;
+      target.scrollIntoView();
+    }
+  }, [report.data]);
+  return <AppShell title="Security report" subtitle="Review primary account protections across tenants."
+    actions={<Button variant="secondary" loading={report.refreshing} onClick={report.refresh}>Refresh</Button>}>
+    <div className="admin-stack"><Resource resource={report}>{({ summary, tenants }) => <>
+      <AdminSection title="Security scores">
+        <KeyValue items={[["Average score", summary.total ? `${summary.avg_score}/100 · Grade ${summary.avg_grade}` : "—"],
+          ["Tenants scored", summary.total], ["At risk", summary.grade_d_f]]} />
+        <p>Scores include MFA, unused recovery codes, SSH key and SFTP settings, and account status. Grades D and F score below 55.</p>
+      </AdminSection>
+      {!tenants?.length && <EmptyState title="No tenant scores yet" />}
+      {levels.map(([label, grades, tone]) => {
+        const group = (tenants ?? []).filter((tenant) => grades.includes(tenant.grade));
+        return group.length > 0 && <AdminSection key={label} title={label}>
+          {group.map((tenant) => <article className="admin-stack admin-report-row" key={tenant.tenant_id} id={`tenant-${tenant.tenant_id}`}>
+            <div className="ui-actions"><Link href={`/admin/tenants/${tenant.tenant_id}`}>{tenant.client_name}</Link>
+              <span className={`ui-badge tone-${tone}`}>Grade {tenant.grade} · {tenant.score}/100</span><StatusPill status={tenant.status} /></div>
+            {tenant.grade !== "A" && tenant.score < 100 && <ul>
+              <li>Ask the primary account holder to open Account security, set up a passkey or authenticator, and save unused recovery codes. Enable both sign-in methods where possible.</li>
+              <li>In Access settings, add an SSH key and verify it works before turning off SFTP password sign-in.</li>
+              <li>Review the account status with the tenant if access is suspended.</li>
+            </ul>}
+          </article>)}
+        </AdminSection>;
+      })}
+    </>}</Resource></div>
+  </AppShell>;
 }

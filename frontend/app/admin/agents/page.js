@@ -1,142 +1,129 @@
 "use client";
 
-import { Table } from "../../../components/ui/data";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
-import { TableEmpty, TableLoading } from "../../../components/ui/table-status";
-import { useCsrf } from "../../../hooks/use-csrf";
+import { AdminSection, Resource, Table, TenantSelect, useOperation } from "../../../components/admin-operations";
+import { FilterSelect, HealthPill, Pagination, RelativeTime } from "../../../components/admin-fields";
+import { Button } from "../../../components/ui/button";
+import { Dialog, useConfirm } from "../../../components/ui/dialog";
+import { Alert, StatusPill } from "../../../components/ui/feedback";
+import { Field, Select } from "../../../components/ui/field";
+import { Input } from "../../../components/ui/input";
+import { CopyButton, PasswordInput } from "../../../components/ui/password-input";
+import { useApi, useMutation } from "../../../hooks/use-api";
+import { agentHealth, filterInventory, paginate, validateAgent } from "../../../lib/admin-data.mjs";
 
-const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
+const path = "/api/admin/agents";
+const initial = { name: "", url: "", token: "" };
 
-export default function AdminAgentsPage() {
-  const csrfToken = useCsrf();
-  const [agents, setAgents] = useState([]);
-  const [tenants, setTenants] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [name, setName] = useState("");
-  const [url, setUrl] = useState("");
-  const [token, setToken] = useState("");
-  const [assignTenantId, setAssignTenantId] = useState("");
-  const [assignAgentId, setAssignAgentId] = useState("");
+export default function AgentsPage() {
+  const agents = useApi(path, { interval: 10000 });
+  const tenants = useApi("/api/admin/tenants");
+  const [open, setOpen] = useState(false);
   const [status, setStatus] = useState("");
+  const [sort, setSort] = useState("name");
+  const [page, setPage] = useState(1);
+  return <AppShell title="Agents" subtitle="Manage the hosting servers that run tenant operations."
+    actions={<Button onClick={() => setOpen(true)}>Register agent</Button>}>
+    <div className="admin-stack">
+      <AdminSection title="Registered agents" actions={<Button variant="secondary" loading={agents.refreshing} onClick={agents.refresh}>Refresh</Button>}>
+        <Resource resource={agents}>{({ agents: items }) => {
+          const rows = items ?? [];
+          const visible = paginate(filterInventory(rows, { status, sort, dateField: "last_seen_at" }), page, 10);
+          return <>
+            <div className="admin-filters">
+              <FilterSelect label="Status" empty="All statuses" value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={[...new Set(rows.map((agent) => agent.status))]} />
+              <FilterSelect label="Sort by" value={sort} onChange={(value) => { setSort(value); setPage(1); }} options={[["name", "Name"], ["seen", "Last seen"]]} />
+            </div>
+            <Table columns={["Name", "URL", "Status", "Health", "Last seen", "Actions"]} empty={rows.length ? "No matching agents" : "No agents registered. Tenants use the default agent."}
+              rows={visible.rows.map((agent) => [
+                agent.id, agent.name, <div className="admin-stack"><code>{agent.url}</code><CopyButton value={agent.url} label="Copy agent URL" /></div>,
+                <StatusPill status={agent.status} />, agentHealth(agent) === "unknown" ? <StatusPill status="unknown" /> : <HealthPill value={agentHealth(agent)} />, agent.last_seen_at ? <RelativeTime value={agent.last_seen_at} /> : "Never",
+                <RemoveAgent agent={agent} refresh={agentsRefresh} />,
+              ])} />
+            <Pagination {...visible} onPage={setPage} />
+          </>;
+        }}</Resource>
+      </AdminSection>
+      <AdminSection title="Assign a tenant">
+        <Resource resource={tenants}>{({ tenants: rows }) => <Resource resource={agents}>{({ agents: available }) =>
+          <Assignment tenants={rows ?? []} agents={available ?? []} refresh={tenants.refresh} />
+        }</Resource>}</Resource>
+      </AdminSection>
+      {open && <Register close={() => setOpen(false)} refresh={agents.refresh} />}
+    </div>
+  </AppShell>;
 
-  useEffect(() => { loadAgents(); loadTenants(); }, []);
+  function agentsRefresh() { agents.refresh(); tenants.refresh(); }
+}
 
-  async function loadAgents() {
-    setLoading(true);
-    try {
-      const res = await fetch(`${API}/api/admin/agents`, { credentials: "include" });
-      if (!res.ok) return;
-      const data = await res.json();
-      setAgents(data.agents || []);
-    } catch { /* ignore */ }
-    finally { setLoading(false); }
-  }
-
-  async function loadTenants() {
-    try {
-      const res = await fetch(`${API}/api/admin/tenants`, { credentials: "include" });
-      if (!res.ok) return;
-      const data = await res.json();
-      setTenants(data.tenants || []);
-    } catch { /* ignore */ }
-  }
-
-  async function handleCreate(e) {
-    e.preventDefault(); setStatus("");
-    const res = await fetch(`${API}/api/admin/agents`, {
-      method: "POST", credentials: "include",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-      body: JSON.stringify({ name, url, token }),
+function Register({ close, refresh }) {
+  const mutation = useMutation(path);
+  const operation = useOperation();
+  const [fields, setFields] = useState(initial);
+  const [checked, setChecked] = useState(false);
+  const errors = checked ? validateAgent(fields) : {};
+  function update(key, value) { setFields((current) => ({ ...current, [key]: value })); }
+  function save(event) {
+    event.preventDefault();
+    setChecked(true);
+    if (Object.values(validateAgent(fields)).some(Boolean)) return;
+    operation.run(async () => {
+      await mutation.mutate(fields);
+      refresh(); close();
+      return "Agent registered.";
     });
-    const data = await res.json();
-    if (!res.ok) { setStatus(`Error: ${data.error}`); return; }
-    setStatus(`Agent "${name}" registered`);
-    setName(""); setUrl(""); setToken("");
-    loadAgents();
   }
+  return <Dialog open className="admin-dialog" title="Register agent" onClose={() => !operation.busy && close()}>
+    <form noValidate onSubmit={save}>
+      <Field label="Name" required error={errors.name}><Input data-initial-focus value={fields.name} onChange={(event) => update("name", event.target.value)} /></Field>
+      <Field label="Agent URL" required error={errors.url}><Input type="url" value={fields.url} onChange={(event) => update("url", event.target.value)} /></Field>
+      <Field label="Agent token" required error={errors.token}><PasswordInput autoComplete="off" value={fields.token} onChange={(event) => update("token", event.target.value)} /></Field>
+      {mutation.error && <Alert tone="danger">{mutation.error.message}</Alert>}
+      <div className="ui-actions"><Button variant="secondary" onClick={close} disabled={operation.busy}>Cancel</Button><Button type="submit" loading={operation.busy}>Register agent</Button></div>
+    </form>
+  </Dialog>;
+}
 
-  async function handleDelete(id) {
-    const res = await fetch(`${API}/api/admin/agents/${id}`, {
-      method: "DELETE", credentials: "include",
-      headers: { "X-CSRF-Token": csrfToken },
+function Assignment({ tenants, agents, refresh }) {
+  const mutation = useMutation("/api/admin/tenants/assign-agent");
+  const operation = useOperation();
+  const confirm = useConfirm();
+  const [tenant, setTenant] = useState("");
+  const [agent, setAgent] = useState("");
+  async function submit(event) {
+    event.preventDefault();
+    if (!(await confirm({ title: "Change the hosting agent?", confirmLabel: "Assign agent",
+      body: "Future operations for this tenant will go to the selected agent. Make sure the tenant’s services and files are available there." }))) return;
+    operation.run(async () => {
+      await mutation.mutate({ tenant_id: Number(tenant), agent_id: agent ? Number(agent) : null });
+      refresh();
+      return "Tenant assigned to agent.";
     });
-    if (!res.ok) { const d = await res.json(); setStatus(`Error: ${d.error}`); return; }
-    setStatus("Agent removed");
-    loadAgents();
   }
+  return <form onSubmit={submit}>
+    <div className="admin-filters">
+      <TenantSelect required tenants={tenants} value={tenant} onChange={(id) => {
+        setTenant(id);
+        const row = tenants.find((row) => String(row.ID ?? row.id) === id);
+        setAgent(String(row?.AgentID ?? row?.agent_id ?? ""));
+      }} />
+      <Field label="Hosting agent"><Select value={agent} onChange={(event) => setAgent(event.target.value)}>
+        <option value="">Default agent</option>{agents.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </Select></Field>
+    </div>
+    {mutation.error && <Alert tone="danger">{mutation.error.message}</Alert>}
+    <div><Button type="submit" loading={operation.busy}>Assign agent</Button></div>
+  </form>;
+}
 
-  async function handleAssign(e) {
-    e.preventDefault(); setStatus("");
-    const res = await fetch(`${API}/api/admin/tenants/assign-agent`, {
-      method: "POST", credentials: "include",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-      body: JSON.stringify({
-        tenant_id: parseInt(assignTenantId),
-        agent_id: assignAgentId ? parseInt(assignAgentId) : null,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) { setStatus(`Error: ${data.error}`); return; }
-    setStatus(`Tenant assigned to agent`);
-    loadTenants();
-  }
-
-  return (
-    <AppShell title="Agent Management" subtitle="Register hosting servers and assign tenants">
-      <div className="grid-2">
-        <div className="ui-card">
-          <h2>Register Agent</h2>
-          <form onSubmit={handleCreate}>
-            <label>Name<input className="ui-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="server-1" required /></label>
-            <label>URL<input className="ui-input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://agent-1:8081" required /></label>
-            <label>Token<input className="ui-input" type="password" value={token} onChange={(e) => setToken(e.target.value)} required /></label>
-            <button type="submit" className="ui-button">Register</button>
-          </form>
-          {status && <p className="status-text">{status}</p>}
-        </div>
-
-        <div className="ui-card">
-          <h2>Assign Tenant to Agent</h2>
-          <form onSubmit={handleAssign}>
-            <label>Tenant
-              <select className="ui-input" value={assignTenantId} onChange={(e) => setAssignTenantId(e.target.value)} required>
-                <option value="">Select tenant...</option>
-                {tenants.map((t) => <option key={t.ID || t.id} value={t.ID || t.id}>{t.ClientName || t.client_name}</option>)}
-              </select>
-            </label>
-            <label>Agent
-              <select className="ui-input" value={assignAgentId} onChange={(e) => setAssignAgentId(e.target.value)}>
-                <option value="">Default (legacy)</option>
-                {agents.map((a) => <option key={a.id} value={a.id}>{a.name} — {a.url}</option>)}
-              </select>
-            </label>
-            <button type="submit" className="ui-button">Assign</button>
-          </form>
-        </div>
-      </div>
-
-      <div className="ui-card" style={{ marginTop: "1rem" }}>
-        <h2>Registered Agents</h2>
-        <button className="ui-button" onClick={loadAgents}>Refresh</button>
-        <Table label="Agents" style={{ marginTop: "0.5rem" }}>
-          <thead><tr><th>ID</th><th>Name</th><th>URL</th><th>Status</th><th>Last Seen</th><th /></tr></thead>
-          <tbody>
-            {loading ? <TableLoading cols={6} /> :
-             (agents || []).length === 0 ? <TableEmpty cols={6} message="No agents registered — using default" /> :
-             agents.map((a) => (
-              <tr key={a.id}>
-                <td>{a.id}</td>
-                <td>{a.name}</td>
-                <td style={{ maxWidth: "200px", overflow: "hidden", textOverflow: "ellipsis" }}>{a.url}</td>
-                <td><span className={`ui-badge ${a.status === "active" ? "" : "ui-badge--danger"}`}>{a.status}</span></td>
-                <td>{a.last_seen_at ? new Date(a.last_seen_at).toLocaleString() : "never"}</td>
-                <td><button className="ui-button ui-button--danger" onClick={() => handleDelete(a.id)}>Remove</button></td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      </div>
-    </AppShell>
-  );
+function RemoveAgent({ agent, refresh }) {
+  const mutation = useMutation(`${path}/${agent.id}`, { method: "DELETE" });
+  const operation = useOperation();
+  const confirm = useConfirm();
+  return <Button size="sm" variant="danger" loading={operation.busy} onClick={async () => {
+    if (!(await confirm({ title: `Remove ${agent.name}?`, confirmLabel: "Remove agent", danger: true,
+      body: "HostKit will remove this agent from the registry. Check tenant assignments before you continue so operations can reach their services." }))) return;
+    operation.run(async () => { await mutation.mutate(); refresh(); return "Agent removed."; });
+  }}>Remove</Button>;
 }

@@ -1,104 +1,117 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
-import { adminRequest, limitLabel, Table, TenantSelect, useOperation } from "../../../components/admin-operations";
-import { TenantPlan } from "../../../components/tenant-plan";
-import { useCsrf } from "../../../hooks/use-csrf";
+import { AdminSection, Resource, Table, TenantSelect, limitLabel, useOperation } from "../../../components/admin-operations";
+import { AdminTenantPlan } from "../../../components/admin-tenant-plan";
+import { Button } from "../../../components/ui/button";
+import { Dialog, useConfirm } from "../../../components/ui/dialog";
+import { Field, Select } from "../../../components/ui/field";
+import { Alert, StatusPill } from "../../../components/ui/feedback";
+import { Input } from "../../../components/ui/input";
+import { useApi, useMutation } from "../../../hooks/use-api";
+import { formatBytes, formatMoney } from "../../../lib/format.mjs";
+import { validatePlan } from "../../../lib/admin-plans.mjs";
+
+const path = "/api/admin/plans";
 
 export default function PlansPage() {
-  const csrf = useCsrf();
-  const operation = useOperation();
-  const [catalog, setCatalog] = useState([]);
-  const [tenants, setTenants] = useState([]);
+  const catalog = useApi(path);
+  const tenants = useApi("/api/admin/tenants");
   const [editor, setEditor] = useState(null);
   const [tenant, setTenant] = useState("");
-  const [assignment, setAssignment] = useState(null);
-  const [assignmentError, setAssignmentError] = useState("");
+  const defaults = catalog.data?.plans?.find((plan) => plan.id === 1)?.limits;
+  return <AppShell title="Plans" subtitle="Manage plan prices, resource limits, and tenant assignments."
+    actions={<Button disabled={!defaults} disabledReason="The default plan must be loaded first." onClick={() => setEditor({ active: true, limits: defaults })}>Create plan</Button>}>
+    <div className="admin-stack">
+      <AdminSection title="Plan catalog" actions={<Button variant="secondary" loading={catalog.refreshing} onClick={catalog.refresh}>Refresh</Button>}>
+        <Resource resource={catalog}>{({ plans }) => <Table columns={["Plan", "Slug", "Status", "Price", "Stripe price", "Actions"]} empty="No plans yet"
+          rows={(plans ?? []).map((plan) => [plan.id, plan.name, plan.slug, <StatusPill status={plan.active ? "active" : "inactive"} />,
+            `${formatMoney(plan.price_cents, plan.currency)}${plan.interval === "none" ? "" : plan.interval === "yearly" ? " / year" : " / month"}`,
+            plan.stripe_price_id, <PlanActions plan={plan} edit={() => setEditor(plan)} refresh={catalog.refresh} />])} />}</Resource>
+      </AdminSection>
+      <AdminSection title="Tenant assignments">
+        <Resource resource={tenants}>{({ tenants }) => <TenantSelect tenants={tenants ?? []} value={tenant} onChange={setTenant} />}</Resource>
+      </AdminSection>
+      {tenant && <AdminTenantPlan key={tenant} tenant={tenant} plans={catalog} />}
+      {editor && <PlanEditor plan={editor} close={() => setEditor(null)} onSaved={catalog.refresh} />}
+    </div>
+  </AppShell>;
+}
 
-  async function load() {
-    const [plans, clients] = await Promise.all([adminRequest("/plans"), adminRequest("/tenants")]);
-    setCatalog(plans.plans || []);
-    setTenants(clients.tenants || []);
-  }
-  useEffect(() => { operation.run(load); }, []);
-  useEffect(() => {
-    let current = true;
-    if (tenant) adminRequest(`/tenants/${tenant}/plan`).then((data) => {
-      if (current) setAssignment({ tenant, data });
-    }).catch((error) => {
-      if (current) setAssignmentError(error.message);
+function PlanActions({ plan, edit, refresh }) {
+  const operation = useOperation();
+  const confirm = useConfirm();
+  const sync = useMutation(`${path}/${plan.id}/stripe-sync`);
+  const remove = useMutation(`${path}/${plan.id}`, { method: "DELETE" });
+  async function deletePlan() {
+    if (!(await confirm({ title: `Delete ${plan.name}?`, confirmLabel: "Delete plan", danger: true,
+      body: "This removes the plan from the catalog. Plans assigned to a tenant must be reassigned first." }))) return;
+    operation.run(async () => {
+      try { await remove.mutate(); }
+      catch (error) {
+        if (error.status === 409) throw new Error("This plan is in use. Assign its tenants to another plan before deleting it.");
+        throw error;
+      }
+      refresh();
+      return "Plan deleted.";
     });
-    return () => { current = false; };
-  }, [tenant, catalog]);
+  }
+  return <div className="ui-actions">
+    <Button size="sm" variant="secondary" onClick={edit}>Edit</Button>
+    {!plan.stripe_price_id && plan.interval !== "none" && <Button size="sm" variant="secondary" loading={sync.loading}
+      onClick={() => operation.run(async () => { await sync.mutate(); refresh(); return "Stripe price linked."; })}>Sync to Stripe</Button>}
+    {plan.id !== 1 && !plan.stripe_price_id && <Button size="sm" variant="danger" loading={remove.loading} onClick={deletePlan}>Delete</Button>}
+  </div>;
+}
 
+function PlanEditor({ plan, close, onSaved }) {
+  const mutation = useMutation(plan.id ? `${path}/${plan.id}` : path, { method: plan.id ? "PUT" : "POST" });
+  const operation = useOperation();
+  const [errors, setErrors] = useState({});
+  const linked = Boolean(plan.stripe_price_id);
+  const limits = Object.keys(plan.limits);
   function save(event) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    const limits = Object.fromEntries(Object.keys(editor.limits).map((key) => [key, Number(fields.get(key))]));
-    const body = { name: fields.get("name"), slug: fields.get("slug"), active: editor.id === 1 || fields.has("active"),
-      price_cents: Number(fields.get("price_cents")), currency: fields.get("currency"), interval: editor.stripe_price_id ? editor.interval : fields.get("interval"), stripe_price_id: fields.get("stripe_price_id"), limits };
+    const errors = validatePlan(fields, limits);
+    setErrors(errors);
+    if (Object.keys(errors).length) return;
     operation.run(async () => {
-      await adminRequest(editor.id ? `/plans/${editor.id}` : "/plans", { method: editor.id ? "PUT" : "POST", csrf, body });
-      setEditor(null);
-      await load();
-      return "Plan saved";
+      await mutation.mutate({
+        name: fields.get("name"), slug: fields.get("slug"), active: plan.id === 1 || fields.has("active"),
+        price_cents: Number(fields.get("price_cents")), currency: fields.get("currency"),
+        interval: linked ? plan.interval : fields.get("interval"), stripe_price_id: fields.get("stripe_price_id"),
+        limits: Object.fromEntries(limits.map((key) => [key, Number(fields.get(key))])),
+      });
+      onSaved(); close();
+      return "Plan saved.";
     });
   }
-
-  return <AppShell title="Plans">
-    <p role="status">{operation.status}</p>
-    {catalog.length > 0 && <section className="ui-card">
-      <h2>Plan catalog</h2>
-      <button className="ui-button" onClick={() => setEditor({ active: true, limits: catalog.find((plan) => plan.id === 1).limits })}>New plan</button>
-      <Table columns={["Name", "Slug", "State", "Price", "Stripe Price", "Actions"]} rows={catalog.map((plan) => [
-        plan.id, plan.name, plan.slug, plan.active ? "Active" : "Inactive", `${plan.price_cents} cents ${plan.currency} • ${plan.interval}`, plan.stripe_price_id || "—",
-        <div><button className="ui-button" onClick={() => setEditor(plan)}>Edit</button>
-          {!plan.stripe_price_id && plan.interval !== "none" && <button className="ui-button" disabled={!csrf || operation.busy}
-            onClick={() => operation.run(async () => {
-              await adminRequest(`/plans/${plan.id}/stripe-sync`, { method: "POST", csrf });
-              await load();
-              return "Stripe price linked";
-            })}>Sync to Stripe</button>}
-          {plan.id !== 1 && !plan.stripe_price_id && <button className="ui-button" disabled={!csrf || operation.busy} onClick={() => {
-            if (!window.confirm(`Delete plan ${plan.name}?`)) return;
-            operation.run(async () => {
-              await adminRequest(`/plans/${plan.id}`, { method: "DELETE", csrf });
-              setEditor(null);
-              await load();
-              return "Plan deleted";
-            });
-          }}>Delete</button>}</div>,
-      ])} />
-    </section>}
-    {editor && <section className="ui-card">
-      <h2>{editor.id ? "Edit plan" : "New plan"}</h2>
-      <form key={editor.id || "new"} onSubmit={save}>
-        <label>Name <input className="ui-input" name="name" defaultValue={editor.name} maxLength="120" required /></label>
-        <label>Slug <input className="ui-input" name="slug" defaultValue={editor.slug} readOnly={editor.id === 1} maxLength="63" required /></label>
-        <label>Active <input name="active" type="checkbox" defaultChecked={editor.active} disabled={editor.id === 1} /></label>
-        <label>Stripe Price ID <input className="ui-input" name="stripe_price_id" defaultValue={editor.stripe_price_id || ""} readOnly={!!editor.stripe_price_id} pattern="price_[A-Za-z0-9]+" /></label>
-        <label>Price in minor units <input className="ui-input" name="price_cents" type="number" min="0" readOnly={!!editor.stripe_price_id} defaultValue={editor.price_cents ?? 0} required /></label>
-        <label>Currency <input className="ui-input" name="currency" defaultValue={editor.currency || "USD"} pattern="[A-Z]{3}" readOnly={!!editor.stripe_price_id} required /></label>
-        <label>Interval <select className="ui-input" name="interval" disabled={!!editor.stripe_price_id} defaultValue={editor.interval || "monthly"}>
+  return <Dialog open className="admin-dialog" title={plan.id ? "Edit plan" : "Create plan"} onClose={() => !operation.busy && close()}>
+    <form noValidate onSubmit={save}>
+      <div className="admin-filters">
+        <Field label="Name" required error={errors.name}><Input data-initial-focus name="name" defaultValue={plan.name} maxLength={120} /></Field>
+        <Field label="Slug" required error={errors.slug}><Input name="slug" defaultValue={plan.slug} readOnly={plan.id === 1} maxLength={63} /></Field>
+        <Field label="Active"><input name="active" type="checkbox" defaultChecked={plan.active} disabled={plan.id === 1} /></Field>
+        <Field label="Stripe price ID" error={errors.stripe_price_id}><Input name="stripe_price_id" defaultValue={plan.stripe_price_id || ""} readOnly={linked} /></Field>
+        <Field label="Price in minor units" hint="For USD, 1500 represents $15.00." required error={errors.price_cents}>
+          <Input name="price_cents" type="number" min="0" defaultValue={plan.price_cents ?? 0} readOnly={linked} />
+        </Field>
+        <Field label="Currency" required error={errors.currency}><Input name="currency" defaultValue={plan.currency || "USD"} readOnly={linked} /></Field>
+        <Field label="Billing interval"><Select name="interval" disabled={linked} defaultValue={plan.interval || "monthly"}>
           <option value="monthly">Monthly</option><option value="yearly">Yearly</option><option value="none">None</option>
-        </select></label>
-        {Object.entries(editor.limits).map(([key, value]) => <label key={key}>{limitLabel(key)}
-          <input className="ui-input" name={key} type="number" min="0" defaultValue={value} required />
-        </label>)}
-        <button className="ui-button" disabled={!csrf || operation.busy}>Save plan</button>
-        <button className="ui-button" type="button" onClick={() => setEditor(null)}>Cancel</button>
-      </form>
-    </section>}
-    {catalog.length > 0 && <section className="ui-card">
-      <h2>Tenant assignments</h2>
-      <TenantSelect tenants={tenants} value={tenant} onChange={(id) => { setTenant(id); setAssignment(null); setAssignmentError(""); }} />
-      {assignmentError && <p role="alert">{assignmentError}</p>}
-      {assignment?.tenant === tenant && <TenantPlan key={tenant} tenant={tenant} data={assignment.data} catalog={catalog}
-        onSaved={async () => {
-          const data = await adminRequest(`/tenants/${tenant}/plan`);
-          setAssignment((current) => current?.tenant === tenant ? { tenant, data } : current);
-        }} />}
-    </section>}
-  </AppShell>;
+        </Select></Field>
+      </div>
+      <fieldset className="admin-filters">
+        <legend>Resource limits</legend>
+        {limits.map((key) => <Field key={key} label={limitLabel(key)} required error={errors[key]}
+          hint={key.endsWith("_mb") && plan.limits[key] >= 1024 ? `Current default: ${formatBytes(plan.limits[key] * 1048576)}` : undefined}>
+          <Input name={key} type="number" min="0" step="1" defaultValue={plan.limits[key]} />
+        </Field>)}
+      </fieldset>
+      {mutation.error && <Alert tone="danger">{mutation.error.message}</Alert>}
+      <div className="ui-actions"><Button variant="secondary" onClick={close} disabled={operation.busy}>Cancel</Button><Button type="submit" loading={operation.busy}>Save plan</Button></div>
+    </form>
+  </Dialog>;
 }
