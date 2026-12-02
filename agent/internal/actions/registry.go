@@ -23,6 +23,7 @@ const (
 	ActionSiteStop             = "site_stop"
 	ActionSiteDelete           = "site_delete"
 	ActionSiteLogs             = "site_logs"
+	ActionCronRun              = "cron_run"
 	ActionSiteStatus           = "site_status"
 
 	ActionSetDiskQuota         = "set_disk_quota"
@@ -97,6 +98,7 @@ func NewRegistry() Registry {
 		ActionSiteApplyEnvironment: scopeFilesystem,
 		ActionSiteDelete:           scopeFilesystem,
 		ActionSiteLogs:             scopeFilesystem,
+		ActionCronRun:              scopeFilesystem,
 		ActionSiteStatus:           scopeFilesystem,
 		ActionCPanelCopyWeb:        scopeFilesystem,
 		ActionCPanelImportMySQL:    scopeFilesystem,

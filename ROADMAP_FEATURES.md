@@ -19,6 +19,6 @@ See [feature status](FEATURES_MISSING.md) for shipped features, operator setup a
 
 ## Longer-term product work
 
-- Customer cron controls, uptime checks and a notification center.
+- Uptime checks and a notification center.
 - Reseller and white-label support, support tickets, tenant migration tools and configurable notification templates.
 - Operator IP allowlists, stronger SFTP authentication options, fail2ban integration, and tenant data export and deletion workflows.

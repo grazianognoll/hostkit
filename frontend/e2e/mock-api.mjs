@@ -26,7 +26,7 @@ export async function mockApi(page, role) {
   const deletions = [];
   let tenantDeletion;
   const keys = structuredClone(keyFixture.items);
-  const origin = "http://127.0.0.1:3111";
+  const origin = `http://127.0.0.1:${Number(process.env.HOSTKIT_E2E_PORT ?? 3111)}`;
   const cookie = { name: "hostkit_csrf", value: csrf, url: origin };
   if (role) await page.context().addCookies([cookie]);
 
@@ -66,7 +66,7 @@ export async function mockApi(page, role) {
       return send(200, { user: accounts[role].identity, csrf_token: csrf });
     }
 
-    const publicMutation = key === "POST /api/auth/reset-password";
+    const publicMutation = ["POST /api/auth/forgot-password", "POST /api/auth/reset-password"].includes(key);
     const loginFinish = key === "POST /api/auth/login/passkey/finish";
     const identityRequest = key === "GET /api/me" || key === "GET /api/me/profile";
     const dynamicRead = [
@@ -76,8 +76,9 @@ export async function mockApi(page, role) {
     const keyRequest = /^\/api\/(?:me|admin)\/api-keys(?:\/\d+|\/revoke-all)?$/.test(url.pathname);
     const envMutation = method !== "GET" && /^\/api\/me\/sites\/1\/env(?:\/[A-Z0-9_]+)?$/.test(url.pathname);
     const tenantDeletionRequest = url.pathname === "/api/admin/tenants/1/deletion";
+    const cronItem = url.pathname.match(/^\/api\/me\/cron\/(\d+)(\/run)?$/);
     const mutation = mutations[key] ?? mutations[template];
-    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || mutation || envMutation || loginFinish || keyRequest || tenantDeletionRequest)) {
+    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || cronItem || mutation || envMutation || loginFinish || keyRequest || tenantDeletionRequest)) {
       unmocked.push(`${key}${url.search}`);
       return send(404, { error: "Unmocked API call" });
     }
@@ -101,7 +102,7 @@ export async function mockApi(page, role) {
       const name = tenant.ClientName;
       if (method === "GET") {
         return send(200, { name, status: tenant.Status, ...(tenantDeletion ? { deletion: tenantDeletion } :
-          { inventory: { sites: ["Main website"], "local backup snapshots": ["snapshot-1"] } }) });
+          { inventory: { sites: ["Main website"], "local backup snapshots": ["snapshot-1"], "cron jobs": ["7"], "pending notifications": ["quota"] } }) });
       }
       const input = request.postDataJSON();
       if (input.confirm !== true || input.name !== name) return send(400, { error: "Confirmation required" });
@@ -109,6 +110,39 @@ export async function mockApi(page, role) {
       tenantDeletion = { job_id: 9, backups: input.backups, completed: ["suspend services"],
         ...(tenant.Status === "deletion_failed" ? { failed_step: "mail" } : {}) };
       return send(202, { name, status: "deleting", deletion: tenantDeletion });
+    }
+    if (key === "PATCH /api/me/notifications/preferences") {
+      const prefs = data["GET /api/me/notifications/preferences"];
+      Object.assign(prefs, request.postDataJSON());
+      return send(200, prefs);
+    }
+    if (key === "POST /api/admin/notifications") {
+      data["GET /api/admin/notifications"].deliveries.unshift({
+        id: "notification-test", recipient: request.postDataJSON().recipient,
+        created_at: 1767355200, template: "test", status: "pending", attempts: 0, error: "",
+      });
+      return send(...mutation);
+    }
+    if (key === "GET /api/me/cron" || key === "POST /api/me/cron" || cronItem) {
+      const jobs = data["GET /api/me/cron"].items;
+      const safe = (job) => ({ ...job, command: "", last_output: "" });
+      if (key === "GET /api/me/cron") return send(200, { items: jobs.map(safe) });
+      if (key === "POST /api/me/cron") {
+        const item = { ...request.postDataJSON(), id: Math.max(7, ...jobs.map(({ id }) => id)) + 1 };
+        jobs.push(item);
+        return send(mutation[0], safe(item));
+      }
+      const index = jobs.findIndex(({ id }) => id === Number(cronItem[1]));
+      if (index < 0) return send(404, { error: "Cron job not found" });
+      const job = jobs[index];
+      if (method === "GET") return send(200, job);
+      if (method === "DELETE") {
+        jobs.splice(index, 1);
+        return send(mutation[0]);
+      }
+      if (method === "PATCH") Object.assign(job, request.postDataJSON());
+      if (method === "POST") Object.assign(job, { last_status: "succeeded", last_exit_code: 0, last_output: "Command complete", last_run_at: 1767355200 });
+      return send(mutation[0], safe(job));
     }
     if (envMutation) {
       const entries = data["GET /api/me/sites/1/env"].entries;

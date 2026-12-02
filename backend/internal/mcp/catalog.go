@@ -72,6 +72,8 @@ type Catalog struct {
 }
 
 var toolNames = map[string]string{
+	"get_notifications_preferences":        "get_notification_preferences",
+	"patch_notifications_preferences":      "update_notification_preferences",
 	"get_sites":                            "list_sites",
 	"post_sites":                           "create_site",
 	"get_sites_id":                         "get_site",
@@ -83,6 +85,12 @@ var toolNames = map[string]string{
 	"get_sites_id_deployments_dep_logs":    "get_deployment_logs",
 	"get_sites_id_deployments":             "list_deployments",
 	"get_sites_id_deployments_dep":         "get_deployment",
+	"get_cron":                             "list_cron_jobs",
+	"get_cron_id":                          "get_cron_job",
+	"post_cron":                            "create_cron_job",
+	"patch_cron_id":                        "update_cron_job",
+	"delete_cron_id":                       "delete_cron_job",
+	"post_cron_id_run":                     "run_cron_job",
 	"get_sites_id_logs":                    "get_site_logs",
 	"get_sites_id_releases":                "list_releases",
 	"post_sites_id_rollback":               "rollback_site",

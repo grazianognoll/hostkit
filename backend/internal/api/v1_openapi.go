@@ -117,6 +117,10 @@ func v1Operation(route v1Route) v1Schema {
 	for _, field := range strings.Fields(v1ResourceFields[route.object]) {
 		name, kind, _ := strings.Cut(field, ":")
 		switch kind {
+		case "nullable_id":
+			properties[name] = v1Schema{"type": []string{"string", "null"}, "pattern": v1ID.String()}
+		case "nullable_integer":
+			properties[name] = v1Schema{"type": []string{"integer", "null"}}
 		case "timestamp":
 			properties[name] = v1Schema{"type": []string{"string", "null"}, "format": "date-time"}
 		default:
@@ -160,8 +164,11 @@ func v1Operation(route v1Route) v1Schema {
 		properties["job"] = v1Ref("Job")
 		responses["202"] = v1JSONResponse("Queued asynchronous operation.", envelope)
 	}
-	if route.method == POST && route.path == "/sites" {
-		responses["201"] = v1JSONResponse("Site created.", envelope)
+	if route.method == POST && (route.path == "/sites" || route.path == "/cron") {
+		responses["201"] = v1JSONResponse("Resource created.", envelope)
+	}
+	if route.path == "/cron/{id}/run" {
+		responses["202"] = v1JSONResponse("Cron run queued. Poll the cron job for its last result.", envelope)
 	}
 	if route.method == PUT && route.path == "/sites/{id}/deploy-webhook" {
 		properties["secret"] = v1StringSchema()
@@ -170,7 +177,7 @@ func v1Operation(route v1Route) v1Schema {
 	}
 	if route.object == "tenant_deletion" {
 		responses["202"] = v1JSONResponse("Deletion queued.", envelope)
-	} else {
+	} else if route.object != "cron_job" {
 		params = append(params, v1Param("wait", "query", false, v1StringSchema(), "Wait for a queued job with a positive Go duration up to 60s."))
 	}
 	if route.dryRun {
@@ -217,6 +224,8 @@ func v1Operation(route v1Route) v1Schema {
 			if strings.HasPrefix(route.path, "/dns/") {
 				schema["enum"] = []string{"A", "AAAA", "CNAME", "TXT", "MX", "SRV", "CAA"}
 			}
+		case "timeout_seconds":
+			schema["minimum"], schema["maximum"] = 1, 3600
 		case "ttl":
 			schema["minimum"], schema["maximum"] = 60, 86400
 		case "build_preset":
@@ -241,7 +250,10 @@ func v1Operation(route v1Route) v1Schema {
 		if len(requiredFields) > 0 {
 			schema["required"] = requiredFields
 		}
-		operation["requestBody"] = v1Schema{"required": len(requiredFields) > 0, "content": v1Schema{"application/json": v1Schema{"schema": schema}}}
+		if route.object == "notification_preferences" {
+			schema["minProperties"] = 1
+		}
+		operation["requestBody"] = v1Schema{"required": len(requiredFields) > 0 || route.object == "notification_preferences", "content": v1Schema{"application/json": v1Schema{"schema": schema}}}
 	}
 	if route.artifact {
 		binary := v1Schema{"schema": v1Schema{"type": "string", "format": "binary"}}
@@ -260,33 +272,35 @@ var v1ResourceFields = map[string]string{
 	"deploy_credential": "configured:boolean kind:string url:string public_key:string",
 	"deploy_webhook":    "enabled:boolean path:string url:string branch:string provider:string",
 
-	"account":                "name:string system_id:string status:string created_at:timestamp plan:object limits:object",
-	"usage":                  "limits:object sites:object domains:object databases:object mailboxes:object disk_bytes:object containers:object runtime_services:object cpu_cores:object memory_mb:object measured_at:timestamp",
-	"site":                   "name:string path:string runtime:string runtime_version:string deployment_status:string created_at:timestamp updated_at:timestamp",
-	"site_status":            "deployment_status:string",
-	"deployment":             "site_id:id release_number:integer operation:string status:string phases:objects created_at:timestamp",
-	"deployment_logs":        "entries:objects next_cursor:string done:boolean",
-	"deployment_settings":    "retain_releases:integer build_preset:string working_dir:string output_dir:string",
-	"release":                "number:integer source:string git_url:string git_ref:string git_commit:string trigger_kind:string artifact_sha256:string status:string created_at:timestamp activated_at:timestamp size_bytes:integer pruned:boolean",
-	"site_logs":              "text:string",
-	"site_environment":       "entries:objects",
-	"site_environment_entry": "site_id:id name:string value:string secret:boolean updated_at:timestamp fingerprint:string",
-	"mailbox_password_reset": "password:string",
-	"dns_records":            "manual:boolean records:objects",
-	"dns_record_change":      "manual:boolean instruction:string record:object previous:object",
-	"domain":                 "site_id:id hostname:string verification_status:string verification_token:string claim_expires_at:timestamp settings:object",
-	"domain_dns_status":      "domain_id:id hostname:string dns_status:string",
-	"database":               "db_name:string engine:string size_limit_mb:integer status:string",
-	"database_user":          "username:string engine:string status:string remote_cidrs:string",
-	"database_grant":         "database_id:id user_id:id privilege:string status:string",
-	"cleanup_window":         "remaining_opens:integer",
-	"mail_domain":            "domain_name:string mailcow_active:boolean max_mailboxes:integer quota_mb:integer",
-	"mailbox":                "mailcow_domain_id:id local_part:string display_name:string quota_mb:integer active:boolean",
-	"mailbox_usage":          "bytes:integer",
-	"forwarding_rule":        "source:string destination:string enabled:boolean",
-	"job":                    "created_at:timestamp updated_at:timestamp started_at:timestamp finished_at:timestamp",
-	"backup_run":             "type:string status:string created_at:timestamp started_at:timestamp finished_at:timestamp",
-	"audit_log":              "action:string target:string result:string actor_id:id created_at:timestamp",
+	"account":                  "name:string system_id:string status:string created_at:timestamp plan:object limits:object",
+	"usage":                    "limits:object sites:object domains:object databases:object mailboxes:object disk_bytes:object containers:object runtime_services:object cpu_cores:object memory_mb:object measured_at:timestamp",
+	"site":                     "name:string path:string runtime:string runtime_version:string deployment_status:string created_at:timestamp updated_at:timestamp",
+	"site_status":              "deployment_status:string",
+	"deployment":               "site_id:id release_number:integer operation:string status:string phases:objects created_at:timestamp",
+	"deployment_logs":          "entries:objects next_cursor:string done:boolean",
+	"notification_preferences": "quota:boolean certificate:boolean",
+	"deployment_settings":      "retain_releases:integer build_preset:string working_dir:string output_dir:string",
+	"release":                  "number:integer source:string git_url:string git_ref:string git_commit:string trigger_kind:string artifact_sha256:string status:string created_at:timestamp activated_at:timestamp size_bytes:integer pruned:boolean",
+	"cron_job":                 "tenant_id:id site_id:nullable_id schedule:string command:string timezone:string timeout_seconds:integer enabled:boolean next_at:timestamp requested_at:timestamp last_run_at:timestamp last_status:string last_exit_code:nullable_integer last_output:string created_at:timestamp updated_at:timestamp",
+	"site_logs":                "text:string",
+	"site_environment":         "entries:objects",
+	"site_environment_entry":   "site_id:id name:string value:string secret:boolean updated_at:timestamp fingerprint:string",
+	"mailbox_password_reset":   "password:string",
+	"dns_records":              "manual:boolean records:objects",
+	"dns_record_change":        "manual:boolean instruction:string record:object previous:object",
+	"domain":                   "site_id:id hostname:string verification_status:string verification_token:string claim_expires_at:timestamp settings:object",
+	"domain_dns_status":        "domain_id:id hostname:string dns_status:string",
+	"database":                 "db_name:string engine:string size_limit_mb:integer status:string",
+	"database_user":            "username:string engine:string status:string remote_cidrs:string",
+	"database_grant":           "database_id:id user_id:id privilege:string status:string",
+	"cleanup_window":           "remaining_opens:integer",
+	"mail_domain":              "domain_name:string mailcow_active:boolean max_mailboxes:integer quota_mb:integer",
+	"mailbox":                  "mailcow_domain_id:id local_part:string display_name:string quota_mb:integer active:boolean",
+	"mailbox_usage":            "bytes:integer",
+	"forwarding_rule":          "source:string destination:string enabled:boolean",
+	"job":                      "created_at:timestamp updated_at:timestamp started_at:timestamp finished_at:timestamp",
+	"backup_run":               "type:string status:string created_at:timestamp started_at:timestamp finished_at:timestamp",
+	"audit_log":                "action:string target:string result:string actor_id:id created_at:timestamp",
 }
 
 func v1Document(routes []v1Route) json.RawMessage {
@@ -375,19 +389,20 @@ Read [error codes](/api/v1/errors). Follow the error hint and Retry-After when p
 For mutations, send a unique Idempotency-Key and reuse it for identical retries for 24h.
 Secrets omitted from replay are marked secret_redacted. Use confirm=true for destructive actions.
 Use dry_run=true on create previews or /backups/restores to inspect the destination before confirming.
-A queued operation returns 202 with data.job. Poll its self or wait link with read scope.
+Most queued operations return 202 with data.job. Poll its self or wait link with read scope. Cron run requests return the cron resource.
 Add wait=30s to a mutation to wait inline for the job. Check done and status. Maximum wait is 60s.
 
 | Scope | Operations |
 | --- | --- |
 | read | Account, usage, resource lists and status, audit, jobs |
-| sites:write | Sites, runtimes, environment, domain claims and routing |
+| sites:write | Sites, runtimes, environment, domain claims, routing and cron detail and mutations |
 | deploy | Deploy, start, stop and restart |
 | databases:write | Databases, users, grants, cleanup |
 | mail:write | Mail domains, mailboxes, forwarding |
 | dns:write | Verified zone records, mail DNS check and publish |
 | backups:write | Run and restore backups |
 | billing:read | Subscription and plan |
+| notifications:write | Update your optional notification preferences |
 
 Paths below are relative to /api/v1.
 
@@ -395,6 +410,7 @@ Paths below are relative to /api/v1.
 - Domain: POST /sites/{site}/domains with {"hostname":"docs.example.com"}. Publish verification_token as TXT at _hostkit-challenge.docs.example.com, POST /domains/{id}/check and inspect GET /domains/{id}/dns-status.
 - Database: POST /databases with name and engine. POST /database-users with name, matching engine and password. After both jobs succeed, POST /database-grants with database_id, user_id and the least privilege needed.
 - Site operations: POST /sites/{id}/restart to restart existing containers. GET /sites/{id}/logs with tail, since and stream. Manage variables using /sites/{id}/env. Secret values are write-only.
+- Cron: GET /cron with read. With sites:write, POST /cron with schedule and command, POST /cron/{id}/run for an enabled job, and GET /cron/{id} to poll its latest result. MCP run and delete require confirmation.
 - DNS: Use /dns/zones/{domain}/records for a verified zone. Apply instructions at the provider for manual zones.
 - Mailbox: Provision a verified hostname via POST /mail-domains and check DNS via POST /mail-domains/{id}/dns. POST /mailboxes with mailcow_domain_id, local_part and password. Use /mail/aliases for forwarding and POST /mailboxes/{id}/reset-password to rotate a mailbox password.
 - Backups: POST /backups/runs and wait. GET /backups/assets and /backups/snapshots?target=local. POST /backups/restores with kind, resource_id, target, snapshot, explicit mode and confirm=true. Check the job before retrying.

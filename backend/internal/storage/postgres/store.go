@@ -153,3 +153,7 @@ func (s *Store) CPanelSources() repository.CPanelSources {
 func (s *Store) Deletions() repository.DeletionRepository {
 	return repository.SQLDeletion{DB: s.db, Postgres: true}
 }
+func (s *Store) Notifications() repository.NotificationRepository {
+	return repository.SQLNotifications{DB: s.db, Postgres: true}
+}
+func (s *Store) Cron() repository.CronRepository { return repository.SQLCron{DB: s.db} }

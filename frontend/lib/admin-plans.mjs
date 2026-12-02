@@ -1,7 +1,7 @@
 import { wholeNumber } from "./admin-data.mjs";
 
 const bounds = {
-  max_sites: [0, 256], max_domains: [0, 100000], max_databases: [0, 100000],
+  max_sites: [0, 256], max_cron_jobs: [0, 1000], max_domains: [0, 100000], max_databases: [0, 100000],
   max_database_users: [0, 100000], max_database_size_mb: [1, 1000000], max_mailboxes: [0, 2147483647],
   mailcow_mailboxes: [0, 100000], mailcow_mailbox_quota_mb: [0, 1000000], mailcow_quota_mb: [0, 1000000],
   mailcow_aliases: [0, 100000], max_disk_mb: [1, 1048576], max_cpu_cores: [1, 128],

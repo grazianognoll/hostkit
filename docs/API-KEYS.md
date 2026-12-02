@@ -21,7 +21,7 @@ Use **Connect an agent** on the customer API keys page to copy an MCP configurat
 
 ## Scopes
 
-Choose each scope explicitly. Write and deploy scopes grant no read permissions. Add `read` to read resources or poll a job created by a write request. For example, a site deployer can have `read` and `deploy`, while creating, deleting, or editing sites also requires `sites:write`.
+Choose each scope explicitly. Add `read` for general inventory or to poll worker jobs. Some operation-specific reads use their service scope, including cron job detail with `sites:write`. For example, a site deployer can have `read` and `deploy`, while creating, deleting, or editing sites also requires `sites:write`.
 
 | Scope | Authorized requests |
 | --- | --- |

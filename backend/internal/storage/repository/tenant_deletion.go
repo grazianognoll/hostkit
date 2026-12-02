@@ -34,6 +34,8 @@ type TenantDeletion struct {
 type DeletionRepository interface {
 	Get(context.Context, int64) (TenantDeletion, error)
 	Inventory(context.Context, int64) (map[string][]string, error)
+	DeleteCron(context.Context, Job) error
+	DeleteNotifications(context.Context, Job, int64) (bool, error)
 	CPanelImports(context.Context, int64) ([]string, error)
 	Begin(context.Context, int64, int64, string, string) (TenantDeletion, error)
 	Record(context.Context, Job, TenantDeletion) error
@@ -164,6 +166,10 @@ var deletionResources = []deletionResource{
 	{"environment variable names", "site_environment", "site_id IN (SELECT id FROM sites WHERE tenant_id=$1)", "name"},
 	{"domain claims and verification", "domains", "site_id IN (SELECT id FROM sites WHERE tenant_id=$1)", "hostname"},
 	{"manual DNS instructions", "manual_dns_records", "domain_id IN (SELECT d.id FROM domains d JOIN sites s ON d.site_id=s.id WHERE s.tenant_id=$1)", "id"},
+	{"cron jobs", "cron_jobs", "tenant_id=$1", "id"},
+	{"notification preferences", "notification_preferences", "user_id IN (SELECT id FROM users WHERE tenant_id=$1)", "user_id"},
+	{"notification contacts", "notification_contacts", "user_id IN (SELECT id FROM users WHERE tenant_id=$1)", "user_id"},
+	{"pending notifications", "notification_outbox", "user_id IN (SELECT id FROM users WHERE tenant_id=$1) AND status IN ('pending','leased','submitting')", "template"},
 	{"sites", "sites", "tenant_id=$1", "name"},
 	{"forwarding rules", "email_forward_rules", "tenant_id=$1", "source"},
 	{"mailboxes", "mailcow_mailboxes", "tenant_id=$1", "local_part || '@' || (SELECT domain_name FROM mailcow_domains WHERE id=mailcow_mailboxes.mailcow_domain_id)"},
@@ -209,6 +215,48 @@ func (r SQLDeletion) resourceNames(ctx context.Context, id int64, resource delet
 		items = append(items, item)
 	}
 	return items, rows.Err()
+}
+
+func (r SQLDeletion) DeleteCron(ctx context.Context, job Job) error {
+	return DatabaseTransaction(ctx, r.DB, *job.TenantID, r.Postgres, func(ctx context.Context) error {
+		if err := r.fence(ctx, job); err != nil {
+			return err
+		}
+		_, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, "DELETE FROM cron_jobs WHERE tenant_id=$1", *job.TenantID)
+		return err
+	})
+}
+
+func (r SQLDeletion) DeleteNotifications(ctx context.Context, job Job, now int64) (bool, error) {
+	var draining bool
+	err := DatabaseTransaction(ctx, r.DB, *job.TenantID, r.Postgres, func(ctx context.Context) error {
+		if err := r.fence(ctx, job); err != nil {
+			return err
+		}
+		db := DatabaseConn(ctx, r.DB)
+		id := *job.TenantID
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM notification_outbox
+			WHERE user_id IN (SELECT id FROM users WHERE tenant_id=$1) AND status='submitting' AND lease_until>$2)`,
+			id, now).Scan(&draining); err != nil || draining {
+			return err
+		}
+		// Keep terminal delivery metadata, clearing contact data and message contents.
+		for _, query := range []string{
+			`UPDATE notification_outbox SET recipient='',params='',lease_token='',lease_until=0,
+				error=CASE WHEN status='submitting' THEN 'SMTP delivery outcome unknown' ELSE error END,
+				status=CASE WHEN status='submitting' THEN 'dead' ELSE status END
+				WHERE user_id IN (SELECT id FROM users WHERE tenant_id=$1)`,
+			`DELETE FROM notification_outbox WHERE user_id IN (SELECT id FROM users WHERE tenant_id=$1) AND status IN ('pending','leased')`,
+			`DELETE FROM notification_preferences WHERE user_id IN (SELECT id FROM users WHERE tenant_id=$1)`,
+			`DELETE FROM notification_contacts WHERE user_id IN (SELECT id FROM users WHERE tenant_id=$1)`,
+		} {
+			if _, err := db.ExecContext(ctx, query, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return draining, err
 }
 
 func (r SQLDeletion) Finalize(ctx context.Context, job Job, d TenantDeletion, reservedUntil int64) error {

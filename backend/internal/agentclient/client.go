@@ -90,6 +90,9 @@ func (c *Client) Execute(ctx context.Context, req ExecuteRequest) (ExecuteRespon
 	}
 
 	client := *c.httpClient
+	if req.Action == "cron_run" {
+		client.Timeout = 62 * time.Minute
+	}
 	if req.Action == "deploy_release" {
 		client.Timeout = 18 * time.Minute
 	}

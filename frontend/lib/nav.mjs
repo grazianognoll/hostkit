@@ -5,7 +5,7 @@ const account = [
 ];
 const customer = [
   ["", [["Overview", "/", "home"]]],
-  ["Websites", [["Sites & domains", "/sites/domains", "globe"]]],
+  ["Websites", [["Sites & domains", "/sites/domains", "globe"], ["Cron jobs", "/cron", "activity"]]],
   ["Databases", [["Databases", "/databases", "database"]]],
   ["Email", [
     ["Mailboxes", "/mail/mailboxes", "mail"],
@@ -16,7 +16,7 @@ const customer = [
   ["Billing", [["Billing", "/billing", "card"]]],
   ["Account", [
     ...account.slice(0, 2), ["Access (SFTP & SSH)", "/settings/access", "key"],
-    account[2], ["API keys", "/settings/api-keys", "key"], ["Activity", "/settings/audit", "activity"],
+    account[2], ["Notifications", "/settings/notifications", "mail"], ["API keys", "/settings/api-keys", "key"], ["Activity", "/settings/audit", "activity"],
   ]],
 ];
 const admin = [
@@ -26,7 +26,7 @@ const admin = [
     ["Billing", "/admin/billing", "card"],
   ]],
   ["Operations", [
-    ["Jobs", "/admin/jobs", "activity"], ["Health", "/admin/health", "activity"],
+    ["Jobs", "/admin/jobs", "activity"], ["Notifications", "/admin/notifications", "mail"], ["Health", "/admin/health", "activity"],
     ["Backups", "/admin/backups", "archive"], ["cPanel imports", "/admin/cpanel", "archive"], ["Agents", "/admin/agents", "database"],
   ]],
   ["Platform", [["Features", "/admin/features", "grid"], ["Security", "/admin/security", "shield"], ["API keys", "/admin/api-keys", "key"]]],
@@ -34,13 +34,16 @@ const admin = [
 ];
 
 export function navigationFor(role, impersonating = false) {
-  if (impersonating || role === "client") return customer;
+  if (impersonating) return customer.map(([group, links]) =>
+    [group, links.filter(([, href]) => href !== "/settings/notifications")]);
+  if (role === "client") return customer;
   return role === "admin" ? admin : [];
 }
 
 export function canOpen(path, role, impersonating = false) {
   if (!impersonating && role !== "admin" && role !== "client") return false;
   if (path === "/" || account.some(([, href]) => path === href)) return true;
+  if (path === "/settings/notifications") return role === "client" && !impersonating;
   const isAdmin = path === "/admin" || path.startsWith("/admin/");
   return impersonating || role === "client" ? !isAdmin : role === "admin" && isAdmin;
 }

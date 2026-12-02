@@ -1,5 +1,6 @@
 const usageFields = {
   max_sites: "sites",
+  max_cron_jobs: "cron jobs",
   max_domains: "domains",
   max_databases: "databases",
   max_database_users: "database_users",

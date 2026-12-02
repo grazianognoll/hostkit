@@ -212,12 +212,13 @@ func (s *Server) handleCPanelConfirm(w http.ResponseWriter, r *http.Request) {
 		Restore bool  `json:"confirm_restore_mysql"`
 		Mail    bool  `json:"confirm_restore_mail"`
 		TLS     bool  `json:"confirm_restore_tls"`
+		Cron    bool  `json:"confirm_restore_cron"`
 	}
-	if decodeJSON(r, s.cfg.MaxBodyBytes, &input) != nil || input.Confirm == (input.Restore || input.Mail || input.TLS) || input.PlanID < 0 {
+	if decodeJSON(r, s.cfg.MaxBodyBytes, &input) != nil || input.Confirm == (input.Restore || input.Mail || input.TLS || input.Cron) || input.PlanID < 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "choose a cPanel import mode"})
 		return
 	}
-	item, err := cpanel.Confirm(r.Context(), s.store, p.User.ID, r.PathValue("import"), input.PlanID, cpanel.ConfirmOptions{MySQL: input.Restore, Mail: input.Mail, TLS: input.TLS})
+	item, err := cpanel.Confirm(r.Context(), s.store, p.User.ID, r.PathValue("import"), input.PlanID, cpanel.ConfirmOptions{MySQL: input.Restore, Mail: input.Mail, TLS: input.TLS, Cron: input.Cron})
 	if err != nil {
 		cpanelRecordError(w, err)
 		return

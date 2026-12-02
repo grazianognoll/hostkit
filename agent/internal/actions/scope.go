@@ -55,8 +55,19 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 
 	ctx = context.WithValue(ctx, dmsTenantKey{}, tenant)
 
+	if action == ActionTenantDeletionSuspend {
+		var req suspensionInput
+		if json.Unmarshal(payload, &req) != nil || req.Tenant != tenant {
+			return "", ErrScope
+		}
+		if _, err := req.uid(); err != nil || req.JobID <= 0 || req.Suspended == nil || !*req.Suspended {
+			return "", fmt.Errorf("invalid deletion suspension request")
+		}
+		defer e.cronRuns.suspend(tenant)()
+	}
+
 	lock := &e.operations[crc32.ChecksumIEEE([]byte(tenant))%uint32(len(e.operations))]
-	if action == ActionSiteStatus || action == ActionSiteLogs || action == ActionBackupList || action == ActionBackupUsage {
+	if action == ActionCronRun || action == ActionSiteStatus || action == ActionSiteLogs || action == ActionBackupList || action == ActionBackupUsage {
 		if !lock.TryLock() {
 			return "", fmt.Errorf("tenant operation in progress")
 		}
@@ -163,6 +174,14 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		}
 		if action == ActionDeployRelease || action == ActionRollbackRelease {
 			return scoped.deployment(ctx, action, payload)
+		}
+		if action == ActionCronRun {
+			ctx, done, err := e.cronRuns.start(ctx, tenant)
+			if err != nil {
+				return "", err
+			}
+			defer done()
+			return scoped.runCron(ctx, payload)
 		}
 		if action == ActionSiteLogs {
 			return scoped.siteLogs(ctx, payload)

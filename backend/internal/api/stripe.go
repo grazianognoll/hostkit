@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/billing"
+	"github.com/emanuele/hostkit/backend/internal/notify"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	stripe "github.com/stripe/stripe-go/v87"
 	"github.com/stripe/stripe-go/v87/webhook"
@@ -385,9 +386,31 @@ func (s *Server) processStripeEvent(ctx context.Context, event stripe.Event) err
 			if !bound && sub.Metadata[billing.CheckoutMetadata] != state.CheckoutKey {
 				return nil
 			}
-			return s.applyStripeSubscription(ctx, state, sub, bound, now)
+			if err := s.applyStripeSubscription(ctx, state, sub, bound, now); err != nil {
+				return err
+			}
+			return s.enqueueStripeInvoice(ctx, event, id)
 		})
 	})
+}
+
+func (s *Server) enqueueStripeInvoice(ctx context.Context, event stripe.Event, tenantID int64) error {
+	if s.cfg.Notifications == nil || s.cfg.Stripe == nil ||
+		(event.Type != "invoice.paid" && event.Type != "invoice.payment_failed") {
+		return nil
+	}
+	var invoice stripe.Invoice
+	if err := json.Unmarshal(event.Data.Raw, &invoice); err != nil {
+		return err
+	}
+	if event.Type == "invoice.paid" {
+		key := invoice.ID
+		if key == "" {
+			key = event.ID
+		}
+		return s.cfg.Notifications.EnqueueTenant(ctx, key, notify.InvoicePaid, tenantID, notify.Params{Link: invoice.HostedInvoiceURL})
+	}
+	return s.cfg.Notifications.EnqueueTenant(ctx, event.ID, notify.PaymentFailed, tenantID, notify.Params{})
 }
 
 func (s *Server) allowSuspendedBilling(r *http.Request, tenant repository.Tenant) bool {

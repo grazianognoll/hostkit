@@ -80,6 +80,8 @@ func TestCLIFlagsAndOperations(t *testing.T) {
 		{"env replace", "value", []string{"--json", "env", "set", "12", "APP_ENV"}, "PATCH", "/api/v1/sites/12/env/APP_ENV", `"secret":true`},
 		{"env unset", "", []string{"env", "unset", "12", "APP_ENV", "--yes"}, "DELETE", "/api/v1/sites/12/env/APP_ENV?confirm=true", ""},
 		{"deployment logs", "", []string{"logs", "12", "--deployment=42", "-f"}, "GET", "/api/v1/sites/12/deployments/42/logs", ""},
+		{"notifications get", "", []string{"notifications", "get"}, "GET", "/api/v1/notifications/preferences", ""},
+		{"notifications set", "", []string{"notifications", "set", "--quota=false"}, "PATCH", "/api/v1/notifications/preferences", `"quota":false`},
 		{"mail alias", "", []string{"mail", "alias", "from@example.test", "to@example.test"}, "POST", "/api/v1/mail/aliases", `"destination":"to@example.test"`},
 		{"backup restore", "", []string{"backups", "restore", "web", "12", "local", "snapshot", "export", "--yes"}, "POST", "/api/v1/backups/restores?confirm=true", `"mode":"export"`},
 		{"generic webhook", "", []string{"api", "PUT", "/sites/12/deploy-webhook", "--yes"}, "PUT", "/api/v1/sites/12/deploy-webhook", ""},
@@ -106,6 +108,7 @@ func TestCLIFlagsAndOperations(t *testing.T) {
 		{"--api-key", canaryKey, "whoami"}, {"login", "--api-key=" + canaryKey},
 		{"sites", "delete", "12"}, {"sites", "show", "12/../../account"},
 		{"deploy", "12", "--git", "https://example.test/repo"}, {"deploy", "12", "--tar", "x", "--git", "https://example.test/repo", "--ref", "main"},
+		{"notifications", "set", "--quota=0"}, {"notifications", "set"},
 		{"api", "GET", "//evil.example.test"}, {"whoami", "--wait"}, {"env", "set", "12", "SECRET", "value-in-argv"},
 	} {
 		if code, _, _ := runTestCLI(t, "", args...); code != 2 {
@@ -193,6 +196,28 @@ func TestTenantDeleteRequiresExactNameOption(t *testing.T) {
 		}
 		if err != nil || op.method != "POST" || op.path != tc.path || string(op.body) != tc.body {
 			t.Fatalf("%v produced %s %s %s: %v", tc.args, op.method, op.path, op.body, err)
+		}
+	}
+}
+
+func TestCronCLICommands(t *testing.T) {
+	for _, tc := range []struct {
+		args               []string
+		method, path, body string
+	}{
+		{[]string{"cron", "list"}, "GET", "/api/v1/cron", ""},
+		{[]string{"cron", "create", "@daily", "--site", "7", "--enabled", "false", "--timeout-seconds", "15"}, "POST", "/api/v1/cron", `{"command":"php script.php","enabled":false,"schedule":"@daily","site_id":"7","timeout_seconds":15}`},
+		{[]string{"cron", "update", "8", "--command-stdin", "--timezone", "Asia/Bangkok", "--tenant-wide"}, "PATCH", "/api/v1/cron/8", `{"command":"php script.php","tenant_wide":true,"timezone":"Asia/Bangkok"}`},
+		{[]string{"cron", "run", "8"}, "POST", "/api/v1/cron/8/run", ""},
+		{[]string{"cron", "delete", "8", "--yes"}, "DELETE", "/api/v1/cron/8?confirm=true", ""},
+	} {
+		cmd, args, opts, err := parse(tc.args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		op, err := cmd.operation(args, opts, func(bool) (string, error) { return "php script.php", nil })
+		if err != nil || op.method != tc.method || op.path != tc.path || string(op.body) != tc.body || op.idempotent != (tc.method != "GET") {
+			t.Fatalf("unexpected operation for %v: %+v (%v)", tc.args, op, err)
 		}
 	}
 }

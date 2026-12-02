@@ -19,6 +19,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
 	"github.com/emanuele/hostkit/backend/internal/alerting"
 	"github.com/emanuele/hostkit/backend/internal/cpanel"
+	"github.com/emanuele/hostkit/backend/internal/notify"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
@@ -30,6 +31,7 @@ type Worker struct {
 	deletionBilling     SubscriptionCanceler
 	deletionAtPeriodEnd bool
 
+	notifications      *notify.Service
 	recreation         RecreationConfig
 	recreationNotifier *alerting.Notifier
 	store              repository.Store
@@ -50,6 +52,10 @@ type JobPayload struct {
 	Action           string          `json:"action"`
 	Input            json.RawMessage `json:"input"`
 	SealedSecrets    bool            `json:"encrypted_fields,omitempty"`
+}
+
+func (w *Worker) ConfigureNotifications(notifications *notify.Service) {
+	w.notifications = notifications
 }
 
 func NewWorker(store repository.Store, defaultAgent *agentclient.Client, logger *slog.Logger, secrets *secretbox.Box) *Worker {
@@ -377,11 +383,29 @@ func (w *Worker) confirmOperation(ctx context.Context, tenant repository.Tenant,
 		})
 		return err
 	case "set_tenant_suspension":
+		current, err := w.store.Tenants().ByID(ctx, tenant.ID)
+		if err != nil {
+			return err
+		}
+		if current.ServiceStatusJobID > job.ID {
+			return fmt.Errorf("tenant service status job superseded")
+		}
 		if err := w.store.Tenants().ConfirmServiceStatus(ctx, tenant.ID, job.ID, serviceStatus); err != nil {
 			return err
 		}
 		if billingSuspension || payload.ReconcileDriftID != 0 {
 			if err := w.confirmBillingSuspension(ctx, tenant, job, serviceStatus, billingSuspension); err != nil {
+				return err
+			}
+		}
+		var template string
+		if current.Status != "suspended" && serviceStatus == "suspended" {
+			template = notify.Suspended
+		} else if current.Status == "suspended" && serviceStatus != "suspended" {
+			template = notify.Restored
+		}
+		if template != "" {
+			if err := w.notifications.EnqueueTenant(ctx, fmt.Sprintf("job:%d", job.ID), template, tenant.ID, notify.Params{}); err != nil {
 				return err
 			}
 		}

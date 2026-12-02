@@ -31,6 +31,7 @@ type Executor struct {
 	loops           *loopVolumes
 	postgres        postgresHost
 	operations      *[64]sync.Mutex
+	cronRuns        *cronRuns
 	deleteSiteFiles bool
 }
 
@@ -44,6 +45,7 @@ func NewExecutor(registry Registry, clientsRoot string, mc MailBackend) *Executo
 		dockerLogs:      dockerLogHTTP{},
 		postgres:        pgxHost{},
 		operations:      &[64]sync.Mutex{},
+		cronRuns:        &cronRuns{tenants: make(map[string]*cronActivity)},
 		deleteSiteFiles: os.Getenv("HOSTKIT_DELETE_SITE_FILES") == "1",
 	}
 }

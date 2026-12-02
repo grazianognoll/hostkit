@@ -31,6 +31,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/billing"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/mailconfig"
+	"github.com/emanuele/hostkit/backend/internal/notify"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/go-webauthn/webauthn/protocol"
@@ -46,6 +47,7 @@ const (
 )
 
 type Config struct {
+	Notifications           *notify.Service
 	APIKeys                 apikeys.Config
 	PostgresCleanupMaxOpens int
 	PostgresCleanupPeriod   time.Duration
@@ -71,6 +73,8 @@ type Config struct {
 }
 
 type Server struct {
+	forgotIP         *auth.APIRateLimiter
+	forgotRequests   chan string
 	keyLimiter       *auth.APIRateLimiter
 	keyRejectedAudit *auth.APIRateLimiter
 	keyStepUp        *auth.APIRateLimiter
@@ -214,6 +218,8 @@ func NewServer(store repository.Store, cfg Config) *Server {
 		trustedProxies:         parseTrustedProxies(cfg.TrustedProxyCIDRs),
 		cfg:                    cfg,
 		siteLogLimiter:         auth.NewAPIRateLimiter(4, 0.2),
+		forgotIP:               auth.NewAPIRateLimiter(5, 1.0/60),
+		forgotRequests:         make(chan string, 128),
 		apiLimiter:             auth.NewAPIRateLimiter(100, 5.0), // 100 burst, 5 req/s refill
 		limiter:                auth.NewLoginLimiter(cfg.MaxBadLogins, cfg.LockWindow),
 		ipLimiter:              auth.NewLoginLimiter(4*cfg.MaxBadLogins, cfg.LockWindow),
@@ -243,6 +249,15 @@ func (s *Server) routes() *routeMux {
 	register("/api/me/jobs/", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeSiteJob), repository.RoleClient)), jobKeyPolicy)
 	registerFunc("POST /hooks/deploy/{token}", s.handleDeployHook, sessionOnly)
 	s.registerPanelDeployments(mux)
+	cronClient := func(handler http.HandlerFunc) http.Handler {
+		return s.withAuth(s.withCSRF(s.requireRoles(handler, repository.RoleClient)))
+	}
+	register("GET /api/me/cron", cronClient(s.handleCron), sessionOnly)
+	register("POST /api/me/cron", cronClient(s.handleCron), sessionOnly)
+	register("GET /api/me/cron/{id}", cronClient(s.handleCron), sessionOnly)
+	register("PATCH /api/me/cron/{id}", cronClient(s.handleCron), sessionOnly)
+	register("DELETE /api/me/cron/{id}", cronClient(s.handleCron), sessionOnly)
+	register("POST /api/me/cron/{id}/run", cronClient(s.handleCronRun), sessionOnly)
 	register("/api/me/sites", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSites), repository.RoleClient))), keyMethods(GET, apikeys.Read, POST, apikeys.SitesWrite))
 	register("/api/me/sites/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSiteSubpath), repository.RoleClient))), siteKeyPolicy)
 	register("/api/me/domains/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDomain), repository.RoleClient))), domainKeyPolicy)
@@ -272,6 +287,7 @@ func (s *Server) routes() *routeMux {
 	register("/api/admin/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet), sessionOnly)
 	register("/api/admin/tenants/{tenant}/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet, http.MethodPost), sessionOnly)
 	register("/api/admin/tenants/{tenant}/deletion", s.withBrowserOrigin(admin(s.handleTenantDeletion), GET, POST), sessionOnly)
+	register("GET /api/admin/tenants/{tenant}/cron", admin(s.handleAdminCron), sessionOnly)
 	register("/api/admin/tenants/{tenant}/plan", admin(s.handleTenantPlan), sessionOnly)
 	register("/api/admin/tenants/{tenant}/billing/usage", admin(s.handleBillingUsage), sessionOnly)
 	cpanelAdmin := func(handler http.HandlerFunc) http.Handler {
@@ -312,7 +328,8 @@ func (s *Server) routes() *routeMux {
 	register("/api/admin/audit-logs", s.withBrowserOrigin(s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminAuditLogs), repository.RoleAdmin)), http.MethodGet), sessionOnly)
 	register("/api/admin/password-reset", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminPasswordReset), repository.RoleAdmin))), sessionOnly)
 	register("/api/admin/tenants/status", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantStatus), repository.RoleAdmin))), sessionOnly)
-	registerFunc("/api/auth/reset-password", s.handleResetPassword, sessionOnly)
+	register("/api/auth/reset-password", s.withAuthBrowserOrigin(http.HandlerFunc(s.handleResetPassword)), sessionOnly)
+	s.registerNotifications(mux)
 	register("/api/auth/mfa/recovery-codes", s.withAuth(s.withCSRF(http.HandlerFunc(s.handleRecoveryCodes))), sessionOnly)
 	register("/api/admin/mailcow/status", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminMailcowStatus), repository.RoleAdmin)), sessionOnly)
 	register("/api/me/webhooks", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeWebhooks), repository.RoleClient))), sessionOnly)
@@ -1489,6 +1506,7 @@ func (s *Server) handleAdminTenants(w http.ResponseWriter, r *http.Request) {
 			ClientName string `json:"client_name"`
 			LinuxUser  string `json:"linux_user"` // Legacy input, ignored.
 			Password   string `json:"password"`
+			Address    string `json:"notification_email"`
 		}
 		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -1496,21 +1514,25 @@ func (s *Server) handleAdminTenants(w http.ResponseWriter, r *http.Request) {
 		}
 		clientName := strings.TrimSpace(req.ClientName)
 		password := strings.TrimSpace(req.Password)
-		if clientName == "" || password == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "client_name and password are required"})
+		setup := password == ""
+		if clientName == "" || (req.Address != "" && !notify.ValidAddress(req.Address)) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provide a client name and a valid notification email if used"})
 			return
+		}
+		if setup {
+			if !s.cfg.Notifications.Enabled() || req.Address == "" {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provide a password or enable SMTP and supply a notification email"})
+				return
+			}
+			var err error
+			password, err = auth.NewToken(32)
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "generate password failed"})
+				return
+			}
 		}
 		if len(password) < 8 {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password must be at least 8 characters"})
-			return
-		}
-
-		tenant, err := s.store.Tenants().Create(r.Context(), repository.Tenant{
-			ClientName: clientName,
-			Status:     "provisioning",
-		})
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create tenant failed"})
 			return
 		}
 		hash, err := auth.HashPassword(password)
@@ -1518,24 +1540,44 @@ func (s *Server) handleAdminTenants(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "hash password failed"})
 			return
 		}
-		user, err := s.store.Users().Create(r.Context(), repository.User{
-			TenantID:     &tenant.ID,
-			Role:         repository.RoleClient,
-			Username:     clientName,
-			PasswordHash: hash,
-			Status:       "active",
+		var tenant repository.Tenant
+		var user repository.User
+		var job repository.Job
+		err = s.store.WithDatabaseTransaction(r.Context(), 0, func(ctx context.Context) error {
+			tenant, err = s.store.Tenants().Create(ctx, repository.Tenant{ClientName: clientName, Status: "provisioning"})
+			if err != nil {
+				return err
+			}
+			user, err = s.store.Users().Create(ctx, repository.User{
+				TenantID: &tenant.ID, Role: repository.RoleClient, Username: clientName, PasswordHash: hash, Status: "active",
+			})
+			if err != nil {
+				return err
+			}
+			job, err = s.enqueueAgentActionJob(ctx, p.User, "create_linux_user", &tenant.ID, map[string]any{
+				"tenant_linux_user": tenant.SystemID,
+			})
+			if err != nil {
+				return err
+			}
+			if req.Address != "" {
+				if err := s.store.Notifications().SetContact(ctx, user.ID, req.Address); err != nil {
+					return err
+				}
+			}
+			if s.cfg.Notifications == nil {
+				return nil
+			}
+			if setup {
+				return s.cfg.Notifications.IssueReset(ctx, "created", notify.Welcome, user.ID, req.Address)
+			}
+			return s.cfg.Notifications.EnqueueUser(ctx, "created", notify.Welcome, user.ID, notify.Params{})
 		})
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create user failed"})
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create tenant failed"})
 			return
 		}
-		job, err := s.enqueueAgentActionJob(r.Context(), p.User, "create_linux_user", &tenant.ID, map[string]any{
-			"tenant_linux_user": tenant.SystemID,
-		})
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enqueue job failed"})
-			return
-		}
+
 		setAuditTenant(r.Context(), &tenant.ID)
 		_ = s.audit(r.Context(), &p.User, "admin.tenant.create", fmt.Sprintf("tenant:%d", tenant.ID), "success", fmt.Sprintf(`{"job_id":%d,"user_id":%d}`, job.ID, user.ID))
 		writeJSON(w, http.StatusAccepted, map[string]any{

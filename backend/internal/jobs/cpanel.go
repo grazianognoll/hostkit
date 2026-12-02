@@ -124,11 +124,27 @@ func (w *Worker) importCPanelWeb(ctx context.Context, job repository.Job, payloa
 	}
 	if candidates := plan.TLSCandidates(); len(candidates) > 0 {
 		offset := len(websites) + 2 + plan.RestoreSteps() - len(candidates)
+		if plan.RestoreCron {
+			offset--
+		}
 		if err := w.restoreCPanelTLS(ctx, client, tenant, item, job, websites, candidates, offset, advance); err != nil {
 			return fail(err.Error())
 		}
 		detail = "cPanel restore completed; review operator items and cutover requirements"
 	}
+	if final := len(websites) + 2 + plan.RestoreSteps(); plan.RestoreCron && item.Checkpoint < final {
+		raw, err := cpanel.ReadCrontab(item.ID)
+		if err != nil {
+			return fail("could not read the staged cPanel crontab")
+		}
+		if err := advance(final, "cpanel.cron.restore", func(ctx context.Context) error {
+			return w.restoreCPanelCron(ctx, tenant, item.ID, job.ActorID, plan.Account, websites, raw)
+		}); err != nil {
+			return err
+		}
+		detail = "cPanel restore completed; review imported cron jobs and other operator items"
+	}
+
 	return w.store.WithDatabaseTransaction(ctx, tenant.ID, func(ctx context.Context) error {
 		if err := w.store.Tenants().ConfirmServiceStatus(ctx, tenant.ID, job.ID, "active"); err != nil {
 			return err

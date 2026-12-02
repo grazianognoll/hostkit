@@ -129,3 +129,7 @@ Use **Billing** to see each tenant’s billing provider, subscription status and
 ## Customer deletion
 
 Use the deletion preview and keep the assigned agent, DNS credentials, billing provider, and backup targets available until the relevant cleanup steps finish. [Customer deletion and recovery](TENANT-DELETION.md)
+
+## Customer email delivery
+
+In **Admin → Notifications**, check recent delivery attempts, relay acceptance, skips and dead letters. SMTP mail uses a separate leased outbox from the operator alert and billing webhook queues. If SMTP acceptance is uncertain, the delivery is dead-lettered and the relay logs can establish whether it was accepted. [Delivery states and operator setup](NOTIFICATIONS.md)

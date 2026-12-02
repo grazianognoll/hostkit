@@ -32,6 +32,18 @@ Add `?wait=30s` to a mutation to wait inline for a queued job using that mutatio
 
 The usage response includes measured disk and container counts when available, plus plan CPU and memory budgets. Current and remaining CPU or memory are null because the panel does not collect those measurements.
 
+## Cron jobs
+
+| Operation | Scope |
+| --- | --- |
+| `GET /cron` | `read` |
+| `POST /cron`, `GET /cron/{id}`, `PATCH /cron/{id}` | `sites:write` |
+| `DELETE /cron/{id}`, `POST /cron/{id}/run` | `sites:write` |
+
+Create with `schedule` and `command`. Optionally supply `site_id` (a string), `timezone` (default `UTC`), `timeout_seconds` (default 60) or `enabled` (default true). Patch the fields you want to change. Set `tenant_wide: true` on a patch to remove a site binding. List and mutation responses omit private command text and output. Read the individual resource to retrieve them.
+
+Delete requires `confirm=true`. The run endpoint returns 202 and the cron resource, with no general worker job ID or inline wait. Poll the cron resource for `requested_at` and the latest `last_status`, `last_run_at`, `last_exit_code` and `last_output`. Reuse the same idempotency key when retrying a run request. [Scheduling and runtime details](CRON.md)
+
 ## Examples
 
 Set `PANEL` to the panel's HTTPS origin. Load `HOSTKIT_API_KEY` through your secret manager. This shell function passes the credential to curl on stdin.
@@ -130,3 +142,7 @@ With `deploy`, `GET /sites/{id}/deploy-webhook` returns webhook configuration, `
 ### Administrator customer deletion
 
 `GET /api/v1/admin/tenants/{id}/deletion` previews the inventory and returns status and checkpoints once queued. POST on the same route requires a JSON boolean `confirm: true`, the exact customer `name`, and optional `backups: "keep" | "purge"`. It returns HTTP 202 when queued. The CLI name-only form uses POST on `/api/v1/admin/tenants/deletion` with the same body. All routes require an administrator key with `admin:write`. Repeat POST with the original backup choice after a failed step. [Customer deletion](TENANT-DELETION.md)
+
+## Customer notification preferences
+
+`GET /api/v1/notifications/preferences` requires `read`. `PATCH /api/v1/notifications/preferences` requires `notifications:write` and accepts at least one of `quota` and `certificate` as Boolean fields. The authenticated key owner determines whose preferences are used. [Customer notifications](NOTIFICATIONS.md)

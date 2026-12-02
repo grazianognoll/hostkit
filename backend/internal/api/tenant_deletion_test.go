@@ -41,6 +41,50 @@ func testTenantDeletion(t *testing.T, pg bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	otherID := *f.other.TenantID
+	cron := f.store.Cron()
+	now := time.Now().Unix()
+	createCron := func(tenant int64) repository.CronJob {
+		t.Helper()
+		j, err := cron.Create(ctx, repository.CronJob{TenantID: tenant, Schedule: "@daily", Timeout: 15, Enabled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cron.Request(ctx, tenant, j.ID, now); err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	ownedCron, foreignCron := createCron(id), createCron(otherID)
+	notifications := f.store.Notifications()
+	off := false
+	for _, user := range []repository.User{f.user, f.other} {
+		if _, err := notifications.SetPreferences(ctx, user.ID, &off, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.WithDatabaseTransaction(ctx, *user.TenantID, func(ctx context.Context) error {
+			return notifications.SetContact(ctx, user.ID, user.Username+"@example.test")
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enqueue := func(key, status string, user int64) {
+		t.Helper()
+		if err := notifications.Enqueue(ctx, repository.Notification{
+			Key: key, UserID: &user, Recipient: "private@example.test", Template: key,
+			Params: "private-content", Status: status, CreatedAt: now, AvailableAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enqueue("first-leased", "pending", f.user.ID)
+	leased, err := notifications.Claim(ctx, now, now+90, "test-lease")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enqueue("second-owned-pending", "pending", f.user.ID)
+	enqueue("third-foreign-pending", "pending", f.other.ID)
+	enqueue("fourth-owned-sent", "sent", f.user.ID)
 	path := fmt.Sprintf("/api/admin/tenants/%d/deletion", id)
 	publicPath := fmt.Sprintf("/admin/tenants/%d/deletion", id)
 	otherPath := fmt.Sprintf("/admin/tenants/%d/deletion", *f.other.TenantID)
@@ -65,6 +109,16 @@ func testTenantDeletion(t *testing.T, pg bool) {
 	preview := v1TestCall(f, GET, publicPath, admin, "", "")
 	if preview.Code != 200 || !strings.Contains(preview.Body.String(), `"owned"`) || strings.Contains(preview.Body.String(), `"foreign"`) {
 		t.Fatalf("preview: %d %s", preview.Code, preview.Body.String())
+	}
+	for _, expected := range []string{`"cron jobs"`, `"notification preferences"`, `"pending notifications"`, `"second-owned-pending"`} {
+		if !strings.Contains(preview.Body.String(), expected) {
+			t.Fatalf("preview omitted %s: %s", expected, preview.Body.String())
+		}
+	}
+	for _, private := range []string{"third-foreign-pending", "private@example.test", "private-content"} {
+		if strings.Contains(preview.Body.String(), private) {
+			t.Fatalf("preview exposed %s", private)
+		}
 	}
 	if _, err := f.store.Deletions().Get(ctx, id); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("preview or invalid request changed state: %v", err)
@@ -112,6 +166,20 @@ func testTenantDeletion(t *testing.T, pg bool) {
 		t.Fatal("new tenant job admitted after deletion start")
 	}
 
+	if _, err := cron.Claim(ctx, id, ownedCron.ID, now); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("deleting tenant's cron was claimable: %v", err)
+	}
+	if _, err := cron.Claim(ctx, otherID, foreignCron.ID, now); err != nil {
+		t.Fatalf("foreign cron was blocked: %v", err)
+	}
+	if err := notifications.BeginSubmission(ctx, leased, now); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("leased email could still be submitted: %v", err)
+	}
+	if _, err := notifications.SetPreferences(ctx, f.user.ID, &off, nil); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("deleting user's preferences could still be written: %v", err)
+	}
+	enqueue("late-notification", "pending", f.user.ID)
+
 	var mu sync.Mutex
 	var actions []string
 	host := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -144,6 +212,44 @@ func testTenantDeletion(t *testing.T, pg bool) {
 	d, err := f.store.Deletions().Get(ctx, id)
 	if err != nil || d.FailedStep != "host resources" || !slices.Contains(d.Completed, "suspend services") {
 		t.Fatalf("failure checkpoint: %+v %v", d, err)
+	}
+	for _, step := range []string{"cron jobs", "notifications"} {
+		if !slices.Contains(d.Completed, step) {
+			t.Fatalf("missing cleanup checkpoint %q: %+v", step, d)
+		}
+	}
+	if _, err := cron.Get(ctx, id, ownedCron.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("owned cron survived: %v", err)
+	}
+	if _, err := cron.Get(ctx, otherID, foreignCron.ID); err != nil {
+		t.Fatalf("foreign cron changed: %v", err)
+	}
+	notificationsByUser := func(user int64) (int, string, string, string) {
+		t.Helper()
+		var count int
+		var recipient, params, status string
+		err := f.db.QueryRow("SELECT COUNT(*),MIN(recipient),MIN(params),MIN(status) FROM notification_outbox WHERE user_id=$1", user).
+			Scan(&count, &recipient, &params, &status)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return count, recipient, params, status
+	}
+	if count, recipient, params, status := notificationsByUser(f.user.ID); count != 1 || recipient != "" || params != "" || status != "sent" {
+		t.Fatalf("owned notification cleanup left %d rows with status %q", count, status)
+	}
+	if count, recipient, params, status := notificationsByUser(f.other.ID); count != 1 || recipient != "private@example.test" || params != "private-content" || status != "pending" {
+		t.Fatalf("foreign notification changed: %d rows with status %q", count, status)
+	}
+	for _, user := range []repository.User{f.user, f.other} {
+		prefs, err := notifications.Preferences(ctx, user.ID)
+		if err != nil || prefs.Quota != (user.ID == f.user.ID) {
+			t.Fatalf("incorrect preferences after cleanup for user %d: %+v, %v", user.ID, prefs, err)
+		}
+		contact, err := notifications.Contact(ctx, user.ID)
+		if err != nil || (contact == "") != (user.ID == f.user.ID) {
+			t.Fatalf("incorrect contact after cleanup for user %d: %v", user.ID, err)
+		}
 	}
 	expectKeyStatus(t, f.call(POST, path, &f.adminSession, "", fmt.Sprintf(`{"confirm":true,"name":%q,"backups":"purge"}`, tenant.ClientName), ""), 409, "")
 	expectKeyStatus(t, f.call(POST, path, &f.adminSession, "", body, ""), 202, "")
@@ -300,5 +406,54 @@ func testTenantDeletionBackupRetention(t *testing.T, pg bool, choice string) {
 	}
 	if _, err := f.store.Backups().Password(ctx, id); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("encrypted repository password survived purge: %v", err)
+	}
+}
+
+func TestTenantDeletionWaitsForAdmittedNotification(t *testing.T) {
+	for _, pg := range []bool{false, true} {
+		t.Run(fmt.Sprintf("postgres=%t", pg), func(t *testing.T) {
+			f := setupAPIKeyTest(t, pg)
+			ctx := t.Context()
+			id := *f.user.TenantID
+			tenant, err := f.store.Tenants().ByID(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().Unix()
+			user := f.user.ID
+			repo := f.store.Notifications()
+			if err := repo.Enqueue(ctx, repository.Notification{Key: "in-flight", UserID: &user, Status: "pending", Recipient: "private@example.test"}); err != nil {
+				t.Fatal(err)
+			}
+			n, err := repo.Claim(ctx, now, now+1, "submission-lease")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := repo.BeginSubmission(ctx, n, now); err != nil {
+				t.Fatal(err)
+			}
+			deletions := f.store.Deletions()
+			if _, err := deletions.Begin(ctx, id, f.admin.ID, tenant.ClientName, "keep"); err != nil {
+				t.Fatal(err)
+			}
+			job, err := f.store.Jobs().ClaimTenantDeletion(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if draining, err := deletions.DeleteNotifications(ctx, job, now+1); err != nil || !draining {
+				t.Fatalf("cleanup did not wait for the extended submission lease: %v, %v", draining, err)
+			}
+			if draining, err := deletions.DeleteNotifications(ctx, job, now+30); err != nil || draining {
+				t.Fatalf("cleanup did not reclaim an expired submission: %v, %v", draining, err)
+			}
+			if err := repo.Finish(ctx, n, "pending", "retry", now+30); !errors.Is(err, sql.ErrNoRows) {
+				t.Fatalf("expired submission could requeue: %v", err)
+			}
+			history, err := repo.Recent(ctx)
+			if err != nil || len(history) != 1 || history[0].Status != "dead" || history[0].Recipient != "" ||
+				history[0].Error != "SMTP delivery outcome unknown" || history[0].Attempts != 1 {
+				t.Fatalf("expired submission lost its delivery metadata: %+v, %v", history, err)
+			}
+		})
 	}
 }

@@ -87,6 +87,24 @@ func (w *Worker) deleteTenant(ctx context.Context, job repository.Job) error {
 			}
 			return execute(ctx, "tenant_deletion_suspend", input)
 		}},
+		{"cron jobs", func(ctx context.Context) error {
+			return repo.DeleteCron(ctx, job)
+		}},
+		{"notifications", func(ctx context.Context) error {
+			tick := time.NewTicker(time.Second)
+			defer tick.Stop()
+			for {
+				draining, err := repo.DeleteNotifications(ctx, job, time.Now().Unix())
+				if err != nil || !draining {
+					return err
+				}
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-tick.C:
+				}
+			}
+		}},
 		{"backups", func(ctx context.Context) error {
 			if d.Backups == "keep" {
 				return nil
