@@ -39,3 +39,4 @@
 - Use `AGENT_SHARED_TOKEN` to authenticate API→agent requests.
 - WebAuthn requires `WEBAUTHN_RPID` and `WEBAUTHN_ORIGIN` to match the frontend URL.
 - Managed WordPress updates require signed, tenant-scoped agent phases, a quota-backed private snapshot, and guarded WordPress.org egress. See [WordPress operations](docs/WORDPRESS.md#managed-updates-and-automatic-rollback).
+- WordPress staging consumes normal site, domain, database, user, and disk limits. Stage routes require verified tenant DNS ownership. Clone and push actions must verify both sites and schemas within the signed tenant scope. See [WordPress staging](docs/WORDPRESS.md#wordpress-staging).

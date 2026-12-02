@@ -22,6 +22,8 @@ const siteWebRoot = "/srv/site"
 const siteEdgeNetwork = "hostkit-edge"
 
 type siteDeployment struct {
+	Staging             bool                     `json:"staging,omitempty"`
+	StagingAuthHash     string                   `json:"staging_auth_hash,omitempty"`
 	WordPress           bool                     `json:"wordpress,omitempty"`
 	PHPSettings         map[string]string        `json:"php_settings,omitempty"`
 	ID                  int64                    `json:"id"`
@@ -116,7 +118,7 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 		Restart:        "unless-stopped",
 		Networks:       []string{prefix + "-edge"}, Volumes: []siteBind{bind},
 	}
-	if site.WordPress {
+	if site.WordPress || site.Staging {
 		// WordPress is initialized with an HTTPS URL and secure cookies.
 		forceHTTPS := true
 		site.Routing = maps.Clone(site.Routing)
@@ -138,6 +140,11 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 		}
 		if err := applyDomainRoutes(web.Labels, router, hostnames, site.Routing, site.Runtime == "node"); err != nil {
 			return siteManifest{}, nil, err
+		}
+		if site.Staging {
+			if err := applyStagingRoutes(web.Labels, router, site.StagingAuthHash); err != nil {
+				return siteManifest{}, nil, err
+			}
 		}
 	} else if len(site.Routing) > 0 {
 		return siteManifest{}, nil, fmt.Errorf("routing without verified domains")

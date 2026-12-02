@@ -13,7 +13,7 @@
 - [x] [One-click WordPress installation](docs/WORDPRESS.md) with managed MySQL, PHP settings, job resume, and one-time credentials.
 - [x] Read the installed WordPress core version and check for available core, plugin, and theme updates.
 - [x] Managed WordPress core, plugin, and theme updates with snapshots and automatic rollback.
-- [ ] WordPress staging clone and push to live.
+- [x] WordPress staging clone, scoped push with automatic rollback, and confirmed deletion.
 - [x] Managed MySQL and PostgreSQL, quota enforcement, and opt-in remote MySQL.
 - [x] Optional Roundcube for Docker Mailserver, Mailcow SOGo links, and webmail diagnostics.
 - [x] Mailcow and Docker Mailserver lifecycle, managed aliases and manual or Cloudflare DNS.

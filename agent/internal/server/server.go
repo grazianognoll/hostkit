@@ -163,7 +163,7 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Action == actions.ActionSetTenantSuspension || req.Action == actions.ActionTenantDeletionSuspend || req.Action == actions.ActionTenantErase || req.Action == actions.ActionWordPressInstall || actions.IsWordPressUpdateAction(req.Action) {
+	if req.Action == actions.ActionSetTenantSuspension || req.Action == actions.ActionTenantDeletionSuspend || req.Action == actions.ActionTenantErase || req.Action == actions.ActionWordPressInstall || actions.IsWordPressUpdateAction(req.Action) || actions.IsWordPressStagingAction(req.Action) {
 		var input struct {
 			JobID int64 `json:"job_id"`
 		}

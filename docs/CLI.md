@@ -104,7 +104,15 @@ hostkit wordpress update 42 --yes
 hostkit wordpress update 42 --major --plugins --themes --wait --yes
 hostkit wordpress password 42 --yes
 hostkit wordpress resume 42 --yes
+hostkit wordpress staging create 42 staging.example.com --basic-auth --wait --yes
+hostkit wordpress staging status 42
+hostkit wordpress staging password 42 --yes
+hostkit wordpress staging push 42 both "My blog" --wait --yes
+hostkit wordpress staging resume 42 --yes
+hostkit wordpress staging delete 42 --wait --yes
 ```
+
+Staging commands target the live site ID. For push, pass `files`, `database`, or `both` followed by the exact live site name. Use `staging status` for job progress and `staging resume` after correcting a host failure. With `--basic-auth`, retrieve the generated HTTP password once after clone completion.
 
 The update command defaults to minor core releases. `--major` allows a major core upgrade, and `--plugins` and `--themes` add WordPress.org extension updates. Use `wordpress status` for the outcome and rollback reason. After correcting a failed automatic restore, use `wordpress resume` to retry that restore.
 

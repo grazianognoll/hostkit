@@ -197,6 +197,11 @@ func (e *Executor) snapshotWordPress(ctx context.Context, req wordpressInstallIn
 	if err := e.copyWordPressWebroot(ctx, public, app, int(req.UID), budget); err != nil {
 		return err
 	}
+	if req.IncludeUploads {
+		if err := e.copyWordPressWebroot(ctx, wordpressUploadsPath(req.SiteID), filepath.Join(stage, "uploads"), int(req.UID), budget); err != nil {
+			return err
+		}
+	}
 	config, err := e.readWordPressConfig(app)
 	if err != nil || !managedWordPressConfig(config, req) {
 		return errors.New("WordPress configuration must use its managed database")
@@ -309,7 +314,22 @@ func (e *Executor) restoreWordPress(ctx context.Context, req wordpressInstallInp
 		return err
 	}
 	defer e.files.RemoveAll(stage)
-	if err := e.copyWordPressWebroot(ctx, app, stage, int(req.UID), &wordpressCopyBudget{bytes: wordpressSnapshotLimit}); err != nil {
+	budget := &wordpressCopyBudget{bytes: wordpressSnapshotLimit}
+	if err := e.copyWordPressWebroot(ctx, app, stage, int(req.UID), budget); err != nil {
+		return err
+	}
+	savedUploads := filepath.Join(snapshot, "uploads")
+	var stagedUploads string
+	if _, err := e.files.Lstat(savedUploads); err == nil {
+		stagedUploads = filepath.Join(snapshot, "restore-uploads")
+		if err := e.files.RemoveAll(stagedUploads); err != nil {
+			return err
+		}
+		defer e.files.RemoveAll(stagedUploads)
+		if err := e.copyWordPressWebroot(ctx, savedUploads, stagedUploads, int(req.UID), budget); err != nil {
+			return err
+		}
+	} else if req.IncludeUploads || !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	host, ok := e.host.(interface{ exchange(string, string) error })
@@ -327,6 +347,11 @@ func (e *Executor) restoreWordPress(ctx context.Context, req wordpressInstallInp
 	}
 	if err := host.exchange(filepath.Join(home, public), filepath.Join(home, stage)); err != nil {
 		return err
+	}
+	if stagedUploads != "" {
+		if err := host.exchange(filepath.Join(home, wordpressUploadsPath(req.SiteID)), filepath.Join(home, stagedUploads)); err != nil {
+			return err
+		}
 	}
 	if err := e.recreateSite(ctx, req.Tenant, home, req.SiteID, services); err != nil {
 		return err
@@ -392,6 +417,10 @@ func (w *wordpressHTTPStatus) Write(data []byte) (int, error) {
 }
 
 func (e *Executor) wordPressDatabase(ctx context.Context, req wordpressInstallInput, restore io.Reader, output io.Writer) (err error) {
+	return e.wordPressDatabaseMode(ctx, req, restore, output, false)
+}
+
+func (e *Executor) wordPressDatabaseMode(ctx context.Context, req wordpressInstallInput, restore io.Reader, output io.Writer, portable bool) (err error) {
 	// Use the existing admin connection to authorize a short-lived account
 	// with privileges on this schema alone. Never feed dump SQL to the admin.
 	source, err := e.mysqlExecContext(ctx, "SELECT SUBSTRING_INDEX(CURRENT_USER(), '@', -1);")
@@ -448,7 +477,11 @@ func (e *Executor) wordPressDatabase(ctx context.Context, req wordpressInstallIn
 		"--host=" + host, "--port=" + port, "--user=" + user}, tls...)
 	if restore == nil {
 		args = append(args, "--single-transaction", "--quick", "--skip-triggers",
-			"--no-tablespaces", "--set-gtid-purged=OFF", "--hex-blob", "--add-drop-database", "--databases", "--", req.DBName)
+			"--no-tablespaces", "--set-gtid-purged=OFF", "--hex-blob")
+		if !portable {
+			args = append(args, "--add-drop-database", "--databases")
+		}
+		args = append(args, "--", req.DBName)
 		return e.host.runStream(ctx, nil, output, "mysqldump", args...)
 	}
 	args = append(args, "--batch", "--binary-mode", "--skip-force", "--local-infile=0", "--default-character-set=utf8mb4")

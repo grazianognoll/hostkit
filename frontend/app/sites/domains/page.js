@@ -211,7 +211,7 @@ function SiteDetails({ site, refresh, edit, lastFailure }) {
         </div> },
         ...(site.Runtime === "php" ? [
           { label: "PHP", content: <SitePHP base={base} active={tab === "PHP"} onSaved={refresh} /> },
-          { label: "WordPress", content: tab === "WordPress" && <SiteWordPress base={base} live={live} /> },
+          { label: "WordPress", content: tab === "WordPress" && <SiteWordPress base={base} live={live} siteName={site.Name} /> },
         ] : []),
       ]} />
     </Section>

@@ -52,6 +52,7 @@ func (s *Server) siteWordPress(w http.ResponseWriter, r *http.Request, site repo
 			w.WriteHeader(500)
 			return
 		}
+		isStaging := job.Type == jobs.WordPressStagingAction
 		switch job.Status {
 		case repository.JobSucceeded:
 			job.Error = nil
@@ -60,9 +61,10 @@ func (s *Server) siteWordPress(w http.ResponseWriter, r *http.Request, site repo
 		}
 		writeJSON(w, 200, struct {
 			repository.WordPressInstall
+			Staging   bool                 `json:"staging,omitempty"`
 			JobStatus repository.JobStatus `json:"job_status"`
 			Error     *string              `json:"error,omitempty"`
-		}{item, job.Status, job.Error})
+		}{item, isStaging, job.Status, job.Error})
 		return
 	}
 	var input jobs.WordPressInput
@@ -83,6 +85,13 @@ func (s *Server) siteWordPress(w http.ResponseWriter, r *http.Request, site repo
 		}
 		if current.TenantID != site.TenantID || current.Runtime != "php" || current.DeploymentStatus != "active" {
 			return databaseRequestError{"WordPress requires an active PHP site", 409}
+		}
+		link, err := s.store.WordPress().Staging(ctx, site.TenantID, site.ID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if link.SiteID == site.ID {
+			return databaseRequestError{"Manage the staging clone from its live site", 409}
 		}
 		previous, err := s.store.WordPress().BySite(ctx, site.TenantID, site.ID)
 		if err == nil {

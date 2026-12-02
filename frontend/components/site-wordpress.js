@@ -1,5 +1,6 @@
 "use client";
 
+import { SiteWordPressStaging } from "./site-wordpress-staging";
 import { useState } from "react";
 import { useApi, useMutation } from "../hooks/use-api";
 import { Identifier, Query } from "./customer-ui";
@@ -12,7 +13,7 @@ import { useConfirm } from "./ui/dialog";
 const phases = ["Checking the webroot", "Creating a database", "Creating a database user",
   "Granting database access", "Applying PHP settings", "Installing WordPress", "Activating the website"];
 
-export function SiteWordPress({ base, live }) {
+export function SiteWordPress({ base, live, siteName }) {
   const endpoint = base + "/wordpress";
   const status = useApi(endpoint, { interval: 3000 });
   const install = useMutation(endpoint);
@@ -25,7 +26,7 @@ export function SiteWordPress({ base, live }) {
   const confirm = useConfirm();
   const item = status.data;
   const failed = ["failed", "dead", "canceled"].includes(item?.job_status);
-  const canInstall = item?.status === "not_installed" || (failed && item.phase === 0);
+  const canInstall = !item?.staging && (item?.status === "not_installed" || (failed && item.phase === 0));
   const queued = install.data?.job_id && install.data.job_id !== item?.job_id;
 
   const queuedUpdate = update.data?.job_id && update.data.job_id !== item?.update_job_id;
@@ -96,7 +97,8 @@ export function SiteWordPress({ base, live }) {
         {install.error && <Alert tone="danger">{install.error.message}</Alert>}
         <Button type="submit" loading={install.loading}>Install WordPress</Button>
       </form> : <p>Publish this PHP site with a verified domain before installing WordPress.</p>)}
-      {failed && item?.phase > 0 && item.job_status === "dead" && <div>
+      {failed && item?.staging && <p>Manage this staging clone from the live site’s WordPress tab.</p>}
+      {failed && !item?.staging && item?.phase > 0 && item.job_status === "dead" && <div>
         <Button loading={resume.loading} onClick={resumeInstall}>Resume WordPress installation</Button>
         {resume.error && <Alert tone="danger">{resume.error.message}</Alert>}
       </div>}
@@ -146,11 +148,12 @@ export function SiteWordPress({ base, live }) {
             <Button type="submit" loading={update.loading}>Update WordPress</Button>
           </form>}
         </section>
+        <SiteWordPressStaging endpoint={endpoint + "/staging"} siteName={siteName} />
         {item.hostname && <a href={`https://${item.hostname}/wp-admin/`}>Open WordPress administrator</a>}
-        {password ? <div>
+        {!item.staging && (password ? <div>
           <p>Save this password now. You can retrieve it from HostKit only once.</p>
           <Identifier value={password} label="Copy administrator password" />
-        </div> : <div><Button loading={claim.loading} onClick={showPassword}>Show administrator password</Button></div>}
+        </div> : <div><Button loading={claim.loading} onClick={showPassword}>Show administrator password</Button></div>)}
         {claim.error && <Alert tone="danger">{claim.error.message}</Alert>}
       </>}
     </div>

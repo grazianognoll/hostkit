@@ -187,7 +187,7 @@ func (s *Server) v1Render(w http.ResponseWriter, r *http.Request, route v1Route,
 		}
 	}
 	var jobID int64
-	if route.object != "wordpress" || r.Method != GET {
+	if r.Method != GET || (route.object != "wordpress" && route.object != "wordpress_staging") {
 		jobID, _ = strconv.ParseInt(v1String(normalized["job_id"]), 10, 64)
 		delete(data, "job_id")
 		delete(data, "job_status")

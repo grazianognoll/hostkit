@@ -43,6 +43,7 @@ type wordpressInstallInput struct {
 	Core             string `json:"core"`
 	Plugins          bool   `json:"plugins"`
 	Themes           bool   `json:"themes"`
+	IncludeUploads   bool   `json:"include_uploads"`
 	ConfirmOverwrite bool   `json:"confirm_overwrite"`
 }
 
@@ -108,6 +109,15 @@ func (e *Executor) installWordPress(ctx context.Context, action string, payload 
 	public := sitePublicPath(req.SiteID)
 	if target, err := e.files.Readlink(filepath.Join(base, "current")); err == nil && target != "public" || err != nil && !os.IsNotExist(err) {
 		return "", errors.New("WordPress requires active release zero")
+	}
+	if action == ActionWordPressStagingHealth {
+		if !manifest.WordPress || validateHostname(req.Hostname) != nil || validateStagingDatabase(req) != nil {
+			return "", errors.New("invalid staging health scope")
+		}
+		if _, err := checkedSitePublic(e.files, req.SiteID, 0); err != nil {
+			return "", err
+		}
+		return e.healthWordPress(ctx, req, home, public, site, manifest)
 	}
 	if IsWordPressUpdateAction(action) {
 		return e.manageWordPressUpdate(ctx, action, payload, req, home, public, site, manifest)
@@ -343,6 +353,10 @@ func (e *Executor) withWordPressCLI(ctx context.Context, req wordpressInstallInp
 }
 
 func (e *Executor) runWordPressCLI(ctx context.Context, req wordpressInstallInput, home, app string, site siteDeployment, manifest siteManifest, writable bool, metadata *siteBind, use func(wordpressCLI) error) error {
+	return e.runWordPressCLIPhase(ctx, req, home, app, site, manifest, writable, metadata, true, use)
+}
+
+func (e *Executor) runWordPressCLIPhase(ctx context.Context, req wordpressInstallInput, home, app string, site siteDeployment, manifest siteManifest, writable bool, metadata *siteBind, restart bool, use func(wordpressCLI) error) error {
 	if err := e.checkComposeProject(ctx, composeProject(req.Tenant), home); err != nil {
 		return err
 	}
@@ -431,7 +445,7 @@ func (e *Executor) runWordPressCLI(ctx context.Context, req wordpressInstallInpu
 	defer func() {
 		recoverCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
 		defer done()
-		if cleanup(recoverCtx) == nil && writable && metadata == nil {
+		if cleanup(recoverCtx) == nil && writable && metadata == nil && restart {
 			args := append(siteComposeArgs(req.Tenant, home, req.SiteID), "start", "--", prefix+"fpm")
 			_, _ = e.host.run(recoverCtx, home, nil, nil, "docker", args...)
 		}

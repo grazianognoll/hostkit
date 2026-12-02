@@ -10,7 +10,7 @@ import (
 )
 
 func (r *domainRepo) SetVerified(ctx context.Context, id int64, verified bool) error {
-	return domainClaimError(r.db.QueryRowContext(ctx, `UPDATE domains SET verified=CASE WHEN $1 THEN TRUE ELSE verified END, verification_status=CASE WHEN $2 THEN 'verified' WHEN verified THEN 'revoking' ELSE 'failed' END, checked_at=0, proof_checked_at=0, proof_missing_since=0, routing_revision=routing_revision+1, updated_at=CURRENT_TIMESTAMP WHERE id=$3 AND active RETURNING id`, verified, verified, id).Scan(&id))
+	return domainClaimError(repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `UPDATE domains SET verified=CASE WHEN $1 THEN TRUE ELSE verified END, verification_status=CASE WHEN $2 THEN 'verified' WHEN verified THEN 'revoking' ELSE 'failed' END, checked_at=0, proof_checked_at=0, proof_missing_since=0, routing_revision=routing_revision+1, updated_at=CURRENT_TIMESTAMP WHERE id=$3 AND active RETURNING id`, verified, verified, id).Scan(&id))
 }
 func (r *domainRepo) ClaimCheck(ctx context.Context, id, now, cutoff, expires int64, token string) error {
 	return r.db.QueryRowContext(ctx, `UPDATE domains SET checked_at=$1, claim_expires_at=CASE WHEN claim_expires_at=0 THEN $2 ELSE claim_expires_at END, verification_token=CASE WHEN verification_token='' THEN $3 ELSE verification_token END WHERE id=$4 AND active AND checked_at<=$5 RETURNING id`, now, expires, token, id, cutoff).Scan(&id)

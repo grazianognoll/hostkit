@@ -172,6 +172,18 @@ With `deploy`, `GET /sites/{id}/deploy-webhook` returns webhook configuration, `
 - `POST /sites/{id}/wordpress-resume` (`sites:write`) resumes a failed install that reached provisioning or retries an incomplete rollback after automatic retries are exhausted.
 - `POST /sites/{id}/wordpress-password` (`sites:write`) consumes the encrypted administrator password once after success. It returns 404 when unavailable and rejects `Idempotency-Key`.
 
+Staging mutations use the live site ID, require `sites:write` and a JSON body with `confirm: true`. Asynchronous staging requests return 202 with a job reference.
+
+- `GET /sites/{id}/wordpress/staging` (`read`) returns the link, hostname, operation, checkpoint, and job status. An absent link returns `ready: false`.
+- `POST /sites/{id}/wordpress/staging` creates a clone. Supply `hostname` under a verified tenant domain and optionally set `basic_auth: true`.
+- `POST /sites/{id}/wordpress/staging/push` snapshots live, then copies the specified `scope` of `files`, `database`, or `both`. Supply the exact live site `name`.
+- `POST /sites/{id}/wordpress/staging/delete` deletes the clone and its managed resources.
+- `POST /sites/{id}/wordpress/staging/resume` retries a dead staging job from its last checkpoint, including an incomplete push rollback.
+- `POST /sites/{id}/wordpress/staging/password` consumes the optional HTTP password once. A successful response contains `username` and `password`. The route rejects `Idempotency-Key` and returns 404 when credentials are unavailable.
+
+MCP exposes `get_wordpress_staging`, `create_wordpress_staging`, `push_wordpress_staging`, `delete_wordpress_staging`, and `resume_wordpress_staging`. Use the panel, CLI, or API to claim the HTTP password.
+
+
 [WordPress setup and recovery](WORDPRESS.md)
 
 ## Stripe billing
