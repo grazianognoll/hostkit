@@ -7,6 +7,10 @@ const targets = {
 };
 
 const accountActions = {
+  "api_key.create": "Requested API key creation",
+  "api_key.revoke": "Revoked an API key",
+  "api_key.revoke_all": "Revoked all API keys",
+  "api_key.rejected": "API key use denied",
   "auth.mfa.recovery_codes.generate": "Generated recovery codes",
   "me.sftp.password_auth.toggle": "Changed SFTP password access",
   "me.ssh_keys.create": "Added SSH key",

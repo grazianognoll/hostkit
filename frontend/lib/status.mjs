@@ -6,6 +6,7 @@ const states = {
   success: ["success", "Success"], draft: ["neutral", "Not deployed"],
   failed: ["danger", "Failed"], dead: ["danger", "Dead"], error: ["danger", "Error"],
   stopped: ["warning", "Stopped"], suspended: ["warning", "Suspended"],
+  expired: ["warning", "Expired"], revoked: ["neutral", "Revoked"],
   inactive: ["neutral", "Inactive"], over_quota: ["warning", "Over quota"],
 };
 

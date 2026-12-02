@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -25,6 +26,14 @@ const auditColumns = "id,actor_id,actor_role,tenant_id,action,target,result,meta
 func scanAudit(row interface{ Scan(...any) error }) (AuditLog, error) {
 	var a AuditLog
 	err := row.Scan(&a.ID, &a.ActorID, &a.ActorRole, &a.TenantID, &a.Action, &a.Target, &a.Result, &a.Metadata, &a.CreatedAt, &a.IP, &a.UserAgent, &a.RequestID)
+	if err == nil {
+		var metadata struct {
+			ViaAPIKey *AuditAPIKey `json:"via_api_key"`
+		}
+		if json.Unmarshal([]byte(a.Metadata), &metadata) == nil {
+			a.ViaAPIKey = metadata.ViaAPIKey
+		}
+	}
 	return a, err
 }
 

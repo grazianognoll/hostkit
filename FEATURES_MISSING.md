@@ -33,4 +33,4 @@
 - Stripe metered billing and HostKit-generated invoices. Customers can access Stripe invoices through the Customer Portal.
 - An automated database rename or swap after a staged restore, and a general managed database credential-rotation workflow.
 - Automatic recovery of quota-blocked databases and remaining unmanaged drift, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
-- Tenant API keys and team roles, browser file management, full access-log viewer, cron management, one-click installs, Git deploy and staging workflows.
+- Tenant team roles, browser file management, full access-log viewer, cron management, one-click installs, Git deploy and staging workflows.

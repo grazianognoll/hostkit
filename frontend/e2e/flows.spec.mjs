@@ -165,3 +165,27 @@ test("keyboard alone can submit sign-in and reach the primary navigation", async
   await tabTo(page, nav.getByRole("link", { name: "Overview" }));
   await expect(nav.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
 });
+
+test("customer creates an API key, saves it once, and revokes it", async ({ page, apiMock }) => {
+  await apiMock("client");
+  await page.goto("/settings/api-keys");
+  await page.getByRole("button", { name: "Create API key", exact: true }).click();
+  let dialog = page.getByRole("dialog", { name: "Create API key" });
+  await dialog.getByLabel(/^Name/).fill("Deployment integration");
+  await dialog.getByRole("button", { name: "Site deployer" }).click();
+  await dialog.getByLabel(/^Current password/).fill(credentials.client.password);
+  await dialog.getByRole("button", { name: "Create key", exact: true }).click();
+  dialog = page.getByRole("dialog", { name: "Save your API key" });
+  await expect(dialog.getByRole("textbox", { name: "API key", exact: true })).toHaveValue(/^hk_live_/);
+  await expect(dialog.getByRole("button", { name: "Done" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("I have stored this key").check();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog).toHaveCount(0);
+  const row = page.getByRole("row").filter({ hasText: "Deployment integration" });
+  await expect(row.getByText("hk_live_mnopqrstuq…")).toBeVisible();
+  await row.getByRole("button", { name: "Revoke Deployment integration" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Revoke key", exact: true }).click();
+  await expect(row.getByText("Revoked", { exact: true })).toBeVisible();
+});

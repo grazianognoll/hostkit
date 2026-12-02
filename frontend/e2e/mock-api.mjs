@@ -9,6 +9,7 @@ const accounts = fixture("accounts");
 const customer = fixture("customer");
 const admin = fixture("admin");
 const mutations = fixture("mutations");
+const keyFixture = fixture("api-keys");
 const csrf = "fixture-csrf";
 const completedJob = { id: 8, status: "succeeded" };
 const password = "fixture-password";
@@ -23,6 +24,7 @@ export async function mockApi(page, role) {
   const violations = [];
   const data = structuredClone({ ...customer, ...admin });
   const deletions = [];
+  const keys = structuredClone(keyFixture.items);
   const origin = "http://127.0.0.1:3111";
   const cookie = { name: "hostkit_csrf", value: csrf, url: origin };
   if (role) await page.context().addCookies([cookie]);
@@ -70,8 +72,9 @@ export async function mockApi(page, role) {
       "GET /api/admin/jobs/7", "GET /api/admin/jobs/8", "GET /api/me/jobs/8",
       "GET /api/admin/tenants/1/billing/outbox",
     ].includes(key);
+    const keyRequest = /^\/api\/(?:me|admin)\/api-keys(?:\/\d+|\/revoke-all)?$/.test(url.pathname);
     const mutation = mutations[key] ?? mutations[template];
-    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || mutation || loginFinish)) {
+    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || mutation || loginFinish || keyRequest)) {
       unmocked.push(`${key}${url.search}`);
       return send(404, { error: "Unmocked API call" });
     }
@@ -90,6 +93,27 @@ export async function mockApi(page, role) {
       return send(403, { error: "Invalid CSRF token" });
     }
 
+    if (keyRequest) {
+      if (method === "GET") {
+        return send(200, {
+          ...keyFixture.config,
+          available_scopes: role === "admin" ? keyFixture.adminScopes : keyFixture.customerScopes,
+          items: keys,
+        });
+      }
+      if (key === "POST /api/me/api-keys") {
+        const { name, scopes, current_password: supplied } = request.postDataJSON();
+        if (supplied !== password) return send(403, { error: "Current password is required" });
+        const item = { ...keyFixture.items[0], name, scopes, id: 3, prefix: "mnopqrstuq", last_used_at: null, last_used_ip: "" };
+        keys.unshift(item);
+        return send(201, { item, secret: keyFixture.secret });
+      }
+      const id = Number(url.pathname.split("/").at(-1));
+      for (const item of keys) {
+        if (item.id === id || key === "POST /api/me/api-keys/revoke-all") item.status = "revoked";
+      }
+      return send(204);
+    }
     if (key === "GET /api/me") return send(200, accounts[role].identity);
     if (key === "GET /api/me/profile") return send(200, accounts[role].profile);
     if (key === "GET /api/admin/jobs/7") return send(200, data["GET /api/admin/jobs"].jobs[0]);
