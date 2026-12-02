@@ -132,7 +132,7 @@ func (c cli) run(ctx context.Context, args []string) int {
 		return c.fail(2, err.Error())
 	}
 	if cmd.name == "whoami" {
-		response, err := client.Do(ctx, "GET", "/api/v1/account", nil, "", false)
+		response, err := client.Do(ctx, "GET", credentialPath(options), nil, "", false)
 		if err != nil {
 			return c.fail(1, err.Error())
 		}
@@ -214,6 +214,13 @@ func (c cli) execute(ctx context.Context, client *panelclient.Client, op operati
 	return operationExit(response, op.wait)
 }
 
+func credentialPath(options map[string]string) string {
+	if options["admin"] == "true" {
+		return "/api/v1/admin/account"
+	}
+	return "/api/v1/account"
+}
+
 func (c cli) login(ctx context.Context, path string, options map[string]string) int {
 	cfg := config{options["api-url"], os.Getenv("HOSTKIT_API_KEY")}
 	if cfg.Origin == "" {
@@ -233,7 +240,7 @@ func (c cli) login(ctx context.Context, path string, options map[string]string) 
 	if err != nil {
 		return c.fail(2, err.Error())
 	}
-	response, err := client.Do(ctx, http.MethodGet, "/api/v1/account", nil, "", false)
+	response, err := client.Do(ctx, http.MethodGet, credentialPath(options), nil, "", false)
 	if err != nil {
 		return c.fail(1, err.Error())
 	}

@@ -55,7 +55,7 @@ func TestMCPRegistryCoverage(t *testing.T) {
 		if covered[op] == (catalog.Excluded[op] != "") {
 			t.Errorf("%s needs exactly one tool or exclusion", op)
 		}
-		if !covered[op] && route.scope != keyIdentityScope && !route.artifact && route.path != "/admin/tenants/deletion" {
+		if !covered[op] && route.scope != keyIdentityScope && route.scope != adminIdentityScope && !route.artifact && route.path != "/admin/tenants/deletion" {
 			t.Errorf("unexpected exclusion for %s", op)
 		}
 	}
@@ -67,8 +67,8 @@ func TestMCPRegistryCoverage(t *testing.T) {
 	req := httptest.NewRequest(POST, "/mcp", nil)
 	mux := s.routes()
 	_, pattern := mux.Handler(req)
-	if policy := mux.policies[pattern]; policy == nil || policy(req) != keyIdentityScope {
-		t.Fatal("MCP has no customer-key policy")
+	if policy := mux.policies[pattern]; policy == nil || policy(req) != mcpIdentityScope {
+		t.Fatal("MCP has no bearer-key policy")
 	}
 }
 
@@ -80,6 +80,8 @@ func TestMCPHTTP(t *testing.T) {
 	readInfo, readKey := f.issue(t, f.user, f.session, []string{apikeys.Read}, 300, nil)
 	_, writeKey := f.issue(t, f.user, f.session, []string{apikeys.SitesWrite}, 300, nil)
 	_, adminKey := f.issue(t, f.admin, f.adminSession, []string{apikeys.AdminRead}, 300, nil)
+	_, adminWrite := f.issue(t, f.admin, f.adminSession, []string{apikeys.AdminWrite}, 300, nil)
+	_, billingRead := f.issue(t, f.user, f.session, []string{apikeys.BillingRead}, 300, nil)
 	_, restricted := f.issue(t, f.user, f.session, []string{apikeys.Read}, 300, nil, "198.51.100.0/24")
 	_, expired := f.issue(t, f.user, f.session, []string{apikeys.Read}, 300, ptr(time.Now().Add(-time.Hour)))
 	_, rateKey := f.issue(t, f.user, f.session, []string{apikeys.Read}, 1, nil)
@@ -109,7 +111,13 @@ func TestMCPHTTP(t *testing.T) {
 		{"missing key", "", "", POST, ping, 401, "unauthenticated", ""},
 		{"invalid key", "hk_live_invalid_canary", "", POST, ping, 401, "invalid_api_key", "hk_live_invalid_canary"},
 		{"expired key", expired, "", POST, ping, 401, "key_expired", ""},
-		{"admin key", adminKey, "", POST, ping, 403, "key_not_permitted", ""},
+		{"billing read", billingRead, "", POST, list, 200, `"name":"list_invoices"`, `"name":"list_coupons"`},
+		{"admin coupon confirmation", adminWrite, "", POST, mcpCall("create_coupon", `{"duration":"once","percent_off":12.5}`), 200, "confirmation_required", ""},
+		{"admin coupon execution", adminWrite, "", POST, mcpCall("create_coupon", `{"duration":"once","percent_off":12.5,"confirm":true}`), 200, "not_found", "invalid_arguments"},
+		{"customer cannot call admin coupons", billingRead, "", POST, mcpCall("list_coupons", `{}`), 200, "scope_forbidden", ""},
+
+		{"admin key", adminKey, "", POST, list, 200, `"name":"list_coupons"`, `"name":"list_invoices"`},
+		{"admin cannot call customer invoices", adminKey, "", POST, mcpCall("list_invoices", `{}`), 200, "scope_forbidden", ""},
 		{"IP-restricted key", restricted, "", POST, ping, 403, "ip_not_allowed", ""},
 		{"get without streaming", readKey, "", GET, "", 405, "", ""},
 		{"parse error", readKey, "", POST, `{"jsonrpc":`, 400, "-32700", ""},

@@ -47,7 +47,7 @@
 - Online shrink of Compose-only loop-backed filesystems and automatic migration from measured homes. The standalone agent uses the raw Docker socket.
 
 - Automated end-to-end inbox delivery probes, a general DNS records editor in the panel, and certificate issuance.
-- Stripe metered billing and HostKit-generated invoices. Customers can access Stripe invoices through the Customer Portal.
+- Stripe metered billing and HostKit-generated invoices remain outside scope. HostKit displays Stripe-issued invoices in My Billing and Admin Billing, supports Stripe Tax or manual rates, and manages coupons and promotion codes through Stripe. Tenant deletion clears the local invoice cache. Historical invoices remain available through Stripe. [Stripe billing](docs/BILLING.md)
 - An automated database rename or swap after a staged restore, and a general managed database credential-rotation workflow.
 - Automatic recovery of quota-blocked databases and remaining unmanaged drift, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
 - Customer self-service deletion.

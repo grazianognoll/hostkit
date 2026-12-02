@@ -60,6 +60,22 @@ func v1FieldSchema(kind string) v1Schema {
 	}
 }
 
+func v1SchemaFields(properties v1Schema, fields string) {
+	for _, field := range strings.Fields(fields) {
+		name, kind, _ := strings.Cut(field, ":")
+		switch kind {
+		case "nullable_id":
+			properties[name] = v1Schema{"type": []string{"string", "null"}, "pattern": v1ID.String()}
+		case "nullable_integer":
+			properties[name] = v1Schema{"type": []string{"integer", "null"}}
+		case "timestamp":
+			properties[name] = v1Schema{"type": []string{"string", "null"}, "format": "date-time"}
+		default:
+			properties[name] = v1FieldSchema(kind)
+		}
+	}
+}
+
 func v1Param(name, location string, required bool, schema v1Schema, description string) v1Schema {
 	return v1Schema{"name": name, "in": location, "required": required, "schema": schema, "description": description}
 }
@@ -77,7 +93,7 @@ func v1JSONResponse(description string, schema v1Schema) v1Schema {
 
 func v1Operation(route v1Route) v1Schema {
 	params := []v1Schema{v1Param("X-Request-ID", "header", false, v1Schema{"type": "string", "pattern": v1RequestID.String()}, "Optional request correlation ID.")}
-	for _, id := range []string{"site", "id", "dep"} {
+	for _, id := range []string{"site", "id", "dep", "tenant"} {
 		if strings.Contains(route.path, "{"+id+"}") {
 			params = append(params, v1Param(id, "path", true, v1FieldSchema("id"), "Resource ID from this account."))
 		}
@@ -86,6 +102,12 @@ func v1Operation(route v1Route) v1Schema {
 		if strings.Contains(route.path, "{"+field+"}") {
 			params = append(params, v1Param(field, "path", true, v1StringSchema(), "Resource identifier within the account."))
 		}
+	}
+	switch route.billingQuery {
+	case "offset":
+		params = append(params, v1Param("offset", "query", false, v1Schema{"type": "integer", "minimum": 0, "maximum": 1000000}, "Next offset from the previous page."))
+	case "starting_after":
+		params = append(params, v1Param("starting_after", "query", false, v1StringSchema(), "Pass the last item ID when the previous page has more results."))
 	}
 	if route.path == "/sites/{id}/logs" {
 		params = append(params,
@@ -126,7 +148,19 @@ func v1Operation(route v1Route) v1Schema {
 		properties["summary"] = v1StringSchema()
 		properties["failure"] = v1Schema{"type": "object", "properties": v1Schema{"code": v1StringSchema(), "message": v1StringSchema(), "hint": v1StringSchema()}}
 	}
-	if route.object == "tenant_deletion" {
+	switch route.object {
+	case "invoice_page", "coupon_page", "promotion_code_page":
+		kind := strings.TrimSuffix(route.object, "_page")
+		item := v1Schema{"id": v1StringSchema()}
+		v1SchemaFields(item, v1ResourceFields[kind])
+		properties["items"] = v1Schema{"type": "array", "items": v1Schema{"type": "object", "properties": item}}
+		if kind == "invoice" {
+			item["status"] = v1Schema{"type": "string", "enum": []string{"draft", "open", "paid", "void", "uncollectible"}}
+			properties["next_offset"] = v1Schema{"type": []string{"integer", "null"}}
+		} else {
+			properties["has_more"] = v1FieldSchema("boolean")
+		}
+	case "tenant_deletion":
 		properties["name"] = v1StringSchema()
 		properties["status"] = v1Schema{"type": "string", "enum": []string{"provisioning", "active", "suspended", "deleting", "deletion_failed", "deleted"}}
 		properties["inventory"] = v1Schema{"type": "object", "additionalProperties": v1FieldSchema("strings")}
@@ -140,19 +174,8 @@ func v1Operation(route v1Route) v1Schema {
 		properties["dry_run"] = v1FieldSchema("boolean")
 		properties["valid"] = v1FieldSchema("boolean")
 	}
-	for _, field := range strings.Fields(v1ResourceFields[route.object]) {
-		name, kind, _ := strings.Cut(field, ":")
-		switch kind {
-		case "nullable_id":
-			properties[name] = v1Schema{"type": []string{"string", "null"}, "pattern": v1ID.String()}
-		case "nullable_integer":
-			properties[name] = v1Schema{"type": []string{"integer", "null"}}
-		case "timestamp":
-			properties[name] = v1Schema{"type": []string{"string", "null"}, "format": "date-time"}
-		default:
-			properties[name] = v1FieldSchema(kind)
-		}
-	}
+	v1SchemaFields(properties, v1ResourceFields[route.object])
+
 	if route.path == siteFilesPath {
 		properties["entries"] = v1Schema{"type": "array", "items": v1Schema{
 			"type": "object", "required": []string{"name", "directory", "size"}, "properties": v1Schema{
@@ -171,8 +194,11 @@ func v1Operation(route v1Route) v1Schema {
 	operation := v1Schema{"description": route.description, "operationId": strings.ToLower(route.method) + "_" + slug, "x-required-scope": route.scope,
 		"x-destructive": route.destructive, "parameters": params, "responses": responses,
 		"x-error-codes": []string{"invalid_request", "unauthenticated", "key_expired", "key_revoked", "scope_forbidden", "ip_not_allowed", "not_found", "rate_limited", "feature_not_enabled", "tenant_suspended", "unavailable", "internal_error"}}
-	if route.scope == keyIdentityScope {
+	if route.scope == keyIdentityScope || route.scope == adminIdentityScope {
 		operation["x-key-metadata"] = true
+		if route.scope == adminIdentityScope {
+			operation["x-admin-key-only"] = true
+		}
 		delete(operation, "x-required-scope")
 		operation["x-mcp-excluded"] = "Key metadata is consumed automatically during tool discovery."
 		properties["key"] = v1Schema{"type": "object", "required": []string{"prefix", "scopes", "expires_at"}, "properties": v1Schema{
@@ -212,7 +238,7 @@ func v1Operation(route v1Route) v1Schema {
 	}
 	if route.object == "tenant_deletion" {
 		responses["202"] = v1JSONResponse("Deletion queued.", envelope)
-	} else if route.object != "cron_job" {
+	} else if route.object != "cron_job" && !route.stripeRequired {
 		params = append(params, v1Param("wait", "query", false, v1StringSchema(), "Wait for a queued job with a positive Go duration up to 60s."))
 	}
 	if route.dryRun {
@@ -316,6 +342,10 @@ func v1Operation(route v1Route) v1Schema {
 }
 
 var v1ResourceFields = map[string]string{
+	"invoice":        "tenant_id:id number:string created:integer period_start:integer period_end:integer status:string subtotal:integer tax:integer discount:integer total:integer currency:string hosted_invoice_url:string invoice_pdf:string",
+	"coupon":         "name:string percent_off:number amount_off:integer currency:string duration:string duration_in_months:integer times_redeemed:integer max_redemptions:integer redeem_by:integer valid:boolean applies_to:object archived:boolean",
+	"promotion_code": "code:string promotion:object active:boolean expires_at:timestamp times_redeemed:integer max_redemptions:integer archived:boolean",
+
 	"deploy_credential": "configured:boolean kind:string url:string public_key:string",
 	"deploy_webhook":    "enabled:boolean path:string url:string branch:string provider:string",
 

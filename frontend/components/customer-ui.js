@@ -70,13 +70,13 @@ export function useCustomerOperation(onChange, scope = "me") {
   useEffect(() => {
     if (!action || action.started) return;
     action.started = true;
-    mutateRef.current(action.body, { method: action.method }).then(action.resolve, action.reject);
+    mutateRef.current(action.body, { method: action.method, headers: action.headers }).then(action.resolve, action.reject);
   }, [action]);
-  async function run(path, { method = "POST", body, message = "Changes saved", onFailure, onQueued, onFinished } = {}) {
+  async function run(path, { method = "POST", body, message = "Changes saved", headers, onFailure, onQueued, onFinished } = {}) {
     if (pending.current) return;
     setError("");
     try {
-      const result = new Promise((resolve, reject) => setAction({ path, method, body, resolve, reject }));
+      const result = new Promise((resolve, reject) => setAction({ path, method, body, headers, resolve, reject }));
       pending.current = result;
       const payload = await result;
       const jobID = payload?.job_id;

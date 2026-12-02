@@ -49,6 +49,7 @@
 - [ ] General database credential rotation and table-level PostgreSQL ACL drift.
 - [ ] Certificate status and automated SMTP delivery probes.
 - [x] Stripe Checkout, Customer Portal, subscription lifecycle and billing enforcement.
+- [x] Cached Stripe invoice history and admin resync, tax ID display, Stripe Tax or manual rates, and audited coupons and promotion codes. [Stripe billing](docs/BILLING.md)
 - [ ] Stripe metered usage and HostKit-generated invoices.
 - [ ] Tenant automation credentials, team roles and richer client self-service. [Feature roadmap](ROADMAP_FEATURES.md)
 
