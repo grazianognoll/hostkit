@@ -191,7 +191,7 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
         return send(200, wordpress);
       }
       if (key === "GET /api/me/sites/1/wordpress-versions") {
-        return send(200, { installed_version: "7.1.6", available_version: "7.2" });
+        return send(200, { installed_version: "7.1.6", available_version: "7.2", plugin_updates: 2, theme_updates: 0 });
       }
       if (key === "POST /api/me/sites/1/wordpress-password") {
         if (wordpress?.status !== "installed" || wordpressPasswordClaimed) {

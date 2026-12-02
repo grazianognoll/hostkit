@@ -85,13 +85,16 @@ export function SiteWordPress({ base, live }) {
         <p role="status">WordPress {versions.data?.installed_version || item.version} is installed. Administrator username: <strong>{item.admin_user}</strong></p>
         <div>
           <Button loading={versions.loading || versions.refreshing}
-            onClick={() => checkVersions ? versions.refresh() : setCheckVersions(true)}>Check core updates</Button>
+            onClick={() => checkVersions ? versions.refresh() : setCheckVersions(true)}>Check for updates</Button>
           {versions.error && <Alert tone="danger">{versions.error.message}</Alert>}
           {versions.data && <p role="status">{versions.data.check_failed
             ? "WordPress.org version check unavailable."
             : versions.data.available_version
               ? `WordPress ${versions.data.available_version} is available.`
               : "WordPress.org reports no core update."}</p>}
+          {versions.data?.plugin_updates != null && <p role="status">Plugin updates available: {versions.data.plugin_updates}</p>}
+          {versions.data?.theme_updates != null && <p role="status">Theme updates available: {versions.data.theme_updates}</p>}
+          {versions.data?.extension_check_failed && <p role="status">WordPress.org extension check unavailable.</p>}
         </div>
         {item.hostname && <a href={`https://${item.hostname}/wp-admin/`}>Open WordPress administrator</a>}
         {password ? <div>

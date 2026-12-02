@@ -188,7 +188,7 @@ func TestWordPressRunnerUsesTenantContainerAndStdin(t *testing.T) {
 		AdminPassword: strings.Repeat("A", 26), DBPassword: strings.Repeat("B", 26),
 	}
 	var runs int
-	checking := false
+	checking, extensions := false, false
 	stopped, restarted := false, false
 	host := fakeHost(func(_ context.Context, _ string, input io.Reader, _ []string, name string, args ...string) ([]byte, error) {
 		if name != "docker" {
@@ -237,6 +237,15 @@ func TestWordPressRunnerUsesTenantContainerAndStdin(t *testing.T) {
 				t.Fatal("invalid or sensitive runner manifest")
 			}
 			svc := generated.Services[serviceName]
+			if extensions {
+				if stopped || restarted || svc.NetworkMode != "" || !slices.Equal(svc.Networks, []string{"site-7-db"}) ||
+					len(svc.Volumes) != 2 || !svc.Volumes[0].ReadOnly || !svc.Volumes[1].ReadOnly ||
+					svc.Volumes[1].Target != "/run/hostkit" || !slices.Contains(svc.Entrypoint, "--require=/run/hostkit/metadata.php") ||
+					!slices.Equal(svc.Entrypoint[len(svc.Entrypoint)-4:], []string{"theme", "list", "--update=available", "--format=json"}) {
+					t.Fatalf("unsafe extension runner: %+v", svc)
+				}
+				return []byte("[]"), nil
+			}
 			if checking {
 				if stopped || restarted || svc.NetworkMode != "none" || len(svc.Networks) != 0 ||
 					len(svc.Volumes) != 1 || !svc.Volumes[0].ReadOnly || svc.Volumes[0].Source != "./sites/7/public" ||
@@ -301,6 +310,16 @@ func TestWordPressRunnerUsesTenantContainerAndStdin(t *testing.T) {
 	}
 	if _, err := output.Write(make([]byte, 65)); err == nil {
 		t.Fatal("oversized output was accepted")
+	}
+	extensions = true
+	bind := readOnlySiteBind(".hostkit/wp-meta-test", "/run/hostkit")
+	if err := e.runWordPressCLI(t.Context(), req, home, "sites/7/public", site, manifest, false, &bind, func(run wordpressCLI) error {
+		return run(time.Second, nil, io.Discard, "theme", "list", "--update=available", "--format=json")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 4 {
+		t.Fatalf("expected extension runner to execute, got %d WP-CLI invocations", runs)
 	}
 
 }

@@ -18,11 +18,11 @@ The job uses encrypted input and redacts it on completion. The administrator pas
 
 PHP-FPM mounts only the site's dedicated `wordpress-uploads` directory read-write at `wp-content/uploads`. Nginx mounts that directory read-only, serves it statically, and blocks PHP-like requests under uploads. The rest of the webroot is read-only inside both containers. SFTP and the file manager expose release 0 and its uploads mountpoint, while the underlying media files live in `sites/<site-id>/wordpress-uploads`. Avoid removing or replacing the `wp-content/uploads` mountpoint. The configuration disables dashboard file editing. It sets `FS_METHOD` to `direct` and minor core auto-updates in WordPress, but the read-only runtime prevents dashboard changes to core, themes, and plugins.
 
-## Checking core updates
+## Checking available updates
 
-On an active managed WordPress site, select **Check core updates** in the WordPress tab. HostKit runs pinned `wp core version` in a temporary read-only container with networking disabled. The agent sends the installed version to `api.wordpress.org` over HTTPS using the same DNS pinning and address restrictions as release downloads. Permit outbound HTTPS to that hostname on the agent host. A connectivity failure leaves the installed version visible and reports that the update check is unavailable.
+On an active managed WordPress site, select **Check for updates** in the WordPress tab. HostKit runs pinned `wp core version` in a temporary read-only container with networking disabled. The agent sends the installed version to `api.wordpress.org` over HTTPS using the same DNS pinning and address restrictions as release downloads. Permit outbound HTTPS to that hostname on the agent host. A connectivity failure leaves the installed version visible and reports that the update check is unavailable.
 
-The API, CLI, and MCP expose the same check. Plugin and theme update counts are pending.
+A second read-only WP-CLI runner uses the site’s internal MySQL network to count available plugin and theme updates. A private socket relays extension metadata requests to the official WordPress.org endpoints using pinned HTTPS. The count covers updates reported by WordPress.org. A failed extension check displays an unavailable message and preserves any count already returned. The API, CLI, and MCP expose the same results.
 
 ## Recovery and limits
 

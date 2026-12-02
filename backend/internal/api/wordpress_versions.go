@@ -15,9 +15,12 @@ import (
 var wordpressCoreVersion = regexp.MustCompile(`^[1-9][0-9]{0,2}\.[0-9]{1,3}(\.[0-9]{1,3})?$`)
 
 type wordpressVersions struct {
-	Installed   string `json:"installed_version"`
-	Available   string `json:"available_version,omitempty"`
-	CheckFailed bool   `json:"check_failed,omitempty"`
+	PluginUpdates        *int   `json:"plugin_updates,omitempty"`
+	ThemeUpdates         *int   `json:"theme_updates,omitempty"`
+	ExtensionCheckFailed bool   `json:"extension_check_failed,omitempty"`
+	Installed            string `json:"installed_version"`
+	Available            string `json:"available_version,omitempty"`
+	CheckFailed          bool   `json:"check_failed,omitempty"`
 }
 
 func (s *Server) siteWordPressVersions(w http.ResponseWriter, r *http.Request, site repository.Site) {
@@ -58,6 +61,7 @@ func (s *Server) siteWordPressVersions(w http.ResponseWriter, r *http.Request, s
 	var versions wordpressVersions
 	if err != nil || result.Status != "ok" || json.Unmarshal([]byte(result.Output), &versions) != nil ||
 		!wordpressCoreVersion.MatchString(versions.Installed) ||
+		(versions.PluginUpdates != nil && *versions.PluginUpdates < 0) || (versions.ThemeUpdates != nil && *versions.ThemeUpdates < 0) ||
 		(versions.Available != "" && !wordpressCoreVersion.MatchString(versions.Available)) {
 		unavailable()
 		return

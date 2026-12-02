@@ -118,7 +118,7 @@ func (e *Executor) installWordPress(ctx context.Context, action string, payload 
 		}
 		var output wordpressVersionOutput
 		err := e.withWordPressCLI(ctx, req, home, public, site, manifest, false, func(run wordpressCLI) error {
-			return run(15*time.Second, nil, &output, "core", "version")
+			return run(10*time.Second, nil, &output, "core", "version")
 		})
 		if err != nil {
 			return "", err
@@ -127,10 +127,20 @@ func (e *Executor) installWordPress(ctx context.Context, action string, payload 
 		if !wordpress.ValidVersion(version) {
 			return "", errors.New("invalid installed WordPress version")
 		}
-		available, err := wordpress.AvailableVersion(ctx, version, os.Getenv("HOSTKIT_GIT_DENY_CIDRS"))
-		body, marshalErr := json.Marshal(wordpress.CoreStatus{
-			InstalledVersion: version, AvailableVersion: available, CheckFailed: err != nil,
-		})
+		type coreResult struct {
+			available string
+			err       error
+		}
+		core := make(chan coreResult, 1)
+		go func() {
+			available, err := wordpress.AvailableVersion(ctx, version, os.Getenv("HOSTKIT_GIT_DENY_CIDRS"))
+			core <- coreResult{available, err}
+		}()
+		status := wordpress.CoreStatus{InstalledVersion: version}
+		status.ExtensionCheckFailed = e.wordpressExtensionCounts(ctx, req, home, public, site, manifest, &status) != nil
+		result := <-core
+		status.AvailableVersion, status.CheckFailed = result.available, result.err != nil
+		body, marshalErr := json.Marshal(status)
 		return string(body), marshalErr
 	}
 	checkEmpty := func() (bool, error) {
@@ -323,6 +333,10 @@ func (w *wordpressVersionOutput) String() string { return string(w.data) }
 type wordpressCLI func(time.Duration, io.Reader, io.Writer, ...string) error
 
 func (e *Executor) withWordPressCLI(ctx context.Context, req wordpressInstallInput, home, app string, site siteDeployment, manifest siteManifest, writable bool, use func(wordpressCLI) error) error {
+	return e.runWordPressCLI(ctx, req, home, app, site, manifest, writable, nil, use)
+}
+
+func (e *Executor) runWordPressCLI(ctx context.Context, req wordpressInstallInput, home, app string, site siteDeployment, manifest siteManifest, writable bool, metadata *siteBind, use func(wordpressCLI) error) error {
 	if err := e.checkComposeProject(ctx, composeProject(req.Tenant), home); err != nil {
 		return err
 	}
@@ -375,7 +389,7 @@ func (e *Executor) withWordPressCLI(ctx context.Context, req wordpressInstallInp
 		Environment: map[string]string{"HOME": "/tmp", "WP_CLI_CONFIG_PATH": "/dev/null", "PHP_INI_SCAN_DIR": ""},
 	}
 	var networks map[string]siteNetwork
-	if writable {
+	if writable || metadata != nil {
 		network := prefix + "db"
 		networkConfig := manifest.Networks[network]
 		if networkConfig.Name != siteNetworkName(req.Tenant, req.SiteID, "db") || !networkConfig.External {
@@ -387,6 +401,11 @@ func (e *Executor) withWordPressCLI(ctx context.Context, req wordpressInstallInp
 		}
 		networks = map[string]siteNetwork{network: networkConfig}
 		service.Networks = []string{network}
+	}
+	if metadata != nil {
+		service.Volumes = append(service.Volumes, *metadata)
+	}
+	if writable {
 		uploads := readOnlySiteBind(wordpressUploadsPath(req.SiteID), wordpressUploadsTarget)
 		uploads.ReadOnly = false
 		if loopImage {
@@ -397,7 +416,7 @@ func (e *Executor) withWordPressCLI(ctx context.Context, req wordpressInstallInp
 		if _, err := e.host.run(ctx, home, nil, nil, "docker", fpm...); err != nil {
 			return err
 		}
-	} else {
+	} else if metadata == nil {
 		service.NetworkMode = "none"
 	}
 	defer func() {
@@ -412,9 +431,13 @@ func (e *Executor) withWordPressCLI(ctx context.Context, req wordpressInstallInp
 	service.Logging = composeLogging{Driver: "none"}
 	defer e.files.Remove(path)
 	run := func(timeout time.Duration, input io.Reader, output io.Writer, args ...string) error {
-		service.Entrypoint = append([]string{"php", "-d", "extension=mysqli", "/usr/local/lib/wp-cli.phar",
+		service.Entrypoint = []string{"php", "-d", "extension=mysqli", "/usr/local/lib/wp-cli.phar",
 			"--path=" + siteWebRoot, "--skip-plugins", "--skip-themes", "--skip-packages",
-			"--url=https://" + req.Hostname}, args...)
+			"--url=https://" + req.Hostname}
+		if metadata != nil {
+			service.Entrypoint = append(service.Entrypoint, "--require=/run/hostkit/metadata.php")
+		}
+		service.Entrypoint = append(service.Entrypoint, args...)
 		for i, arg := range service.Entrypoint {
 			// Compose interpolates dollars in YAML strings before Docker sees argv.
 			service.Entrypoint[i] = strings.ReplaceAll(arg, "$", "$$")

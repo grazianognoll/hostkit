@@ -10,9 +10,12 @@ import (
 )
 
 type CoreStatus struct {
-	InstalledVersion string `json:"installed_version"`
-	AvailableVersion string `json:"available_version,omitempty"`
-	CheckFailed      bool   `json:"check_failed,omitempty"`
+	PluginUpdates        *int   `json:"plugin_updates,omitempty"`
+	ThemeUpdates         *int   `json:"theme_updates,omitempty"`
+	ExtensionCheckFailed bool   `json:"extension_check_failed,omitempty"`
+	InstalledVersion     string `json:"installed_version"`
+	AvailableVersion     string `json:"available_version,omitempty"`
+	CheckFailed          bool   `json:"check_failed,omitempty"`
 }
 
 // AvailableVersion sends only the installed version to the official version

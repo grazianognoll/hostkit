@@ -63,7 +63,7 @@ func TestV1WordPressInstallResumesAndDeliversPasswordOnce(t *testing.T) {
 						fields.Hostname != domain.Hostname || fields.Tenant != tenant.SystemID {
 						t.Error("WordPress version check did not use stored scope")
 					}
-					out.Output = `{"installed_version":"7.1.6","available_version":"7.2"}`
+					out.Output = `{"installed_version":"7.1.6","available_version":"7.2","plugin_updates":2,"theme_updates":0}`
 				case "wordpress_preflight":
 					out.Output = "ready"
 					if refuseWebroot {
@@ -190,7 +190,8 @@ func TestV1WordPressInstallResumesAndDeliversPasswordOnce(t *testing.T) {
 				t.Fatalf("unexpected WordPress status: %v", status)
 			}
 			versions := call(GET, path+"-versions", key, "", "", 200)["data"].(map[string]any)
-			if versions["installed_version"] != "7.1.6" || versions["available_version"] != "7.2" {
+			if versions["installed_version"] != "7.1.6" || versions["available_version"] != "7.2" ||
+				versions["plugin_updates"] != float64(2) || versions["theme_updates"] != float64(0) {
 				t.Fatalf("unexpected live WordPress versions: %v", versions)
 			}
 			if savedAdminPassword == "" {

@@ -104,7 +104,7 @@ hostkit wordpress password 42 --yes
 hostkit wordpress resume 42 --yes
 ```
 
-Pass `--confirm-overwrite` when intentionally replacing a non-empty webroot. Use `password` only when ready to save the credential, since it consumes the saved result. [WordPress setup and recovery](WORDPRESS.md)
+The `versions` command reports available core, plugin, and theme updates from WordPress.org. Pass `--confirm-overwrite` when intentionally replacing a non-empty webroot. Use `password` only when ready to save the credential, since it consumes the saved result. [WordPress setup and recovery](WORDPRESS.md)
 
 ## Stripe billing
 

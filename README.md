@@ -50,4 +50,4 @@ For a Docker-only installation with a dedicated SFTP service, use the [Compose-o
 
 For a Raspberry Pi 4 with 8 GB RAM and a 64-bit OS, enable `HOSTKIT_PROFILE=pi` in `.env` to use the smaller database settings. [Raspberry Pi installation](docs/INSTALL.md#raspberry-pi--low-memory)
 
-[Install WordPress on a published PHP site and check for core updates](docs/WORDPRESS.md)
+[Install WordPress on a published PHP site and check for core, plugin, and theme updates](docs/WORDPRESS.md)
