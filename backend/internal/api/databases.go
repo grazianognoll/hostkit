@@ -130,7 +130,7 @@ func (s *Server) handleDatabaseResource(w http.ResponseWriter, r *http.Request, 
 				action, err = s.nextDatabaseAction(ctx, tenant.ID, target, r.Method == http.MethodPatch)
 			}
 		}
-		if err != nil {
+		if err != nil || isV1DryRun(ctx) {
 			return err
 		}
 		input, err := target.Input(ctx, s.store, tenant.ID, action)
@@ -169,6 +169,10 @@ func (s *Server) handleDatabaseResource(w http.ResponseWriter, r *http.Request, 
 		default:
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "queue database operation failed"})
 		}
+		return
+	}
+	if isV1DryRun(ctx) {
+		writeJSON(w, 200, map[string]any{kind: item})
 		return
 	}
 	_ = s.audit(ctx, &user, "me."+kind+".queue", fmt.Sprintf("job:%d", job.ID), "success", "{}")
@@ -257,9 +261,26 @@ func (s *Server) createDatabaseResource(ctx context.Context, tenant repository.T
 	if req.SizeLimitMB <= 0 {
 		req.SizeLimitMB = min(256, sizeCap)
 	}
-	item, err := s.store.ManagedDatabases().CreateWithinLimit(ctx, repository.ManagedDatabase{
+	item := repository.ManagedDatabase{
 		TenantID: tenant.ID, DBName: name, Engine: engine, SizeLimitMB: req.SizeLimitMB, Status: "provisioning",
-	}, limit)
+	}
+	existing, err := s.store.ManagedDatabases().ListByTenantID(ctx, tenant.ID)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	if len(existing) >= limit {
+		return 0, "", nil, repository.ErrDatabaseLimit
+	}
+	for _, db := range existing {
+		if db.DBName == name {
+			return 0, "", nil, databaseRequestError{"database already exists", http.StatusConflict}
+		}
+	}
+	if isV1DryRun(ctx) {
+		return 0, "", item, nil
+	}
+
+	item, err = s.store.ManagedDatabases().CreateWithinLimit(ctx, item, limit)
 	return item.ID, engine + "_create_database", item, err
 }
 

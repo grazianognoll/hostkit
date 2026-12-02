@@ -257,3 +257,7 @@ Recreation is off by default and supports report-only and per-class automatic en
 ### cPanel import
 
 Administrators can upload or pull cPanel full backups, review saved plans, and confirm a lease-tracked job that provisions a new tenant and copies website files into draft sites. Reads and writes require an admin session and state changes require CSRF. Archive upload and pull require recent sign-in. The importer uses a tenant-bound delivery on the agent and leaves production deployment and cutover to the operator. See [cPanel migration](docs/MIGRATION-CPANEL.md).
+
+## Customer automation API
+
+Customer API keys authorize explicitly scoped resource operations under `/api/v1/`. The router and OpenAPI document share the same operation metadata. Mutations support idempotency, selected creation previews and explicit confirmation for destructive operations. Queue-backed operations expose tenant-scoped job status. See [Customer API v1](docs/API-V1.md) for the contract and operator setup.

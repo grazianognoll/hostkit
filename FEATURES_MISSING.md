@@ -2,6 +2,8 @@
 
 ## Implemented
 
+- Bearer-only customer API v1 for sites, domains, databases, mail, backups, jobs, audit, account, and usage. OpenAPI discovery, job waits, mutation idempotency, destructive confirmations, and creation previews. [Customer API v1](docs/API-V1.md)
+
 - Session authentication with Argon2id, admin MFA by default, optional client MFA, TOTP and passkeys, recovery codes, atomic password resets with credential revocation, recent sign-in for factor changes, access audit and tenant-scoped client APIs.
 - Tenant provisioning and suspension, SFTP keys and password controls, static/PHP/Node site lifecycle, renewable DNS ownership checks, DNS pointing diagnostics and per-domain redirects.
 - Private customer MySQL and PostgreSQL with agent-confirmed lifecycle, scoped users and grants, usage collection and size-limit enforcement. MySQL remote allowlists require a separate TLS-enabled deployment.

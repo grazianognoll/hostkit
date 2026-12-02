@@ -42,7 +42,9 @@ func SiteServiceCount(sites []Site) int {
 }
 
 func (limits Limits) FitsSiteServices(count int) bool {
-	return count <= limits.Get("total_cpu_cores")*100 &&
-		count <= limits.Get("total_memory_mb")/16 &&
-		count <= limits.Get("total_pids")/16
+	return count <= limits.SiteServiceCapacity()
+}
+
+func (limits Limits) SiteServiceCapacity() int {
+	return min(limits.Get("total_cpu_cores")*100, limits.Get("total_memory_mb")/16, limits.Get("total_pids")/16)
 }

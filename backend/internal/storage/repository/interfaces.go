@@ -8,6 +8,7 @@ import (
 
 // Store groups repository interfaces so implementations can be swapped.
 type Store interface {
+	APIIdempotency() APIIdempotencyRepository
 	APIKeys() APIKeyRepository
 	Users() UserRepository
 	WithCredentialSession(ctx context.Context, userID int64, passwordHash, token string, fn func(context.Context) error) error
@@ -139,6 +140,8 @@ type JobRepository interface {
 	Finish(context.Context, int64, JobStatus, string, *string) error
 	MarkRetry(context.Context, int64, int, time.Duration, *string) error
 	ListRecent(context.Context, int) ([]Job, error)
+	TenantJob(context.Context, int64, int64) (Job, error)
+	ListTenantBefore(context.Context, int64, int64, int) ([]Job, error)
 }
 
 type AuditLogRepository interface {

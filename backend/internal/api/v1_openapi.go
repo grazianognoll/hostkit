@@ -1,0 +1,289 @@
+package api
+
+import (
+	"html"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+)
+
+type v1Schema = map[string]any
+
+func v1StringSchema() v1Schema   { return v1Schema{"type": "string"} }
+func v1Ref(name string) v1Schema { return v1Schema{"$ref": "#/components/schemas/" + name} }
+
+func v1FieldSchema(kind string) v1Schema {
+	switch kind {
+	case "id":
+		return v1Schema{"type": "string", "pattern": v1ID.String()}
+	case "secret":
+		return v1Schema{"type": "string", "format": "password", "writeOnly": true}
+	case "strings":
+		return v1Schema{"type": "array", "items": v1StringSchema()}
+	case "redirects":
+		return v1Schema{"type": "array", "items": v1Schema{"type": "object", "required": []string{"from", "to", "code"}, "properties": v1Schema{
+			"from": v1StringSchema(), "to": v1StringSchema(), "code": v1FieldSchema("integer"),
+		}}}
+	default:
+		return v1Schema{"type": kind}
+	}
+}
+
+func v1Param(name, location string, required bool, schema v1Schema, description string) v1Schema {
+	return v1Schema{"name": name, "in": location, "required": required, "schema": schema, "description": description}
+}
+
+func v1JSONResponse(description string, schema v1Schema) v1Schema {
+	return v1Schema{"description": description, "headers": v1Schema{
+		"X-Request-ID":          v1Schema{"schema": v1StringSchema()},
+		"X-RateLimit-Limit":     v1Schema{"schema": v1FieldSchema("integer")},
+		"X-RateLimit-Remaining": v1Schema{"schema": v1FieldSchema("integer")},
+		"X-RateLimit-Reset":     v1Schema{"schema": v1FieldSchema("integer")},
+		"Retry-After":           v1Schema{"schema": v1FieldSchema("integer")},
+		"Idempotent-Replay":     v1Schema{"schema": v1FieldSchema("boolean")},
+	}, "content": v1Schema{"application/json": v1Schema{"schema": schema}}}
+}
+
+func v1Operation(route v1Route) v1Schema {
+	params := []v1Schema{v1Param("X-Request-ID", "header", false, v1Schema{"type": "string", "pattern": v1RequestID.String()}, "Optional request correlation ID.")}
+	for _, id := range []string{"site", "id"} {
+		if strings.Contains(route.path, "{"+id+"}") {
+			params = append(params, v1Param(id, "path", true, v1FieldSchema("id"), "Resource ID from this account."))
+		}
+	}
+	if route.list != "" {
+		params = append(params,
+			v1Param("limit", "query", false, v1Schema{"type": "integer", "minimum": 1, "maximum": 200, "default": 50}, "Number of results to return."),
+			v1Param("cursor", "query", false, v1StringSchema(), "Opaque next_cursor from the previous response."))
+	}
+	if route.path == "/backups/snapshots" {
+		params = append(params, v1Param("target", "query", true, v1Schema{"type": "string", "enum": []string{"local", "s3"}}, "Backup repository to inspect."))
+	}
+	if route.path == "/jobs/{id}/wait" {
+		params = append(params, v1Param("timeout", "query", false, v1Schema{"type": "string", "default": "30s"}, "Positive Go duration up to 60s."))
+	}
+	properties := v1Schema{"id": v1StringSchema(), "object": v1Schema{"const": route.object}, "links": v1Schema{"type": "object", "additionalProperties": v1StringSchema()}}
+	object := v1Schema{"type": "object", "required": []string{"id", "object"}, "properties": properties}
+	data := object
+	required := []string{"data", "request_id"}
+	envelopeProps := v1Schema{"data": data, "request_id": v1StringSchema()}
+	if route.list != "" {
+		envelopeProps["data"] = v1Schema{"type": "array", "items": object}
+		envelopeProps["has_more"] = v1FieldSchema("boolean")
+		envelopeProps["next_cursor"] = v1Schema{"type": []string{"string", "null"}}
+		required = append(required, "has_more", "next_cursor")
+	}
+	if route.object == "job" {
+		properties["status"] = v1Schema{"type": "string", "enum": []string{"pending", "running", "succeeded", "failed", "canceled"}}
+		properties["done"] = v1FieldSchema("boolean")
+		properties["summary"] = v1StringSchema()
+		properties["failure"] = v1Schema{"type": "object", "properties": v1Schema{"code": v1StringSchema(), "message": v1StringSchema(), "hint": v1StringSchema()}}
+	}
+	if route.dryRun {
+		properties["dry_run"] = v1FieldSchema("boolean")
+		properties["valid"] = v1FieldSchema("boolean")
+	}
+	for _, field := range strings.Fields(v1ResourceFields[route.object]) {
+		name, kind, _ := strings.Cut(field, ":")
+		switch kind {
+		case "timestamp":
+			properties[name] = v1Schema{"type": []string{"string", "null"}, "format": "date-time"}
+		default:
+			properties[name] = v1FieldSchema(kind)
+		}
+	}
+	envelope := v1Schema{"type": "object", "required": required, "properties": envelopeProps}
+	responses := v1Schema{"200": v1JSONResponse("Successful request.", envelope), "default": v1JSONResponse("Error with a stable machine code.", v1Ref("ErrorEnvelope"))}
+	slug := strings.NewReplacer("/", "_", "-", "_", "{", "", "}", "").Replace(strings.Trim(route.path, "/"))
+	if route.path == "/{$}" {
+		slug = "index"
+	}
+	operation := v1Schema{"description": route.description, "operationId": strings.ToLower(route.method) + "_" + slug, "x-required-scope": route.scope,
+		"x-destructive": route.destructive, "parameters": params, "responses": responses,
+		"x-error-codes": []string{"invalid_request", "unauthenticated", "key_expired", "key_revoked", "scope_forbidden", "ip_not_allowed", "not_found", "rate_limited", "feature_not_enabled", "tenant_suspended", "unavailable", "internal_error"}}
+	if route.method == GET {
+		return operation
+	}
+	if route.async {
+		properties["job"] = v1Ref("Job")
+		responses["202"] = v1JSONResponse("Queued asynchronous operation.", envelope)
+	}
+	if route.method == POST && route.path == "/sites" {
+		responses["201"] = v1JSONResponse("Site created.", envelope)
+	}
+	params = append(params,
+		v1Param("Idempotency-Key", "header", false, v1Schema{"type": "string", "pattern": v1IdempotencyKey.String()}, "Replay an identical mutation for 24 hours."),
+		v1Param("wait", "query", false, v1StringSchema(), "Wait for a queued job with a positive Go duration up to 60s."))
+	if route.dryRun {
+		params = append(params, v1Param("dry_run", "query", false, v1FieldSchema("boolean"), "Validate and preview without reserving a resource or queueing a job."))
+	}
+	requestProps := v1Schema{}
+	var requiredFields []string
+	for _, field := range strings.Fields(route.fields) {
+		name, kind, _ := strings.Cut(field, ":")
+		name, isRequired := strings.CutPrefix(name, "!")
+		if isRequired {
+			requiredFields = append(requiredFields, name)
+		}
+		schema := v1FieldSchema(kind)
+		switch name {
+		case "engine":
+			schema["enum"] = []string{"mysql", "postgres"}
+		case "runtime":
+			schema["enum"] = []string{"static", "php", "node"}
+		case "privilege":
+			schema["enum"] = []string{"ALL", "SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "DROP", "ALTER"}
+		case "mode":
+			schema["enum"] = []string{"export", "replace", "import"}
+		case "target":
+			schema["enum"] = []string{"local", "s3"}
+		case "kind":
+			schema["enum"] = []string{"web", "mysql", "postgres", "mail"}
+		case "snapshot":
+			schema["pattern"] = v1SnapshotID.String()
+		case "operation":
+			schema["enum"] = []string{"list", "drop", "truncate", "vacuum"}
+		case "canonical":
+			schema["enum"] = []string{"", "apex", "www"}
+		case "dns_provider":
+			schema["enum"] = []string{"manual", "cloudflare"}
+		}
+		requestProps[name] = schema
+	}
+	codes := append(operation["x-error-codes"].([]string), "validation_failed", "conflict", "quota_exceeded", "idempotency_key_reuse", "idempotency_in_progress")
+	if route.destructive {
+		requestProps["confirm"] = v1Schema{"const": true}
+		params = append(params, v1Param("confirm", "query", false, v1Schema{"const": true}, "Explicitly confirm this destructive action. Can also be supplied in the request body."))
+		codes = append(codes, "confirmation_required")
+	}
+	if len(requestProps) > 0 {
+		schema := v1Schema{"type": "object", "properties": requestProps, "additionalProperties": false}
+		if len(requiredFields) > 0 {
+			schema["required"] = requiredFields
+		}
+		operation["requestBody"] = v1Schema{"required": len(requiredFields) > 0, "content": v1Schema{"application/json": v1Schema{"schema": schema}}}
+	}
+	operation["parameters"], operation["x-error-codes"] = params, codes
+	return operation
+}
+
+var v1ResourceFields = map[string]string{
+	"account":           "name:string system_id:string status:string created_at:timestamp plan:object limits:object",
+	"usage":             "limits:object sites:object domains:object databases:object mailboxes:object disk_bytes:object containers:object runtime_services:object cpu_cores:object memory_mb:object measured_at:timestamp",
+	"site":              "name:string path:string runtime:string runtime_version:string deployment_status:string created_at:timestamp updated_at:timestamp",
+	"site_status":       "deployment_status:string",
+	"domain":            "site_id:id hostname:string verification_status:string verification_token:string claim_expires_at:timestamp settings:object",
+	"domain_dns_status": "domain_id:id hostname:string dns_status:string",
+	"database":          "db_name:string engine:string size_limit_mb:integer status:string",
+	"database_user":     "username:string engine:string status:string remote_cidrs:string",
+	"database_grant":    "database_id:id user_id:id privilege:string status:string",
+	"cleanup_window":    "remaining_opens:integer",
+	"mail_domain":       "domain_name:string mailcow_active:boolean max_mailboxes:integer quota_mb:integer",
+	"mailbox":           "mailcow_domain_id:id local_part:string display_name:string quota_mb:integer active:boolean",
+	"mailbox_usage":     "bytes:integer",
+	"forwarding_rule":   "source:string destination:string enabled:boolean",
+	"job":               "created_at:timestamp updated_at:timestamp started_at:timestamp finished_at:timestamp",
+	"backup_run":        "type:string status:string created_at:timestamp started_at:timestamp finished_at:timestamp",
+	"audit_log":         "action:string target:string result:string actor_id:id created_at:timestamp",
+}
+
+func v1OpenAPI(routes []v1Route) v1Schema {
+	paths := v1Schema{}
+	for _, route := range routes {
+		path := strings.TrimSuffix(route.path, "{$}")
+		methods, ok := paths[path].(v1Schema)
+		if !ok {
+			methods = v1Schema{}
+			paths[path] = methods
+		}
+		methods[strings.ToLower(route.method)] = v1Operation(route)
+	}
+	for _, endpoint := range v1DiscoveryEndpoints {
+		if !strings.HasPrefix(endpoint.path, v1Base+"/") {
+			continue
+		}
+		paths[strings.TrimPrefix(endpoint.path, v1Base)] = v1Schema{"get": v1Schema{
+			"description": endpoint.description, "security": []any{},
+			"responses": v1Schema{"200": v1Schema{"description": endpoint.description, "content": v1Schema{
+				endpoint.contentType: v1Schema{"schema": v1FieldSchema(endpoint.schemaType)},
+			}}},
+		}}
+	}
+	errorSchema := v1Schema{"type": "object", "required": []string{"error", "request_id"}, "properties": v1Schema{
+		"request_id": v1StringSchema(), "error": v1Schema{"type": "object", "required": []string{"code", "message", "hint", "param", "retryable"},
+			"properties": v1Schema{"code": v1Schema{"type": "string", "enum": v1ErrorNames()}, "message": v1StringSchema(), "hint": v1StringSchema(),
+				"param": v1Schema{"type": []string{"string", "null"}}, "retryable": v1FieldSchema("boolean"), "docs_url": v1StringSchema(),
+				"required_scope": v1StringSchema(), "retry_after_seconds": v1FieldSchema("integer"),
+				"limit": v1Schema{"type": []string{"integer", "null"}}, "current": v1Schema{"type": []string{"integer", "null"}}}},
+	}}
+	jobSchema := v1Schema{"type": "object", "required": []string{"id", "object", "status", "links", "done"}, "properties": v1Schema{
+		"id": v1FieldSchema("id"), "object": v1Schema{"const": "job"}, "status": v1Schema{"type": "string", "enum": []string{"pending", "running", "succeeded", "failed", "canceled"}},
+		"links": v1Schema{"type": "object", "additionalProperties": v1StringSchema()}, "done": v1FieldSchema("boolean"), "summary": v1StringSchema(), "wait_limited": v1FieldSchema("boolean"),
+	}}
+	return v1Schema{"openapi": "3.1.0", "info": v1Schema{"title": "HostKit customer API", "version": "1.0.0",
+		"description": "Bearer-key customer API. Every protected operation requires the named scope. See /llms.txt for recipes."},
+		"servers": []v1Schema{{"url": v1Base}}, "security": []v1Schema{{"bearerKey": []string{}}}, "paths": paths,
+		"components": v1Schema{"securitySchemes": v1Schema{"bearerKey": v1Schema{"type": "http", "scheme": "bearer", "bearerFormat": "hk_live"}},
+			"schemas": v1Schema{"ErrorEnvelope": errorSchema, "Job": jobSchema}}}
+}
+
+func v1ErrorNames() []string {
+	codes := make([]string, 0, len(v1Errors))
+	for code := range v1Errors {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	return codes
+}
+
+func v1ErrorCatalogue(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	var out strings.Builder
+	out.WriteString("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>HostKit API errors</title><main><h1>HostKit API errors</h1>")
+	for _, code := range v1ErrorNames() {
+		desc := v1Errors[code]
+		out.WriteString("<section id=\"" + code + "\"><h2>" + code + "</h2><p>" + html.EscapeString(desc.Message) + " " + html.EscapeString(desc.Hint) + "</p></section>")
+	}
+	out.WriteString("</main></html>")
+	_, _ = io.WriteString(w, out.String())
+}
+
+func v1LLMs(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	_, _ = io.WriteString(w, `# HostKit customer API
+
+Use the panel HTTPS origin with /api/v1/. Read [OpenAPI](/api/v1/openapi.json).
+Send Authorization: Bearer hk_live_… using a customer API key. Omit cookies.
+IDs are JSON strings. Timestamps use RFC 3339. Read data and request_id.
+Lists accept limit (50 by default, up to 200) and the previous next_cursor.
+Read [error codes](/api/v1/errors). Follow the error hint and Retry-After when present.
+
+For mutations, send a unique Idempotency-Key and reuse it for identical retries for 24h.
+Secrets omitted from replay are marked secret_redacted. Use confirm=true for destructive actions.
+Use dry_run=true on site, site-domain, database and mailbox creation to check capacity and validation.
+A queued operation returns 202 with data.job. Poll its self or wait link with read scope.
+Add wait=30s to a mutation to wait inline for the job. Check done and status. Maximum wait is 60s.
+
+| Scope | Operations |
+| --- | --- |
+| read | Account, usage, resource lists and status, audit, jobs |
+| sites:write | Sites, runtimes, domain claims and routing |
+| deploy | Deploy, start and stop |
+| databases:write | Databases, users, grants, cleanup |
+| mail:write | Mail domains, mailboxes, forwarding |
+| dns:write | Mail DNS check and publish |
+| backups:write | Run and restore backups |
+| billing:read | Subscription and plan |
+
+Paths below are relative to /api/v1.
+
+- Static site: POST /sites with {"name":"docs","runtime":"static"}. Upload files through the existing SFTP workflow, add and verify a hostname, then POST /sites/{id}/deploy and wait for the job.
+- Domain: POST /sites/{site}/domains with {"hostname":"docs.example.com"}. Publish verification_token as TXT at _hostkit-challenge.docs.example.com, POST /domains/{id}/check and inspect GET /domains/{id}/dns-status.
+- Database: POST /databases with name and engine. POST /database-users with name, matching engine and password. After both jobs succeed, POST /database-grants with database_id, user_id and the least privilege needed.
+- Mailbox: Provision a verified hostname via POST /mail-domains and check DNS via POST /mail-domains/{id}/dns. POST /mailboxes with mailcow_domain_id, local_part and password.
+- Backups: POST /backups/runs and wait. GET /backups/assets and /backups/snapshots?target=local. POST /backups/restores with kind, resource_id, target, snapshot, explicit mode and confirm=true. Check the job before retrying.
+`)
+}

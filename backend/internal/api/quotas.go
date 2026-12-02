@@ -10,9 +10,32 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
 
+type quotaViolation struct {
+	mailRequestError
+	limit, current int64
+}
+
+func (e quotaViolation) Unwrap() error { return e.mailRequestError }
+
+func withQuota(status int, message string, limit, current int64) error {
+	return quotaViolation{mailRequestError{status, message}, limit, current}
+}
+
+func writeV1QuotaViolation(w http.ResponseWriter, err error) bool {
+	var quota quotaViolation
+	if _, isV1 := w.(*v1Response); !isV1 || !errors.As(err, &quota) {
+		return false
+	}
+	writeJSON(w, quota.code, map[string]any{"code": "quota_exceeded", "limit": quota.limit, "current": quota.current})
+	return true
+}
+
 func writeQuotaError(w http.ResponseWriter, err error, fallback string) bool {
 	if err == nil {
 		return false
+	}
+	if writeV1QuotaViolation(w, err) {
+		return true
 	}
 	var requestError mailRequestError
 	if errors.As(err, &requestError) {
@@ -67,7 +90,7 @@ func (s *Server) checkAliasLimit(ctx context.Context, candidate repository.Email
 		}
 	}
 	if len(sources) > limit {
-		return mailRequestError{http.StatusForbidden, "mail alias limit reached"}
+		return withQuota(http.StatusForbidden, "mail alias limit reached", int64(limit), int64(len(sources)-1))
 	}
 	return nil
 }

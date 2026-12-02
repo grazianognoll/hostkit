@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"math"
 	"time"
 )
 
@@ -13,6 +14,7 @@ type BackupRepository interface {
 	Password(context.Context, int64) (string, error)
 	SavePassword(context.Context, int64, string) error
 	Recent(context.Context, int64, int) ([]BackupRun, error)
+	RecentBefore(context.Context, int64, int64, int) ([]BackupRun, error)
 	LastSuccessful(context.Context, int64) (time.Time, error)
 	LastRequested(context.Context, int64) (time.Time, error)
 	Active(context.Context, int64) (bool, error)
@@ -43,8 +45,12 @@ func (r SQLBackups) SavePassword(ctx context.Context, tenantID int64, envelope s
 }
 
 func (r SQLBackups) Recent(ctx context.Context, tenantID int64, limit int) ([]BackupRun, error) {
+	return r.RecentBefore(ctx, tenantID, math.MaxInt64, limit)
+}
+
+func (r SQLBackups) RecentBefore(ctx context.Context, tenantID, before int64, limit int) ([]BackupRun, error) {
 	rows, err := DatabaseConn(ctx, r.DB).QueryContext(ctx, `SELECT id,type,status,created_at,started_at,finished_at,error
-		FROM jobs WHERE tenant_id=$1 AND type IN ('backup_run','backup_restore') ORDER BY id DESC LIMIT $2`, tenantID, limit)
+		FROM jobs WHERE tenant_id=$1 AND type IN ('backup_run','backup_restore') AND id < $2 ORDER BY id DESC LIMIT $3`, tenantID, before, limit)
 	if err != nil {
 		return nil, err
 	}
