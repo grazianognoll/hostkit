@@ -12,6 +12,9 @@ hostkit_create_agent_account() {
 CREATE USER 'hostkit_agent'@'$source' IDENTIFIED BY '$password' REQUIRE SSL;
 GRANT CREATE USER, PROCESS, CONNECTION_ADMIN ON *.* TO 'hostkit_agent'@'$source';
 GRANT SELECT (User, Host, Db, Insert_priv, Update_priv, Create_priv, Alter_priv, References_priv, Index_priv, Create_tmp_table_priv, Lock_tables_priv, Create_view_priv, Show_view_priv, Create_routine_priv, Alter_routine_priv, Execute_priv, Event_priv, Trigger_priv) ON mysql.db TO 'hostkit_agent'@'$source';
+GRANT SELECT (Db) ON mysql.tables_priv TO 'hostkit_agent'@'$source';
+GRANT SELECT (Db) ON mysql.columns_priv TO 'hostkit_agent'@'$source';
+GRANT SELECT (Db) ON mysql.procs_priv TO 'hostkit_agent'@'$source';
 GRANT SELECT (User, Host, account_locked) ON mysql.user TO 'hostkit_agent'@'$source';
 GRANT ALL PRIVILEGES ON \`t%\`.* TO 'hostkit_agent'@'$source' WITH GRANT OPTION;
 SQL

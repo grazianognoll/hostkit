@@ -180,6 +180,7 @@ type ManagedDatabaseRepository interface {
 }
 
 type ManagedDatabaseUserRepository interface {
+	ClearCredentialReset(context.Context, int64, int64) error
 	SetRemoteCIDRs(context.Context, int64, string) error
 	TenantIDByName(context.Context, string) (int64, error)
 	Create(context.Context, ManagedDatabaseUser) (ManagedDatabaseUser, error)
@@ -245,6 +246,7 @@ type MailcowDomainRepository interface {
 }
 
 type MailcowMailboxRepository interface {
+	SetCredentialReset(ctx context.Context, tenantID, mailboxID int64, required bool) error
 	ConfirmProvisioned(ctx context.Context, tenantID, domainID, mailboxID int64) error
 	ConfirmedLocalParts(ctx context.Context, tenantID, domainID int64) ([]string, error)
 	Create(context.Context, MailcowMailbox) (MailcowMailbox, error)

@@ -12,11 +12,15 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/emanuele/hostkit/backend/internal/dnsprovider"
 	"github.com/miekg/dns"
 	"go.yaml.in/yaml/v2"
 )
 
 type Plan struct {
+	RestoreTLS          bool              `json:"restore_tls,omitempty"`
+	RestoreMail         bool              `json:"restore_mail,omitempty"`
+	RestoreMySQL        bool              `json:"restore_mysql,omitempty"`
 	SourcePlan          string            `json:"source_plan,omitempty"`
 	DatabaseMapping     map[string]string `json:"database_mapping,omitempty"`
 	DatabaseUserMapping map[string]string `json:"database_user_mapping,omitempty"`
@@ -59,8 +63,9 @@ type Forwarder struct {
 }
 
 type Zone struct {
-	Name    string   `json:"name"`
-	Records []string `json:"records,omitempty"`
+	Name          string               `json:"name"`
+	Records       []string             `json:"records,omitempty"`
+	ManualRecords []dnsprovider.Record `json:"manual_records,omitempty"`
 }
 
 var (
@@ -95,11 +100,12 @@ type inventory struct {
 	files       map[string][]byte
 	seen        []string
 	appHints    map[string]bool
+	maildirs    map[string]bool
 	bytes       int64
 }
 
 func Inspect(ctx context.Context, input io.Reader, limits Limits) (Plan, error) {
-	inv := inventory{tree: make(map[string]bool), files: make(map[string][]byte), appHints: make(map[string]bool)}
+	inv := inventory{tree: make(map[string]bool), files: make(map[string][]byte), appHints: make(map[string]bool), maildirs: make(map[string]bool)}
 	if err := readArchive(ctx, input, limits, inv.visit); err != nil {
 		return Plan{}, err
 	}
@@ -154,8 +160,14 @@ func (inv *inventory) visit(name string, h *tar.Header, body io.Reader) error {
 	inventoryPath := specific || len(parts) == 1 ||
 		(len(parts) == 2 && first == "mysql") ||
 		(h.Typeflag == tar.TypeReg && (slices.Contains([]string{"psql", "sslcerts", "sslkeys", "apache_tls"}, first) ||
-			strings.HasPrefix(name, "homedir/ssl/"))) ||
-		(len(parts) == 5 && first == "homedir" && parts[1] == "mail" && parts[4] == "cur")
+			strings.HasPrefix(name, "homedir/ssl/")))
+	if addr := maildirAddress(parts); addr != "" {
+		if len(inv.maildirs) < 10000 {
+			inv.maildirs[addr] = true
+		} else if !inv.maildirs[addr] {
+			warn(&inv.plan, "Maildir inventory was truncated.")
+		}
+	}
 	if inventoryPath {
 		if len(inv.seen) >= 20000 {
 			return ErrLimit
@@ -297,14 +309,10 @@ func (inv *inventory) build() (Plan, error) {
 	for item := range inv.appHints {
 		p.Unsupported = append(p.Unsupported, item)
 	}
-	if len(p.Mailboxes) > 0 || len(p.Forwarders) > 0 {
-		p.Unsupported = append(p.Unsupported, "Automated mailbox, Maildir and forwarder migration")
-	}
 	if len(p.Certificates) > 0 {
-		p.Unsupported = append(p.Unsupported, "Automatic installation of archived TLS certificates")
+		p.Unsupported = append(p.Unsupported, "Archived TLS layouts without a hostname-named certificate and key")
 	}
 	if len(p.Databases) > 0 {
-		p.Unsupported = append(p.Unsupported, "Automated MySQL dump and account restore")
 		warn(p, "Update application connection strings after remapping database names and users.")
 	}
 	slices.Sort(p.Unsupported)
@@ -492,6 +500,9 @@ func address(local, domain string) string {
 func (inv *inventory) services(files []string) {
 	p := &inv.plan
 	mailboxes := make(map[string]Mailbox)
+	for addr := range inv.maildirs {
+		mailboxes[addr] = Mailbox{Address: addr, Maildir: true}
+	}
 	for _, name := range inv.seen {
 		part := strings.Split(name, "/")
 		if len(part) == 2 && part[0] == "mysql" && strings.HasSuffix(part[1], ".sql") {
@@ -502,11 +513,7 @@ func (inv *inventory) services(files []string) {
 				warn(p, "A MySQL dump has an invalid database name.")
 			}
 		}
-		if len(part) == 5 && part[0] == "homedir" && part[1] == "mail" && part[4] == "cur" {
-			if addr := address(part[3], part[2]); addr != "" {
-				mailboxes[addr] = Mailbox{Address: addr, Maildir: true}
-			}
-		}
+
 	}
 	slices.Sort(p.Databases)
 	p.Databases = slices.Compact(p.Databases)
@@ -645,6 +652,9 @@ func (inv *inventory) zone(name string, data []byte) {
 		}
 		if record := rr.String(); len(record) <= 4096 {
 			zone.Records = append(zone.Records, record)
+			if manual, ok := manualZoneRecord(rr); ok {
+				zone.ManualRecords = append(zone.ManualRecords, manual)
+			}
 			inv.zoneRecords++
 		} else {
 			warn(p, "An oversized DNS record was omitted.")
@@ -656,6 +666,34 @@ func (inv *inventory) zone(name string, data []byte) {
 	if len(p.Zones) < 200 {
 		p.Zones = append(p.Zones, zone)
 	}
+}
+
+func manualZoneRecord(rr dns.RR) (dnsprovider.Record, bool) {
+	header := rr.Header()
+	record := dnsprovider.Record{
+		Type: dns.TypeToString[header.Rrtype],
+		Name: strings.ToLower(strings.TrimSuffix(header.Name, ".")),
+		TTL:  header.Ttl,
+	}
+	if header.Class != dns.ClassINET {
+		return record, false
+	}
+	switch rr := rr.(type) {
+	case *dns.A:
+		record.Content = rr.A.String()
+	case *dns.AAAA:
+		record.Content = rr.AAAA.String()
+	case *dns.CNAME:
+		record.Content = dnsprovider.CanonicalContent(record.Type, rr.Target)
+	case *dns.MX:
+		record.Content = dnsprovider.CanonicalContent(record.Type, rr.Mx)
+		record.Priority = rr.Preference
+	case *dns.TXT:
+		record.Content = strings.Join(rr.Txt, "")
+	default:
+		return record, false
+	}
+	return record, true
 }
 
 func (inv *inventory) artifacts() {

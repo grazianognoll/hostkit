@@ -12,6 +12,7 @@ type Record struct {
 	Type     string `json:"type"`
 	Name     string `json:"name"`
 	Content  string `json:"content"`
+	TTL      uint32 `json:"ttl,omitempty"`
 	Priority uint16 `json:"priority,omitempty"`
 	Comment  string `json:"comment,omitempty"`
 	Proxied  bool   `json:"proxied,omitempty"`

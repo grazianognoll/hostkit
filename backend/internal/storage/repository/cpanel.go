@@ -8,16 +8,17 @@ import (
 )
 
 type CPanelImport struct {
-	JobStatus  JobStatus       `json:"job_status,omitempty"`
-	UserID     *int64          `json:"user_id,omitempty"`
-	Checkpoint int             `json:"checkpoint"`
-	Websites   string          `json:"-"`
-	ID         string          `json:"id"`
-	TenantID   *int64          `json:"tenant_id,omitempty"`
-	JobID      *int64          `json:"job_id,omitempty"`
-	Plan       json.RawMessage `json:"plan,omitempty"`
-	Status     string          `json:"status"`
-	CreatedAt  time.Time       `json:"created_at"`
+	RestoreReport json.RawMessage `json:"restore_report,omitempty"`
+	JobStatus     JobStatus       `json:"job_status,omitempty"`
+	UserID        *int64          `json:"user_id,omitempty"`
+	Checkpoint    int             `json:"checkpoint"`
+	Websites      string          `json:"-"`
+	ID            string          `json:"id"`
+	TenantID      *int64          `json:"tenant_id,omitempty"`
+	JobID         *int64          `json:"job_id,omitempty"`
+	Plan          json.RawMessage `json:"plan,omitempty"`
+	Status        string          `json:"status"`
+	CreatedAt     time.Time       `json:"created_at"`
 }
 
 type CPanelImports interface {
@@ -29,6 +30,7 @@ type CPanelImports interface {
 	Reserve(context.Context, string, int64) error
 	Queue(context.Context, string, int64, int64, int64, string, string) error
 	Advance(context.Context, string, Job, int) error
+	SetRestoreReport(context.Context, string, string) error
 	HostnameExists(context.Context, string) (bool, error)
 }
 
@@ -42,10 +44,11 @@ func (r SQLCPanelImports) Create(ctx context.Context, item CPanelImport, actorID
 
 func (r SQLCPanelImports) ByID(ctx context.Context, id string) (CPanelImport, error) {
 	var item CPanelImport
-	var plan string
-	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, "SELECT id,tenant_id,user_id,job_id,plan,status,created_at,checkpoint,websites FROM cpanel_imports WHERE id=$1", id).
-		Scan(&item.ID, &item.TenantID, &item.UserID, &item.JobID, &plan, &item.Status, &item.CreatedAt, &item.Checkpoint, &item.Websites)
+	var plan, report string
+	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, "SELECT id,tenant_id,user_id,job_id,plan,status,created_at,checkpoint,websites,restore_report FROM cpanel_imports WHERE id=$1", id).
+		Scan(&item.ID, &item.TenantID, &item.UserID, &item.JobID, &plan, &item.Status, &item.CreatedAt, &item.Checkpoint, &item.Websites, &report)
 	item.Plan = json.RawMessage(plan)
+	item.RestoreReport = json.RawMessage(report)
 	return item, err
 }
 
@@ -109,4 +112,9 @@ func (r SQLCPanelImports) Advance(ctx context.Context, id string, job Job, check
 func (r SQLCPanelImports) Lock(ctx context.Context, id string) error {
 	return DatabaseConn(ctx, r.DB).QueryRowContext(ctx,
 		"UPDATE cpanel_imports SET status=status WHERE id=$1 RETURNING id", id).Scan(&id)
+}
+
+func (r SQLCPanelImports) SetRestoreReport(ctx context.Context, id, report string) error {
+	return DatabaseConn(ctx, r.DB).QueryRowContext(ctx,
+		"UPDATE cpanel_imports SET restore_report=$2 WHERE id=$1 RETURNING id", id, report).Scan(&id)
 }

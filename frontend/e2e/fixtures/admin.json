@@ -288,6 +288,23 @@
     ]
   },
   "GET /api/admin/cpanel-imports": {
-    "items": []
+    "items": [
+      {
+        "id": "import-ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "created_at": "2026-01-02T03:04:05Z",
+        "status": "planned"
+      }
+    ]
+  },
+  "GET /api/admin/cpanel-imports/import-ABCDEFGHIJKLMNOPQRSTUVWXYZ": {
+    "id": "import-ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "status": "planned",
+    "plan": {
+      "tenant_suggestion": "cPanel example",
+      "databases": ["example_wp"],
+      "database_users": ["example_wp"],
+      "mailboxes": [{"address": "info@example.org", "maildir": true}],
+      "certificates": ["sslcerts/example.org.crt", "sslkeys/example.org.key"]
+    }
   }
 }

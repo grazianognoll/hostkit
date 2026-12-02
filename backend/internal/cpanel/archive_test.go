@@ -35,7 +35,7 @@ func TestInspectCPanelVariants(t *testing.T) {
 					plan.Domains[1].Kind != "primary" || plan.Domains[1].Version != "8.2" || plan.Domains[2].Docroot != "public_html" {
 					t.Fatalf("invalid domain inventory: %+v", plan.Domains)
 				}
-				if !slices.Equal(plan.Databases, []string{"example_wp"}) || !slices.Equal(plan.DatabaseUsers, []string{"example_wp"}) || plan.DatabaseUserSchemes["example_wp"] != "mysql_native_password" ||
+				if !slices.Equal(plan.Databases, []string{"example_wp"}) || !slices.Equal(plan.DatabaseUsers, []string{"example_reset", "example_wp"}) || plan.DatabaseUserSchemes["example_wp"] != "mysql_native_password" ||
 					!slices.Equal(plan.Mailboxes, []Mailbox{{"info@example.org", "SHA512-CRYPT", true}}) ||
 					!slices.Equal(plan.Forwarders, []Forwarder{{"sales@example.org", "info@example.org"}}) {
 					t.Fatalf("invalid DB or mail inventory: %+v", plan)

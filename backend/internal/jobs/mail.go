@@ -40,6 +40,9 @@ func (w *Worker) confirmMailOperation(ctx context.Context, tenantID int64, paylo
 		return w.store.Drift().ClearCredentialReset(ctx, tenantID, "mail", "mailbox:"+input.Mailbox, false)
 	case "mailcow_edit_mailbox":
 		if input.Password != "" {
+			if err := w.store.MailcowMailboxes().SetCredentialReset(ctx, tenantID, input.MailboxID, false); err != nil {
+				return err
+			}
 			return w.store.Drift().ClearCredentialReset(ctx, tenantID, "mail", "mailbox:"+input.Mailbox, false)
 		}
 	case "mailcow_delete_mailbox":

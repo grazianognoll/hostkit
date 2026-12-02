@@ -19,6 +19,9 @@ export default function CPanelImportsPage() {
   const [parts, setParts] = useState([]);
   const [operation, setOperation] = useState(null);
   const [planID, setPlanID] = useState("");
+  const [restoreMySQL, setRestoreMySQL] = useState(false);
+  const [restoreMail, setRestoreMail] = useState(false);
+  const [restoreTLS, setRestoreTLS] = useState(false);
   const detail = useApi(selection ? `${endpoint}/${selection}` : null, { interval: 5000 });
   const upload = useMutation(endpoint);
   const pull = useMutation(`${endpoint}/pull`);
@@ -51,13 +54,23 @@ export default function CPanelImportsPage() {
 
   async function apply(event) {
     event.preventDefault();
-    const body = operation === "confirm" ? { confirm_web_only: true, plan_id: Number(planID) || 0 } : {};
+    const body = {};
+    if (operation === "confirm") {
+      body.plan_id = Number(planID) || 0;
+      if (restoreMySQL) body.confirm_restore_mysql = true;
+      if (restoreMail) body.confirm_restore_mail = true;
+      if (restoreTLS) body.confirm_restore_tls = true;
+      if (!restoreMySQL && !restoreMail && !restoreTLS) body.confirm_web_only = true;
+    }
     try {
       await change.mutate(body);
       detail.refresh();
       imports.refresh();
       setOperation(null);
       setPlanID("");
+      setRestoreMySQL(false);
+      setRestoreMail(false);
+      setRestoreTLS(false);
     } catch {}
   }
 
@@ -94,13 +107,14 @@ export default function CPanelImportsPage() {
       {selection && <AdminSection title="Import plan">
         <Resource resource={detail}>{(item) => <>
           <PlanInventory plan={item.plan} />
+          <Inventory title="Restore follow-up" items={item.restore_report} />
           {item.job_id && <div className="admin-stack">
             <div><StatusPill status={item.job_status} /> {item.checkpoint} of {item.steps} steps complete</div>
             <div role="status">{item.job_detail}</div>
             <div><AdminLink href="/admin/jobs">Open jobs</AdminLink></div>
           </div>}
           <div className="admin-actions">
-            {item.status === "planned" && <Button disabled={Boolean(item.plan?.conflicts?.length)} onClick={() => setOperation("confirm")}>Import draft websites</Button>}
+            {item.status === "planned" && <Button disabled={Boolean(item.plan?.conflicts?.length)} onClick={() => { setRestoreMySQL(false); setRestoreMail(false); setRestoreTLS(false); setOperation("confirm"); }}>Import draft websites</Button>}
             {(item.status === "planned" || item.job_status === "pending") &&
               <Button variant="secondary" onClick={() => setOperation("cancel")}>Cancel import</Button>}
             {item.status === "queued" && item.job_status === "dead" &&
@@ -112,7 +126,14 @@ export default function CPanelImportsPage() {
         onClose={() => { if (!change.loading) setOperation(null); }}>
         <form onSubmit={apply} className="admin-stack">
           {operation === "confirm" && <>
-            <p>HostKit will create a tenant and copy the website files into draft sites. Databases, mail, DNS changes and archived certificates require separate migration.</p>
+            <p>HostKit will create a tenant and copy the website files into draft sites. Review DNS before cutover. HostKit can issue TLS certificates through ACME after DNS points to it.</p>
+            {Boolean(detail.data?.plan?.databases?.length || detail.data?.plan?.database_users?.length) &&
+              <label><input type="checkbox" checked={restoreMySQL} onChange={(event) => setRestoreMySQL(event.target.checked)} /> Restore archived MySQL databases and users</label>}
+            {Boolean(detail.data?.plan?.mailboxes?.length || detail.data?.plan?.forwarders?.length) &&
+              <label><input type="checkbox" checked={restoreMail} onChange={(event) => setRestoreMail(event.target.checked)} /> Restore archived mailboxes, messages and forwarders</label>}
+            {restoreMail && <p>Mail provisioning enables local delivery before public DNS cutover.</p>}
+            {Boolean(detail.data?.plan?.certificates?.length) &&
+              <label><input type="checkbox" checked={restoreTLS} onChange={(event) => setRestoreTLS(event.target.checked)} /> Use a compatible archived TLS certificate when the hostname is verified</label>}
             <label htmlFor="cpanel-plan">HostKit service plan ID (optional)</label>
             <Input id="cpanel-plan" type="number" min="1" step="1" value={planID} onChange={(event) => setPlanID(event.target.value)} />
           </>}
@@ -147,7 +168,9 @@ function PlanInventory({ plan }) {
     <Inventory title="Certificate and key locations" items={plan.certificates} />
     {plan.zones?.map((zone) => <details key={zone.name}>
       <summary>DNS records for {zone.name}</summary>
-      <Inventory title="Records" items={zone.records} />
+      {zone.manual_records?.length > 0 && <Table columns={["Name", "Type", "TTL", "Priority", "Value"]}
+        rows={zone.manual_records.map((record) => [record.name, record.type, record.ttl ?? 0, record.type === "MX" ? record.priority ?? 0 : "", record.content])} />}
+      <Inventory title="Original zone records" items={zone.records} />
     </details>)}
   </div>;
 }

@@ -46,36 +46,43 @@ func (e *Executor) copyCPanelWeb(ctx context.Context, tenant string, payload jso
 			return "", errCPanelWeb
 		}
 	}
+	tree, sourceUID, err := openCPanelDelivery(tenant, input.ID, strconv.FormatInt(input.Site, 10), input.UID)
+	if err != nil {
+		return "", err
+	}
+	defer tree.Close()
+	if err := e.installCPanelWeb(ctx, tree, input, sourceUID); err != nil {
+		return "", err
+	}
+	return "cPanel website files copied", nil
+}
+
+func openCPanelDelivery(tenant, id, subtree string, tenantUID int64) (*os.Root, uint32, error) {
 	spoolPath := os.Getenv("HOSTKIT_CPANEL_DELIVERY_ROOT")
 	spoolUID, err := strconv.ParseUint(backupEnv("HOSTKIT_CPANEL_DELIVERY_UID", "65532"), 10, 32)
-	if err != nil || spoolUID == uint64(input.UID) || !filepath.IsAbs(spoolPath) || filepath.Clean(spoolPath) != spoolPath {
-		return "", errCPanelWeb
+	if err != nil || spoolUID == uint64(tenantUID) || !filepath.IsAbs(spoolPath) || filepath.Clean(spoolPath) != spoolPath {
+		return nil, 0, errCPanelWeb
 	}
 	if real, err := filepath.EvalSymlinks(spoolPath); err != nil || real != spoolPath {
-		return "", errCPanelWeb
+		return nil, 0, errCPanelWeb
 	}
 	spool, err := os.OpenRoot(spoolPath)
 	if err != nil {
-		return "", errCPanelWeb
+		return nil, 0, errCPanelWeb
 	}
 	defer spool.Close()
-	site := strconv.FormatInt(input.Site, 10)
-	source := filepath.Join(tenant, input.ID, site)
-	for _, pwd := range []string{".", tenant, filepath.Join(tenant, input.ID), source} {
+	source := filepath.Join(tenant, id, subtree)
+	for _, pwd := range []string{".", tenant, filepath.Join(tenant, id), source} {
 		entry, err := spool.Lstat(pwd)
 		if err != nil || !entry.IsDir() || !cpanelOwner(entry, uint32(spoolUID), 0700) {
-			return "", errCPanelWeb
+			return nil, 0, errCPanelWeb
 		}
 	}
 	tree, err := spool.OpenRoot(source)
 	if err != nil {
-		return "", errCPanelWeb
+		return nil, 0, errCPanelWeb
 	}
-	defer tree.Close()
-	if err := e.installCPanelWeb(ctx, tree, input, uint32(spoolUID)); err != nil {
-		return "", err
-	}
-	return "cPanel website files copied", nil
+	return tree, uint32(spoolUID), nil
 }
 
 func cpanelOwner(info os.FileInfo, uid uint32, mode os.FileMode) bool {

@@ -1700,6 +1700,7 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 	);
 	CREATE TABLE mailcow_mailboxes (
  provision_confirmed INTEGER NOT NULL DEFAULT FALSE,
+		credentials_reset_required BOOLEAN NOT NULL DEFAULT FALSE,
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		tenant_id INTEGER NOT NULL,
 		mailcow_domain_id INTEGER NOT NULL,

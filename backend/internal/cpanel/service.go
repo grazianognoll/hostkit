@@ -60,6 +60,12 @@ func AddConflicts(ctx context.Context, store repository.CPanelImports, plan *Pla
 			return err
 		}
 	}
+	for _, rule := range plan.Forwarders {
+		_, domain, _ := strings.Cut(rule.Source, "@")
+		if err := checkHostname(ctx, store, plan, names, domain); err != nil {
+			return err
+		}
+	}
 	for _, group := range []struct {
 		names []string
 		max   int
@@ -112,5 +118,5 @@ func DatabaseSuffix(account, name string, maxLength int) string {
 
 func mailboxSuffix(address string) string {
 	local, domain, _ := strings.Cut(address, "@")
-	return local[:min(len(local), 46)] + "@" + domain
+	return strings.TrimSuffix(local[:min(len(local), 46)], ".") + "@" + domain
 }

@@ -206,8 +206,8 @@ func TestScopeJobChecksTenantResources(t *testing.T) {
   max_aliases INTEGER, quota_mb INTEGER, created_at DATETIME, updated_at DATETIME, dns_provider TEXT DEFAULT 'manual', dns_token TEXT DEFAULT '', ownership_override BOOLEAN DEFAULT FALSE
  );
  CREATE TABLE mailcow_managed_aliases (domain_id INTEGER, source TEXT, mailcow_id INTEGER);
- CREATE TABLE mailcow_mailboxes (id INTEGER, tenant_id INTEGER, mailcow_domain_id INTEGER, local_part TEXT, display_name TEXT, quota_mb INTEGER, active BOOLEAN, created_at DATETIME, updated_at DATETIME, provision_confirmed BOOLEAN);
- INSERT INTO mailcow_mailboxes VALUES (1,1,1,'a','',10,TRUE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,TRUE);
+ CREATE TABLE mailcow_mailboxes (id INTEGER, tenant_id INTEGER, mailcow_domain_id INTEGER, local_part TEXT, display_name TEXT, quota_mb INTEGER, active BOOLEAN, created_at DATETIME, updated_at DATETIME, provision_confirmed BOOLEAN, credentials_reset_required BOOLEAN NOT NULL DEFAULT FALSE);
+ INSERT INTO mailcow_mailboxes VALUES (1,1,1,'a','',10,TRUE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,TRUE,FALSE);
  INSERT INTO mailcow_domains (id, tenant_id, domain_name, mailcow_active, max_mailboxes, max_aliases, quota_mb, created_at, updated_at) VALUES (1, 1, 'example.test', true, 10, 10, 100, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
  (2, 2, 'other.test', true, 10, 10, 100, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
  CREATE TABLE managed_databases (id INTEGER PRIMARY KEY, tenant_id INTEGER, db_name TEXT, engine TEXT DEFAULT 'mysql', size_limit_mb INTEGER DEFAULT 256, status TEXT DEFAULT 'active', usage_bytes INTEGER DEFAULT 0, quota_block_limit_mb INTEGER NOT NULL DEFAULT 0, last_job_id INTEGER DEFAULT 0, last_error TEXT DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP);

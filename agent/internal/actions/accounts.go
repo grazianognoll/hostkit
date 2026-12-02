@@ -211,6 +211,9 @@ func (e *Executor) deleteLinuxUser(payload json.RawMessage) (string, error) {
 	if err := json.Unmarshal(payload, &a); err != nil {
 		return "", err
 	}
+	if err := removeTenantCertificates(a.Tenant); err != nil {
+		return "", err
+	}
 	home, err := filepath.Abs(filepath.Join(e.clientsRoot, a.Tenant))
 	if err != nil {
 		return "", err

@@ -500,12 +500,12 @@ func (r *mailcowMailboxRepo) Update(ctx context.Context, m repository.MailcowMai
 }
 func (r *mailcowMailboxRepo) ByID(ctx context.Context, id int64) (repository.MailcowMailbox, error) {
 	var m repository.MailcowMailbox
-	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `SELECT id,tenant_id,mailcow_domain_id,local_part,display_name,quota_mb,active,created_at,updated_at FROM mailcow_mailboxes WHERE id=$1`, id)
-	err := row.Scan(&m.ID, &m.TenantID, &m.MailcowDomainID, &m.LocalPart, &m.DisplayName, &m.QuotaMB, &m.Active, &m.CreatedAt, &m.UpdatedAt)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `SELECT id,tenant_id,mailcow_domain_id,local_part,display_name,quota_mb,active,credentials_reset_required,created_at,updated_at FROM mailcow_mailboxes WHERE id=$1`, id)
+	err := row.Scan(&m.ID, &m.TenantID, &m.MailcowDomainID, &m.LocalPart, &m.DisplayName, &m.QuotaMB, &m.Active, &m.CredentialsResetRequired, &m.CreatedAt, &m.UpdatedAt)
 	return m, err
 }
 func (r *mailcowMailboxRepo) ListByDomainID(ctx context.Context, did int64) ([]repository.MailcowMailbox, error) {
-	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,tenant_id,mailcow_domain_id,local_part,display_name,quota_mb,active,created_at,updated_at FROM mailcow_mailboxes WHERE mailcow_domain_id=$1 ORDER BY local_part`, did)
+	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,tenant_id,mailcow_domain_id,local_part,display_name,quota_mb,active,credentials_reset_required,created_at,updated_at FROM mailcow_mailboxes WHERE mailcow_domain_id=$1 ORDER BY local_part`, did)
 	if err != nil {
 		return nil, err
 	}
@@ -513,7 +513,7 @@ func (r *mailcowMailboxRepo) ListByDomainID(ctx context.Context, did int64) ([]r
 	var out []repository.MailcowMailbox
 	for rows.Next() {
 		var m repository.MailcowMailbox
-		if err := rows.Scan(&m.ID, &m.TenantID, &m.MailcowDomainID, &m.LocalPart, &m.DisplayName, &m.QuotaMB, &m.Active, &m.CreatedAt, &m.UpdatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.TenantID, &m.MailcowDomainID, &m.LocalPart, &m.DisplayName, &m.QuotaMB, &m.Active, &m.CredentialsResetRequired, &m.CreatedAt, &m.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -527,7 +527,7 @@ func (r *mailcowMailboxRepo) CountByTenantID(ctx context.Context, tenantID int64
 }
 
 func (r *mailcowMailboxRepo) ListByTenantID(ctx context.Context, tid int64) ([]repository.MailcowMailbox, error) {
-	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,tenant_id,mailcow_domain_id,local_part,display_name,quota_mb,active,created_at,updated_at FROM mailcow_mailboxes WHERE tenant_id=$1 ORDER BY local_part`, tid)
+	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,tenant_id,mailcow_domain_id,local_part,display_name,quota_mb,active,credentials_reset_required,created_at,updated_at FROM mailcow_mailboxes WHERE tenant_id=$1 ORDER BY local_part`, tid)
 	if err != nil {
 		return nil, err
 	}
@@ -535,13 +535,19 @@ func (r *mailcowMailboxRepo) ListByTenantID(ctx context.Context, tid int64) ([]r
 	var out []repository.MailcowMailbox
 	for rows.Next() {
 		var m repository.MailcowMailbox
-		if err := rows.Scan(&m.ID, &m.TenantID, &m.MailcowDomainID, &m.LocalPart, &m.DisplayName, &m.QuotaMB, &m.Active, &m.CreatedAt, &m.UpdatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.TenantID, &m.MailcowDomainID, &m.LocalPart, &m.DisplayName, &m.QuotaMB, &m.Active, &m.CredentialsResetRequired, &m.CreatedAt, &m.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
 	}
 	return out, rows.Err()
 }
+func (r *mailcowMailboxRepo) SetCredentialReset(ctx context.Context, tenantID, mailboxID int64, required bool) error {
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx,
+		"UPDATE mailcow_mailboxes SET credentials_reset_required=$1 WHERE tenant_id=$2 AND id=$3", required, tenantID, mailboxID)
+	return err
+}
+
 func (r *mailcowMailboxRepo) DeleteByID(ctx context.Context, id int64) error {
 	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `DELETE FROM mailcow_mailboxes WHERE id=$1`, id)
 	return err
@@ -658,8 +664,8 @@ func (r *managedDatabaseRepo) DeleteByID(ctx context.Context, id int64) error {
 // --- ManagedDatabaseUser ---
 func (r *managedDatabaseUserRepo) Create(ctx context.Context, u repository.ManagedDatabaseUser) (repository.ManagedDatabaseUser, error) {
 	var out repository.ManagedDatabaseUser
-	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `INSERT INTO managed_database_users (tenant_id,username,status,engine,remote_cidrs) VALUES ($1,$2,$3,COALESCE(NULLIF($4, ''), 'mysql'),$5) RETURNING id,tenant_id,username,status,engine,remote_cidrs,last_job_id,last_error,created_at,updated_at`, u.TenantID, u.Username, u.Status, u.Engine, u.RemoteCIDRs)
-	err := row.Scan(&out.ID, &out.TenantID, &out.Username, &out.Status, &out.Engine, &out.RemoteCIDRs, &out.LastJobID, &out.LastError, &out.CreatedAt, &out.UpdatedAt)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `INSERT INTO managed_database_users (tenant_id,username,status,engine,remote_cidrs,credentials_reset_required) VALUES ($1,$2,$3,COALESCE(NULLIF($4, ''), 'mysql'),$5,$6) RETURNING id,tenant_id,username,status,engine,remote_cidrs,credentials_reset_required,last_job_id,last_error,created_at,updated_at`, u.TenantID, u.Username, u.Status, u.Engine, u.RemoteCIDRs, u.CredentialsResetRequired)
+	err := row.Scan(&out.ID, &out.TenantID, &out.Username, &out.Status, &out.Engine, &out.RemoteCIDRs, &out.CredentialsResetRequired, &out.LastJobID, &out.LastError, &out.CreatedAt, &out.UpdatedAt)
 	return out, err
 }
 func (r *managedDatabaseUserRepo) TenantIDByName(ctx context.Context, name string) (int64, error) {
@@ -670,12 +676,12 @@ func (r *managedDatabaseUserRepo) TenantIDByName(ctx context.Context, name strin
 
 func (r *managedDatabaseUserRepo) ByID(ctx context.Context, id int64) (repository.ManagedDatabaseUser, error) {
 	var u repository.ManagedDatabaseUser
-	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `SELECT id,tenant_id,username,status,engine,remote_cidrs,last_job_id,last_error,created_at,updated_at FROM managed_database_users WHERE id=$1`, id)
-	err := row.Scan(&u.ID, &u.TenantID, &u.Username, &u.Status, &u.Engine, &u.RemoteCIDRs, &u.LastJobID, &u.LastError, &u.CreatedAt, &u.UpdatedAt)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `SELECT id,tenant_id,username,status,engine,remote_cidrs,credentials_reset_required,last_job_id,last_error,created_at,updated_at FROM managed_database_users WHERE id=$1`, id)
+	err := row.Scan(&u.ID, &u.TenantID, &u.Username, &u.Status, &u.Engine, &u.RemoteCIDRs, &u.CredentialsResetRequired, &u.LastJobID, &u.LastError, &u.CreatedAt, &u.UpdatedAt)
 	return u, err
 }
 func (r *managedDatabaseUserRepo) ListByTenantID(ctx context.Context, tid int64) ([]repository.ManagedDatabaseUser, error) {
-	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,tenant_id,username,status,engine,remote_cidrs,last_job_id,last_error,created_at,updated_at FROM managed_database_users WHERE tenant_id=$1 ORDER BY username`, tid)
+	rows, err := repository.DatabaseConn(ctx, r.db).QueryContext(ctx, `SELECT id,tenant_id,username,status,engine,remote_cidrs,credentials_reset_required,last_job_id,last_error,created_at,updated_at FROM managed_database_users WHERE tenant_id=$1 ORDER BY username`, tid)
 	if err != nil {
 		return nil, err
 	}
@@ -683,7 +689,7 @@ func (r *managedDatabaseUserRepo) ListByTenantID(ctx context.Context, tid int64)
 	var out []repository.ManagedDatabaseUser
 	for rows.Next() {
 		var u repository.ManagedDatabaseUser
-		if err := rows.Scan(&u.ID, &u.TenantID, &u.Username, &u.Status, &u.Engine, &u.RemoteCIDRs, &u.LastJobID, &u.LastError, &u.CreatedAt, &u.UpdatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.TenantID, &u.Username, &u.Status, &u.Engine, &u.RemoteCIDRs, &u.CredentialsResetRequired, &u.LastJobID, &u.LastError, &u.CreatedAt, &u.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -692,6 +698,12 @@ func (r *managedDatabaseUserRepo) ListByTenantID(ctx context.Context, tid int64)
 }
 func (r *managedDatabaseUserRepo) DeleteByID(ctx context.Context, id int64) error {
 	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `DELETE FROM managed_database_users WHERE id=$1`, id)
+	return err
+}
+
+func (r *managedDatabaseUserRepo) ClearCredentialReset(ctx context.Context, tenantID, id int64) error {
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx,
+		"UPDATE managed_database_users SET credentials_reset_required=FALSE WHERE tenant_id=$1 AND id=$2", tenantID, id)
 	return err
 }
 
