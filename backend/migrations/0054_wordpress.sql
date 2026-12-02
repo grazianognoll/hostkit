@@ -11,6 +11,6 @@ CREATE TABLE wordpress_installs (
     status TEXT NOT NULL CHECK (status IN ('installing', 'installed')),
     phase INTEGER NOT NULL DEFAULT 0,
     encrypted_result TEXT NOT NULL DEFAULT '',
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
