@@ -5,7 +5,7 @@ import { Button, IconButton } from "./button";
 import { Field } from "./field";
 import { Input } from "./input";
 
-export function Dialog({ open, onClose, title, children, className = "" }) {
+export function Dialog({ open, onClose, title, children, className = "", closeDisabled = false }) {
   const ref = useRef(null);
   const titleId = useId();
   useEffect(() => {
@@ -36,10 +36,10 @@ export function Dialog({ open, onClose, title, children, className = "" }) {
         first.focus();
       }
     }}
-    onCancel={(event) => { event.preventDefault(); onClose(); }}
-    onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    onCancel={(event) => { event.preventDefault(); if (!closeDisabled) onClose(); }}
+    onClick={(event) => { if (event.target === event.currentTarget && !closeDisabled) onClose(); }}>
     <div className="ui-dialog__inner">
-      <header><h2 id={titleId}>{title}</h2><IconButton icon="close" label="Close dialog" onClick={onClose} /></header>
+      <header><h2 id={titleId}>{title}</h2><IconButton icon="close" label="Close dialog" disabled={closeDisabled} onClick={onClose} /></header>
       {children}
     </div>
   </dialog>;

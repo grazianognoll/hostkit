@@ -26,6 +26,7 @@ import (
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
 	"github.com/emanuele/hostkit/backend/internal/alerting"
+	"github.com/emanuele/hostkit/backend/internal/apikeys"
 	"github.com/emanuele/hostkit/backend/internal/auth"
 	"github.com/emanuele/hostkit/backend/internal/billing"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
@@ -45,6 +46,7 @@ const (
 )
 
 type Config struct {
+	APIKeys                 apikeys.Config
 	PostgresCleanupMaxOpens int
 	PostgresCleanupPeriod   time.Duration
 	Stripe                  *billing.Stripe
@@ -69,17 +71,21 @@ type Config struct {
 }
 
 type Server struct {
-	cleanupWorker   *jobs.Worker
-	trustedProxies  []netip.Prefix
-	store           repository.Store
-	cfg             Config
-	dbPinger        DBPinger
-	domainDNS       domainDNS
-	apiLimiter      *auth.APIRateLimiter
-	mailHealth      atomic.Pointer[mailHealth]
-	readiness       readinessConfig
-	operations      *operationsMonitor
-	monitorDiskPath string
+	keyLimiter       *auth.APIRateLimiter
+	keyRejectedAudit *auth.APIRateLimiter
+	keyStepUp        *auth.APIRateLimiter
+	keyStepUpIP      *auth.APIRateLimiter
+	cleanupWorker    *jobs.Worker
+	trustedProxies   []netip.Prefix
+	store            repository.Store
+	cfg              Config
+	dbPinger         DBPinger
+	domainDNS        domainDNS
+	apiLimiter       *auth.APIRateLimiter
+	mailHealth       atomic.Pointer[mailHealth]
+	readiness        readinessConfig
+	operations       *operationsMonitor
+	monitorDiskPath  string
 
 	limiter            *auth.LoginLimiter
 	ipLimiter          *auth.LoginLimiter
@@ -101,6 +107,7 @@ type pendingPasskeyLogin struct {
 }
 
 type Principal struct {
+	APIKey  *repository.APIKey
 	User    repository.User
 	Session repository.Session
 }
@@ -139,6 +146,12 @@ func (u webAuthnUser) WebAuthnIcon() string {
 }
 
 func NewServer(store repository.Store, cfg Config) *Server {
+	if cfg.APIKeys.MaxRate == 0 {
+		cfg.APIKeys.MaxRate = apikeys.DefaultRate
+	}
+	if cfg.APIKeys.MaxActive == 0 {
+		cfg.APIKeys.MaxActive = 20
+	}
 	switch os.Getenv("AUTH_REQUIRE_ADMIN_MFA") {
 	case "0", "false":
 		cfg.DisableAdminMFA = true
@@ -187,6 +200,10 @@ func NewServer(store repository.Store, cfg Config) *Server {
 		cfg.PostgresCleanupPeriod = 24 * time.Hour
 	}
 	return &Server{
+		keyLimiter:             auth.NewAPIRateLimiter(60, 1),
+		keyRejectedAudit:       auth.NewAPIRateLimiter(1, 1.0/60),
+		keyStepUp:              auth.NewAPIRateLimiter(5, 1.0/60),
+		keyStepUpIP:            auth.NewAPIRateLimiter(20, 1.0/60),
 		cleanupWorker:          jobs.NewWorker(store, cfg.AgentClient, slog.Default(), cfg.JobSecrets),
 		store:                  store,
 		trustedProxies:         parseTrustedProxies(cfg.TrustedProxyCIDRs),
@@ -201,109 +218,135 @@ func NewServer(store repository.Store, cfg Config) *Server {
 	}
 }
 
-func (s *Server) Handler() http.Handler {
-	mux := &routeMux{ServeMux: http.NewServeMux(), patterns: make(map[string]struct{})}
-	mux.HandleFunc("GET /healthz", s.handleHealth)
-	mux.HandleFunc("GET /readyz", s.handleReadiness)
-	mux.Handle("/api/admin/health", s.withBrowserOrigin(s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminHealth), repository.RoleAdmin)), http.MethodGet))
-	mux.Handle("/api/auth/login", s.withAuthBrowserOrigin(http.HandlerFunc(s.handleLogin)))
-	mux.Handle("/api/auth/login/passkey/finish", s.withAuthBrowserOrigin(http.HandlerFunc(s.handlePasskeyLoginFinish)))
-	mux.Handle("/api/auth/logout", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleLogout)))))
-	mux.Handle("/api/me", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMe), repository.RoleAdmin, repository.RoleClient)))
-	mux.Handle("/api/me/password", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMePassword), repository.RoleAdmin, repository.RoleClient))))
-	mux.Handle("/api/me/sftp/password", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSFTPPassword), repository.RoleClient))))
-	mux.Handle("/api/me/sftp/password-auth-toggle", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSFTPPasswordToggle), repository.RoleClient))))
-	mux.Handle("/api/me/ssh-keys", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSSHKeys), repository.RoleClient))))
-	mux.Handle("/api/me/ssh-keys/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSSHKeyByID), repository.RoleClient))))
-	mux.Handle("/api/me/jobs/", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeSiteJob), repository.RoleClient)))
-	mux.Handle("/api/me/sites", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSites), repository.RoleClient))))
-	mux.Handle("/api/me/sites/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSiteSubpath), repository.RoleClient))))
-	mux.Handle("/api/me/domains/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDomain), repository.RoleClient))))
-	mux.Handle("/api/me/email-forwarding-rules", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeEmailForwardingRules), repository.RoleClient))))
-	mux.Handle("/api/me/audit-logs", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeAuditLogs), repository.RoleClient)))
-	mux.Handle("/api/me/profile", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeProfile), repository.RoleAdmin, repository.RoleClient)))
-	mux.Handle("/api/auth/mfa/passkeys", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyList))))
-	mux.Handle("/api/auth/mfa/passkeys/", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyDelete))))
-	mux.Handle("/api/me/sites/deploy", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDeploySites), repository.RoleClient))))
-	mux.Handle("/api/admin/domains/verification", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminDomainVerification), repository.RoleAdmin))))
-	mux.Handle("/api/admin/ping", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminPing), repository.RoleAdmin)))
-	mux.Handle("/api/admin/jobs", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminJobs), repository.RoleAdmin))))
-	mux.Handle("/api/admin/jobs/", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminJobByID), repository.RoleAdmin))), http.MethodGet, http.MethodPost))
+func (s *Server) routes() *routeMux {
+	mux := &routeMux{ServeMux: http.NewServeMux(), patterns: make(map[string]struct{}), policies: make(map[string]keyPolicy)}
+	register := mux.Handle
+	registerFunc := mux.HandleFunc
+	registerFunc("GET /healthz", s.handleHealth, sessionOnly)
+	registerFunc("GET /readyz", s.handleReadiness, sessionOnly)
+	register("/api/admin/health", s.withBrowserOrigin(s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminHealth), repository.RoleAdmin)), http.MethodGet), keyMethods(GET, apikeys.AdminRead))
+	register("/api/auth/login", s.withAuthBrowserOrigin(http.HandlerFunc(s.handleLogin)), sessionOnly)
+	register("/api/auth/login/passkey/finish", s.withAuthBrowserOrigin(http.HandlerFunc(s.handlePasskeyLoginFinish)), sessionOnly)
+	register("/api/auth/logout", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleLogout)))), sessionOnly)
+	register("/api/me", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMe), repository.RoleAdmin, repository.RoleClient)), sessionOnly)
+	register("/api/me/password", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMePassword), repository.RoleAdmin, repository.RoleClient))), sessionOnly)
+	register("/api/me/sftp/password", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSFTPPassword), repository.RoleClient))), sessionOnly)
+	register("/api/me/sftp/password-auth-toggle", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSFTPPasswordToggle), repository.RoleClient))), sessionOnly)
+	register("/api/me/ssh-keys", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSSHKeys), repository.RoleClient))), sessionOnly)
+	register("/api/me/ssh-keys/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSSHKeyByID), repository.RoleClient))), sessionOnly)
+	register("/api/me/jobs/", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeSiteJob), repository.RoleClient)), jobKeyPolicy)
+	register("/api/me/sites", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSites), repository.RoleClient))), keyMethods(GET, apikeys.Read, POST, apikeys.SitesWrite))
+	register("/api/me/sites/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSiteSubpath), repository.RoleClient))), siteKeyPolicy)
+	register("/api/me/domains/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDomain), repository.RoleClient))), domainKeyPolicy)
+	register("/api/me/email-forwarding-rules", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeEmailForwardingRules), repository.RoleClient))), keyMethods(GET, apikeys.Read, POST, apikeys.MailWrite, PATCH, apikeys.MailWrite, DELETE, apikeys.MailWrite))
+	register("/api/me/audit-logs", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeAuditLogs), repository.RoleClient)), keyMethods(GET, apikeys.Read))
+	register("/api/me/profile", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeProfile), repository.RoleAdmin, repository.RoleClient)), sessionOnly)
+	register("/api/auth/mfa/passkeys", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyList))), sessionOnly)
+	register("/api/auth/mfa/passkeys/", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyDelete))), sessionOnly)
+	register("/api/me/sites/deploy", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDeploySites), repository.RoleClient))), keyMethods(POST, apikeys.Deploy))
+	register("/api/admin/domains/verification", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminDomainVerification), repository.RoleAdmin))), sessionOnly)
+	register("/api/admin/ping", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminPing), repository.RoleAdmin)), sessionOnly)
+	register("/api/admin/jobs", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminJobs), repository.RoleAdmin))), keyMethods(GET, apikeys.AdminRead))
+	register("/api/admin/jobs/", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminJobByID), repository.RoleAdmin))), http.MethodGet, http.MethodPost), sessionOnly)
 	admin := func(handler http.HandlerFunc) http.Handler {
 		return s.withAuth(s.withCSRF(s.requireRoles(handler, repository.RoleAdmin)))
 	}
-	mux.Handle("/api/admin/plans", admin(s.handlePlans))
-	mux.Handle("/api/admin/plans/{plan}", admin(s.handlePlans))
-	mux.Handle("/api/admin/plans/{plan}/stripe-sync", s.withBrowserOrigin(admin(s.handleStripePlanSync), http.MethodPost))
-	mux.Handle("GET /api/admin/billing/subscriptions", s.withBrowserOrigin(admin(s.handleAdminStripeBilling), http.MethodGet))
+	register("/api/admin/plans", admin(s.handlePlans), keyMethods(GET, apikeys.AdminRead))
+	register("/api/admin/plans/{plan}", admin(s.handlePlans), sessionOnly)
+	register("/api/admin/plans/{plan}/stripe-sync", s.withBrowserOrigin(admin(s.handleStripePlanSync), http.MethodPost), sessionOnly)
+	register("GET /api/admin/billing/subscriptions", s.withBrowserOrigin(admin(s.handleAdminStripeBilling), http.MethodGet), sessionOnly)
 	clientBilling := s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleClientBilling), repository.RoleClient))), http.MethodGet, http.MethodPost)
-	mux.Handle("/api/me/billing", clientBilling)
-	mux.Handle("/api/me/billing/checkout", clientBilling)
-	mux.Handle("/api/me/billing/portal", clientBilling)
-	mux.HandleFunc("POST /api/billing/stripe/webhook", s.handleStripeWebhook)
-	mux.Handle("/api/admin/tenants/{tenant}", s.withBrowserOrigin(admin(s.handleTenantDetail), http.MethodGet))
-	mux.Handle("/api/admin/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet))
-	mux.Handle("/api/admin/tenants/{tenant}/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet, http.MethodPost))
-	mux.Handle("/api/admin/tenants/{tenant}/plan", admin(s.handleTenantPlan))
-	mux.Handle("/api/admin/tenants/{tenant}/billing/usage", admin(s.handleBillingUsage))
-	for pattern, handler := range map[string]http.HandlerFunc{
-		"GET /api/admin/cpanel-imports":                   s.handleCPanelImports,
-		"POST /api/admin/cpanel-imports":                  s.handleCPanelUpload,
-		"GET /api/admin/cpanel-imports/{import}":          s.handleCPanelImport,
-		"POST /api/admin/cpanel-imports/{import}/cancel":  s.handleCPanelCancel,
-		"POST /api/admin/cpanel-imports/{import}/confirm": s.handleCPanelConfirm,
-		"POST /api/admin/cpanel-imports/pull":             s.handleCPanelPull,
-		"POST /api/admin/cpanel-imports/{import}/resume":  s.handleCPanelResume,
-	} {
-		mux.Handle(pattern, s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(handler, repository.RoleAdmin))), http.MethodGet, http.MethodPost))
+	register("/api/me/billing", clientBilling, keyMethods(GET, apikeys.BillingRead))
+	register("/api/me/billing/checkout", clientBilling, sessionOnly)
+	register("/api/me/billing/portal", clientBilling, sessionOnly)
+	registerFunc("POST /api/billing/stripe/webhook", s.handleStripeWebhook, sessionOnly)
+	register("/api/admin/tenants/{tenant}", s.withBrowserOrigin(admin(s.handleTenantDetail), http.MethodGet), sessionOnly)
+	register("/api/admin/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet), sessionOnly)
+	register("/api/admin/tenants/{tenant}/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet, http.MethodPost), sessionOnly)
+	register("/api/admin/tenants/{tenant}/plan", admin(s.handleTenantPlan), sessionOnly)
+	register("/api/admin/tenants/{tenant}/billing/usage", admin(s.handleBillingUsage), sessionOnly)
+	cpanelAdmin := func(handler http.HandlerFunc) http.Handler {
+		return s.withBrowserOrigin(admin(handler), http.MethodGet, http.MethodPost)
 	}
-	for _, path := range []string{"/api/admin/cpanel-imports", "/api/admin/cpanel-imports/pull", "/api/admin/cpanel-imports/{import}",
-		"/api/admin/cpanel-imports/{import}/confirm", "/api/admin/cpanel-imports/{import}/cancel", "/api/admin/cpanel-imports/{import}/resume"} {
-		mux.Handle("OPTIONS "+path, s.withBrowserOrigin(http.HandlerFunc(http.NotFound), http.MethodGet, http.MethodPost))
-	}
-	mux.Handle("/api/admin/tenants", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenants), repository.RoleAdmin))))
-	mux.Handle("/api/admin/tenants/{tenant}/reconcile", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminReconcile), repository.RoleAdmin))), http.MethodGet, http.MethodPost))
-	mux.Handle("/api/admin/tenants/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantFeatures), repository.RoleAdmin))))
-	mux.Handle("/api/admin/impersonation/start", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminImpersonationStart), repository.RoleAdmin))))
-	mux.Handle("/api/admin/impersonation/stop", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminImpersonationStop), repository.RoleAdmin, repository.RoleClient))))
-	mux.Handle("/api/admin/audit-logs", s.withBrowserOrigin(s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminAuditLogs), repository.RoleAdmin)), http.MethodGet))
-	mux.Handle("/api/admin/password-reset", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminPasswordReset), repository.RoleAdmin))))
-	mux.Handle("/api/admin/tenants/status", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantStatus), repository.RoleAdmin))))
-	mux.HandleFunc("/api/auth/reset-password", s.handleResetPassword)
-	mux.Handle("/api/auth/mfa/recovery-codes", s.withAuth(s.withCSRF(http.HandlerFunc(s.handleRecoveryCodes))))
-	mux.Handle("/api/admin/mailcow/status", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminMailcowStatus), repository.RoleAdmin)))
-	mux.Handle("/api/me/webhooks", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeWebhooks), repository.RoleClient))))
-	mux.Handle("/api/me/resource-usage", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeResourceUsage), repository.RoleClient)))
-	mux.Handle("/api/admin/backups", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleBackups), repository.RoleAdmin))))
-	mux.Handle("/api/me/backups", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleBackups), repository.RoleClient))))
-	mux.Handle("/api/me/security-score", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeSecurityScore), repository.RoleAdmin, repository.RoleClient)))
-	mux.Handle("/api/admin/security-report", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminSecurityReport), repository.RoleAdmin)))
-	mux.Handle("/api/admin/dashboard", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminDashboard), repository.RoleAdmin)))
-	mux.Handle("/api/admin/agents", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminAgents), repository.RoleAdmin))))
-	mux.Handle("/api/admin/agents/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminAgentByID), repository.RoleAdmin))))
-	mux.Handle("/api/admin/tenants/assign-agent", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantAssignAgent), repository.RoleAdmin))))
-	mux.Handle("/api/me/container-limits", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeContainerLimits), repository.RoleClient))))
-	mux.Handle("/api/me/access-stats", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeAccessStats), repository.RoleClient))))
-	mux.Handle("/api/me/databases", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabases), repository.RoleClient))), http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch))
+	register("/api/admin/cpanel-imports", cpanelAdmin(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			s.handleCPanelImports(w, r)
+		case http.MethodPost:
+			s.handleCPanelUpload(w, r)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}), sessionOnly)
+	register("/api/admin/cpanel-imports/pull", cpanelAdmin(s.handleCPanelPull), sessionOnly)
+	register("/api/admin/cpanel-imports/{import}", cpanelAdmin(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		s.handleCPanelImport(w, r)
+	}), sessionOnly)
+	register("/api/admin/cpanel-imports/{import}/cancel", cpanelAdmin(s.handleCPanelCancel), sessionOnly)
+	register("/api/admin/cpanel-imports/{import}/confirm", cpanelAdmin(s.handleCPanelConfirm), sessionOnly)
+	register("/api/admin/cpanel-imports/{import}/resume", cpanelAdmin(s.handleCPanelResume), sessionOnly)
+	register("/api/admin/tenants", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenants), repository.RoleAdmin))), keyMethods(GET, apikeys.AdminRead))
+	register("/api/admin/tenants/{tenant}/reconcile", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminReconcile), repository.RoleAdmin))), http.MethodGet, http.MethodPost), sessionOnly)
+	register("/api/admin/tenants/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantFeatures), repository.RoleAdmin))), sessionOnly)
+	register("/api/admin/impersonation/start", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminImpersonationStart), repository.RoleAdmin))), sessionOnly)
+	register("/api/admin/impersonation/stop", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminImpersonationStop), repository.RoleAdmin, repository.RoleClient))), sessionOnly)
+	register("/api/admin/audit-logs", s.withBrowserOrigin(s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminAuditLogs), repository.RoleAdmin)), http.MethodGet), sessionOnly)
+	register("/api/admin/password-reset", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminPasswordReset), repository.RoleAdmin))), sessionOnly)
+	register("/api/admin/tenants/status", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantStatus), repository.RoleAdmin))), sessionOnly)
+	registerFunc("/api/auth/reset-password", s.handleResetPassword, sessionOnly)
+	register("/api/auth/mfa/recovery-codes", s.withAuth(s.withCSRF(http.HandlerFunc(s.handleRecoveryCodes))), sessionOnly)
+	register("/api/admin/mailcow/status", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminMailcowStatus), repository.RoleAdmin)), sessionOnly)
+	register("/api/me/webhooks", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeWebhooks), repository.RoleClient))), sessionOnly)
+	register("/api/me/resource-usage", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeResourceUsage), repository.RoleClient)), keyMethods(GET, apikeys.Read))
+	register("/api/admin/backups", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleBackups), repository.RoleAdmin))), sessionOnly)
+	register("/api/me/backups", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleBackups), repository.RoleClient))), keyMethods(GET, apikeys.Read, POST, apikeys.BackupsWrite))
+	register("/api/me/security-score", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeSecurityScore), repository.RoleAdmin, repository.RoleClient)), sessionOnly)
+	register("/api/admin/security-report", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminSecurityReport), repository.RoleAdmin)), sessionOnly)
+	register("/api/admin/dashboard", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminDashboard), repository.RoleAdmin)), sessionOnly)
+	register("/api/admin/agents", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminAgents), repository.RoleAdmin))), sessionOnly)
+	register("/api/admin/agents/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminAgentByID), repository.RoleAdmin))), sessionOnly)
+	register("/api/admin/tenants/assign-agent", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantAssignAgent), repository.RoleAdmin))), sessionOnly)
+	register("/api/me/container-limits", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeContainerLimits), repository.RoleClient))), sessionOnly)
+	register("/api/me/access-stats", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeAccessStats), repository.RoleClient))), sessionOnly)
+	register("/api/me/databases", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabases), repository.RoleClient))), http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch), keyMethods(GET, apikeys.Read, POST, apikeys.DatabasesWrite, DELETE, apikeys.DatabasesWrite, PATCH, apikeys.DatabasesWrite))
+
 	for path, role := range map[string]repository.Role{"/api/me/databases/cleanup": repository.RoleClient, "/api/admin/databases/cleanup": repository.RoleAdmin} {
-		mux.Handle(path, s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handlePostgresCleanup), role))), http.MethodGet, http.MethodPost, http.MethodDelete))
-		mux.Handle(path+"/operations", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handlePostgresCleanupOperation), role))), http.MethodPost))
+		register(path, s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handlePostgresCleanup), role))), http.MethodGet, http.MethodPost, http.MethodDelete), sessionOnly)
+		register(path+"/operations", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handlePostgresCleanupOperation), role))), http.MethodPost), sessionOnly)
 	}
-	mux.Handle("/api/me/database-users", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabaseUsers), repository.RoleClient))), http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch, http.MethodPut))
-	mux.Handle("/api/me/database-grants", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabaseGrants), repository.RoleClient))), http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch))
-	mux.Handle("/api/admin/mailcow/domains/override", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminMailDomainOverride), repository.RoleAdmin))))
-	mux.Handle("/api/admin/mailcow/domains", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminMailDomainForceDelete), repository.RoleAdmin))))
-	mux.Handle("/api/me/mailcow/dns", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMailDNS), repository.RoleClient))))
-	mux.Handle("/api/me/mailcow/usage", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMailUsage), repository.RoleClient)))
-	mux.HandleFunc("/healthz/mail", s.handleMailHealth)
-	mux.Handle("/api/me/mailcow/domains", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeMailcowDomains), repository.RoleClient))))
-	mux.Handle("/api/me/mailcow/mailboxes", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeMailcowMailboxes), repository.RoleClient))))
-	mux.Handle("/api/tenants/", s.withAuth(http.HandlerFunc(s.handleTenantProfile)))
-	mux.Handle("/api/auth/mfa/totp/enroll", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleTOTPEnroll)))))
-	mux.Handle("/api/auth/mfa/totp/verify", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleTOTPVerify)))))
-	mux.Handle("/api/auth/mfa/passkey/register/begin", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyRegisterBegin))))
-	mux.Handle("/api/auth/mfa/passkey/register/finish", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyRegisterFinish))))
-	handler := s.auditMutations(mux)
+	register("/api/me/database-users", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabaseUsers), repository.RoleClient))), http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch, http.MethodPut), keyMethods(GET, apikeys.Read, POST, apikeys.DatabasesWrite, DELETE, apikeys.DatabasesWrite, PATCH, apikeys.DatabasesWrite, PUT, apikeys.DatabasesWrite))
+	register("/api/me/database-grants", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabaseGrants), repository.RoleClient))), http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch), keyMethods(GET, apikeys.Read, POST, apikeys.DatabasesWrite, DELETE, apikeys.DatabasesWrite, PATCH, apikeys.DatabasesWrite))
+	register("/api/admin/mailcow/domains/override", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminMailDomainOverride), repository.RoleAdmin))), sessionOnly)
+	register("/api/admin/mailcow/domains", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminMailDomainForceDelete), repository.RoleAdmin))), sessionOnly)
+	register("/api/me/mailcow/dns", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMailDNS), repository.RoleClient))), keyMethods(POST, apikeys.DNSWrite))
+	register("/api/me/mailcow/usage", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMailUsage), repository.RoleClient)), keyMethods(GET, apikeys.Read))
+	registerFunc("/healthz/mail", s.handleMailHealth, sessionOnly)
+	register("/api/me/mailcow/domains", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeMailcowDomains), repository.RoleClient))), keyMethods(GET, apikeys.Read, POST, apikeys.MailWrite, PATCH, apikeys.MailWrite, DELETE, apikeys.MailWrite))
+	register("/api/me/mailcow/mailboxes", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeMailcowMailboxes), repository.RoleClient))), keyMethods(GET, apikeys.Read, POST, apikeys.MailWrite, PATCH, apikeys.MailWrite, DELETE, apikeys.MailWrite))
+	register("/api/tenants/", s.withAuth(http.HandlerFunc(s.handleTenantProfile)), sessionOnly)
+	register("/api/auth/mfa/totp/enroll", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleTOTPEnroll)))), sessionOnly)
+	register("/api/auth/mfa/totp/verify", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleTOTPVerify)))), sessionOnly)
+	register("/api/auth/mfa/passkey/register/begin", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyRegisterBegin))), sessionOnly)
+	register("/api/auth/mfa/passkey/register/finish", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyRegisterFinish))), sessionOnly)
+	keyManagement := func(handler http.HandlerFunc) http.Handler {
+		return s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(handler, repository.RoleAdmin, repository.RoleClient))), GET, POST, DELETE)
+	}
+	register("/api/me/api-keys", keyManagement(s.handleAPIKeys), sessionOnly)
+	register("/api/me/api-keys/{key}", keyManagement(s.handleRevokeAPIKey), sessionOnly)
+	register("/api/me/api-keys/revoke-all", keyManagement(s.handleRevokeAllAPIKeys), sessionOnly)
+	register("/api/admin/api-keys", s.withBrowserOrigin(admin(s.handleAPIKeys), GET), sessionOnly)
+	register("/api/admin/api-keys/{key}", s.withBrowserOrigin(admin(s.handleRevokeAPIKey), DELETE), sessionOnly)
+	register("/api/admin/tenants/{tenant}/api-keys/revoke-all", s.withBrowserOrigin(admin(s.handleRevokeAllAPIKeys), POST), sessionOnly)
+	return mux
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := s.routes()
+	handler := s.auditMutations(s.withAPIKey(mux))
 	if s.operations != nil {
 		handler = s.operations.instrument(mux, handler)
 	}
@@ -1670,7 +1713,7 @@ func (s *Server) handleMeAuditLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	var filtered []repository.AuditLog
 	for _, entry := range all {
-		if entry.ActorID == p.User.ID {
+		if entry.ActorID == p.User.ID && (p.APIKey == nil || (entry.TenantID != nil && p.User.TenantID != nil && *entry.TenantID == *p.User.TenantID)) {
 			filtered = append(filtered, entry)
 			if len(filtered) >= limit {
 				break
@@ -2957,6 +3000,10 @@ func (s *Server) withBrowserOrigin(next http.Handler, methods ...string) http.Ha
 
 func (s *Server) withAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if principalFromContext(r.Context()).APIKey != nil {
+			next.ServeHTTP(w, r)
+			return
+		}
 		cookie, err := r.Cookie(sessionCookieName)
 		if err != nil || cookie.Value == "" {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing session"})
@@ -3026,7 +3073,7 @@ func (s *Server) withCSRF(next http.Handler) http.Handler {
 		}
 		p := principalFromContext(r.Context())
 		token := r.Header.Get(csrfHeaderName)
-		if token == "" || token != p.Session.CSRFToken {
+		if p.APIKey == nil && (token == "" || token != p.Session.CSRFToken) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "csrf token missing or invalid"})
 			return
 		}
@@ -3084,6 +3131,16 @@ func (s *Server) audit(ctx context.Context, user *repository.User, action, targe
 	}
 	if info, ok := ctx.Value(requestAuditKey{}).(*requestAudit); ok {
 		entry.IP, entry.UserAgent, entry.RequestID = info.ip, info.agent, info.id
+		if info.apiKey != nil {
+			var fields map[string]json.RawMessage
+			_ = json.Unmarshal([]byte(entry.Metadata), &fields)
+			if fields == nil {
+				fields = make(map[string]json.RawMessage)
+			}
+			fields["via_api_key"], _ = json.Marshal(info.apiKey)
+			encoded, _ := json.Marshal(fields)
+			entry.Metadata = string(encoded)
+		}
 		if info.impersonator != 0 {
 			entry.ActorID, entry.ActorRole = info.impersonator, repository.RoleAdmin
 		}

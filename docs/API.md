@@ -3,7 +3,7 @@
 The production API uses the same HTTPS origin as the panel. The development API also listens on `http://localhost:8080`.
 
 Authenticated browser mutations require the `X-CSRF-Token` header from the login response.
-Session is managed via `hostkit_session` HttpOnly cookie.
+Browser sessions use the `hostkit_session` HttpOnly cookie. Integrations can send `Authorization: Bearer hk_live_…` on explicitly scoped routes. Send only one credential per request. See the [API key guide](API-KEYS.md) for the scope table, management endpoints, and limits.
 
 ---
 
@@ -225,7 +225,7 @@ End impersonation session. Clears cookie. Creates audit marker.
 
 ### GET /api/admin/audit-logs
 
-Get audit entries newest first. Filters are `tenant_id`, `actor_id`, exact `action`, RFC 3339 `since` and `until`, and exclusive `before_id`. `limit` defaults to 100 and allows up to 500. Mutating API responses include an `X-Request-ID` header for correlation with audit entries.
+Get audit entries newest first. Filters are `tenant_id`, `actor_id`, exact `action`, RFC 3339 `since` and `until`, and exclusive `before_id`. `limit` defaults to 100 and allows up to 500. Mutating and authenticated API key responses include an `X-Request-ID` header for correlation with audit entries. API key audit entries include `via_api_key` with the key ID and public prefix.
 
 ### GET /api/admin/mailcow/status
 Return the selected backend name, version and last mail checks from the default agent. The route name is shared by Mailcow and Docker Mailserver.

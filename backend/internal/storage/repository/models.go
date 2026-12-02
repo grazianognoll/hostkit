@@ -164,7 +164,13 @@ type Job struct {
 	UpdatedAt      time.Time
 }
 
+type AuditAPIKey struct {
+	ID     int64  `json:"id"`
+	Prefix string `json:"prefix"`
+}
+
 type AuditLog struct {
+	ViaAPIKey *AuditAPIKey `json:"via_api_key,omitempty"`
 	IP        string
 	UserAgent string
 	RequestID string

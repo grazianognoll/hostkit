@@ -134,3 +134,8 @@ p:last-child { margin-bottom: 0; }
 .ui-spinner { animation: rotate .8s linear infinite; flex: none; }
 @keyframes rotate { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ui-spinner { animation: none; } }
+
+.api-key-form { display: grid; gap: var(--space-4); }
+.api-key-scopes { display: grid; gap: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3); }
+.api-key-option { display: flex; gap: var(--space-2); align-items: flex-start; }
+.api-key-option .ui-hint { display: block; }

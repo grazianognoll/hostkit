@@ -16,6 +16,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
 	"github.com/emanuele/hostkit/backend/internal/alerting"
 	"github.com/emanuele/hostkit/backend/internal/api"
+	"github.com/emanuele/hostkit/backend/internal/apikeys"
 	"github.com/emanuele/hostkit/backend/internal/billing"
 	"github.com/emanuele/hostkit/backend/internal/dnsprovider"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
@@ -128,7 +129,13 @@ func main() {
 		slog.Error("BILLING_PROVIDER must be none or stripe")
 		os.Exit(1)
 	}
+	keyConfig, err := apikeys.ConfigFromEnv()
+	if err != nil {
+		slog.Error("API key configuration failed", "error", err)
+		os.Exit(1)
+	}
 	srv := api.NewServer(store, api.Config{
+		APIKeys:                 keyConfig,
 		PostgresCleanupMaxOpens: cleanupMaxOpens,
 		PostgresCleanupPeriod:   cleanupPeriod,
 		Stripe:                  stripeBilling,

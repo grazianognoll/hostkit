@@ -111,8 +111,8 @@ func TestMetricsBoundedAndAuthenticated(t *testing.T) {
 			t.Fatal("metrics exposed on public listener")
 		}
 	}
-	mux := &routeMux{ServeMux: http.NewServeMux(), patterns: make(map[string]struct{})}
-	mux.HandleFunc("/example/{id}/", func(http.ResponseWriter, *http.Request) {})
+	mux := &routeMux{ServeMux: http.NewServeMux(), patterns: make(map[string]struct{}), policies: make(map[string]keyPolicy)}
+	mux.HandleFunc("/example/{id}/", func(http.ResponseWriter, *http.Request) {}, sessionOnly)
 	s.operations.instrument(mux, mux).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodConnect, "/example/redirect-private-id", nil))
 	metrics := s.MetricsHandler("test-secret")
 	w := httptest.NewRecorder()

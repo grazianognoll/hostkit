@@ -19,6 +19,7 @@ type requestAudit struct {
 	user          *repository.User
 	tenant        *int64
 	impersonator  int64
+	apiKey        *repository.AuditAPIKey
 }
 
 type auditResponse struct {
@@ -44,14 +45,14 @@ func (w *auditResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (s *Server) auditMutations(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/api/") || r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+		if hasBearer(r) || !strings.HasPrefix(r.URL.Path, "/api/") || r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
 			next.ServeHTTP(w, r)
 			return
 		}
 		ip := s.clientIP(r)
 		userAgent := strings.ToValidUTF8(r.UserAgent()[:min(len(r.UserAgent()), 512)], "")
 		userAgent = strings.ReplaceAll(userAgent, "\x00", "")
-		info := &requestAudit{id: rand.Text(), ip: ip, agent: userAgent}
+		info := &requestAudit{id: newRequestID(), ip: ip, agent: userAgent}
 		w.Header().Set("X-Request-ID", info.id)
 		r = r.WithContext(context.WithValue(r.Context(), requestAuditKey{}, info))
 		out := &auditResponse{ResponseWriter: w}
@@ -66,23 +67,29 @@ func (s *Server) auditMutations(next http.Handler) http.Handler {
 			if status == 0 {
 				status = http.StatusOK
 			}
-			result := "success"
-			if status >= 400 {
-				result = "denied"
-			}
-			if status >= 500 {
-				result = "error"
-			}
 			target := r.Pattern
 			if target == "" {
 				target = "/api/"
 			}
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
 			defer cancel()
-			_ = s.audit(ctx, info.user, "http."+r.Method, target, result, fmt.Sprintf(`{"status":%d}`, status))
+			_ = s.audit(ctx, info.user, "http."+r.Method, target, auditResult(status), fmt.Sprintf(`{"status":%d}`, status))
 		}()
 		next.ServeHTTP(out, r)
 	})
+}
+
+func newRequestID() string { return rand.Text() }
+
+func auditResult(status int) string {
+	switch {
+	case status >= 500:
+		return "error"
+	case status >= 400:
+		return "denied"
+	default:
+		return "success"
+	}
 }
 
 func setAuditUser(ctx context.Context, user repository.User) {

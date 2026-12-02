@@ -16,7 +16,7 @@ const customer = [
   ["Billing", [["Billing", "/billing", "card"]]],
   ["Account", [
     ...account.slice(0, 2), ["Access (SFTP & SSH)", "/settings/access", "key"],
-    account[2], ["Activity", "/settings/audit", "activity"],
+    account[2], ["API keys", "/settings/api-keys", "key"], ["Activity", "/settings/audit", "activity"],
   ]],
 ];
 const admin = [
@@ -29,7 +29,7 @@ const admin = [
     ["Jobs", "/admin/jobs", "activity"], ["Health", "/admin/health", "activity"],
     ["Backups", "/admin/backups", "archive"], ["cPanel imports", "/admin/cpanel", "archive"], ["Agents", "/admin/agents", "database"],
   ]],
-  ["Platform", [["Features", "/admin/features", "grid"], ["Security", "/admin/security", "shield"]]],
+  ["Platform", [["Features", "/admin/features", "grid"], ["Security", "/admin/security", "shield"], ["API keys", "/admin/api-keys", "key"]]],
   ["Account", account],
 ];
 
