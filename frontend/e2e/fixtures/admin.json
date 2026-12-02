@@ -1,4 +1,5 @@
 {
+  "GET /api/admin/notifications": {"smtp_enabled":true,"deliveries":[{"id":"notification-1","created_at":1767355200,"recipient":"customer@example.test","template":"welcome","status":"sent","attempts":1,"error":""}]},
   "GET /api/admin/dashboard": {
     "tenants": {
       "total": 2,

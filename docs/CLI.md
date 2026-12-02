@@ -48,3 +48,12 @@ Human mode shows tables or log text. Pass `--json` for compact API envelopes on 
 | 6 | The job was still running when the wait ended |
 
 Use `hostkit --help` for flags. Enable completion with `source <(hostkit completion bash)` in Bash or `source <(hostkit completion zsh)` in Zsh. [Customer API](API-V1.md)
+
+## Notification preferences
+
+```sh
+hostkit notifications get
+hostkit notifications set --quota=false --certificate=true
+```
+
+Use a customer key with `read` for retrieval and `notifications:write` for updates. Supply at least one flag to `set`. [Customer notifications](NOTIFICATIONS.md)

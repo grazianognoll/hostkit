@@ -1,4 +1,8 @@
 {
+  "POST /api/auth/forgot-password": [202, {"status":"accepted"}],
+  "PATCH /api/me/notifications/preferences": [200, {}],
+  "POST /api/admin/notifications": [202, {"status":"accepted"}],
+  "PUT /api/admin/notifications/contact": [200, {"status":"saved"}],
   "POST /api/admin/cpanel-sources/migration/test": [200, {"items":[{"user":"example","domain":"example.org"}]}],
   "POST /api/admin/cpanel-sources/migration/pulls": [202, {"items":[]}],
   "POST /api/admin/cpanel-imports/import-BCDEFGHIJKLMNOPQRSTUVWXYZ2/dns/example.org": [200, {"wait_seconds":0}],

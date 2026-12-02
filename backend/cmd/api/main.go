@@ -21,6 +21,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/dnsprovider"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/mailconfig"
+	"github.com/emanuele/hostkit/backend/internal/notify"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage"
 	"github.com/emanuele/hostkit/backend/internal/storage/postgres"
@@ -134,7 +135,13 @@ func main() {
 		slog.Error("API key configuration failed", "error", err)
 		os.Exit(1)
 	}
+	notifications, err := notify.FromEnv(store, secrets)
+	if err != nil || (notifications.Enabled() && os.Getenv("HOSTKIT_SECRET_KEY") == "") {
+		slog.Error("notification setup failed; SMTP requires valid configuration and a persistent HOSTKIT_SECRET_KEY", "error", err)
+		os.Exit(1)
+	}
 	srv := api.NewServer(store, api.Config{
+		Notifications:           notifications,
 		APIKeys:                 keyConfig,
 		PostgresCleanupMaxOpens: cleanupMaxOpens,
 		PostgresCleanupPeriod:   cleanupPeriod,
@@ -211,8 +218,11 @@ func main() {
 		os.Exit(1)
 	}
 	worker.ConfigureRecreation(recreation, notifier)
+	worker.ConfigureNotifications(notifications)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go notifications.Run(ctx)
+	go srv.RunForgotPassword(ctx)
 	go srv.RunBillingUsage(ctx)
 	go srv.RunStripeBilling(ctx)
 	if billingWebhook != nil {

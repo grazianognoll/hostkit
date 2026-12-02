@@ -25,7 +25,7 @@ export async function mockApi(page, role) {
   const data = structuredClone({ ...customer, ...admin });
   const deletions = [];
   const keys = structuredClone(keyFixture.items);
-  const origin = "http://127.0.0.1:3111";
+  const origin = `http://127.0.0.1:${Number(process.env.HOSTKIT_E2E_PORT ?? 3111)}`;
   const cookie = { name: "hostkit_csrf", value: csrf, url: origin };
   if (role) await page.context().addCookies([cookie]);
 
@@ -65,7 +65,7 @@ export async function mockApi(page, role) {
       return send(200, { user: accounts[role].identity, csrf_token: csrf });
     }
 
-    const publicMutation = key === "POST /api/auth/reset-password";
+    const publicMutation = ["POST /api/auth/forgot-password", "POST /api/auth/reset-password"].includes(key);
     const loginFinish = key === "POST /api/auth/login/passkey/finish";
     const identityRequest = key === "GET /api/me" || key === "GET /api/me/profile";
     const dynamicRead = [
@@ -94,6 +94,18 @@ export async function mockApi(page, role) {
       return send(403, { error: "Invalid CSRF token" });
     }
 
+    if (key === "PATCH /api/me/notifications/preferences") {
+      const prefs = data["GET /api/me/notifications/preferences"];
+      Object.assign(prefs, request.postDataJSON());
+      return send(200, prefs);
+    }
+    if (key === "POST /api/admin/notifications") {
+      data["GET /api/admin/notifications"].deliveries.unshift({
+        id: "notification-test", recipient: request.postDataJSON().recipient,
+        created_at: 1767355200, template: "test", status: "pending", attempts: 0, error: "",
+      });
+      return send(...mutation);
+    }
     if (envMutation) {
       const entries = data["GET /api/me/sites/1/env"].entries;
       const input = method === "DELETE" ? {} : request.postDataJSON();

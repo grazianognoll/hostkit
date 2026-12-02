@@ -11,6 +11,7 @@
 - [x] Mailcow and Docker Mailserver lifecycle, managed aliases and manual or Cloudflare DNS.
 - [x] Control-plane follow-ups for tenant webhooks, credential revocation, impersonation, MFA rate limits, DNS ownership expiry and Mailcow deletion.
 - [x] Tenant restic backup, asset-level restore, history and retention, database staging and resumable mailbox import.
+- [x] Customer notification email, self-service account recovery, preferences and delivery history. [Configuration](docs/NOTIFICATIONS.md)
 - [x] Leased jobs, audit, tenant drift, Prometheus metrics, readiness and alerts.
 - [x] Plans, tenant overrides, usage summaries and signed billing webhook outbox.
 - [x] Admin plans, tenant details, billing usage and delivery retry.

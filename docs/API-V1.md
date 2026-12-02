@@ -126,3 +126,7 @@ hk -X POST -H 'Content-Type: application/json' \
 Use `PUT /sites/{id}/deploy-credential` with `sites:write` to store a write-only HTTPS token or generate/import an SSH deploy key. `GET /sites/{id}/deploy-credential` accepts `deploy` and returns the public key and configuration only. Credential deletion requires `sites:write`.
 
 With `deploy`, `GET /sites/{id}/deploy-webhook` returns webhook configuration, `PUT` enables or rotates the hook with a one-time secret, and `DELETE` disables it. The PUT rejects idempotency keys. The provider posts to the returned `/hooks/deploy/...` path on the HTTPS API origin and authenticates with the configured webhook secret. [Git deployment and webhook setup](DEPLOYS.md)
+
+## Customer notification preferences
+
+`GET /api/v1/notifications/preferences` requires `read`. `PATCH /api/v1/notifications/preferences` requires `notifications:write` and accepts at least one of `quota` and `certificate` as Boolean fields. The authenticated key owner determines whose preferences are used. [Customer notifications](NOTIFICATIONS.md)

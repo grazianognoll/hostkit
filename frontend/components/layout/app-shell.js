@@ -30,7 +30,7 @@ function PrimaryNav({ groups, path, onNavigate }) {
 export function SessionGate({ children }) {
   const path = usePathname();
   const session = useSession();
-  if (path === "/login" || path === "/auth/reset-password" || path.startsWith("/mfa/")) return children;
+  if (path === "/login" || path === "/auth/reset-password" || path === "/auth/forgot-password" || path.startsWith("/mfa/")) return children;
   const { loading, error, user, role, impersonating, refresh } = session;
   if (loading || error?.status === 401) return <div className="app-frame shell-loading">
     <aside className="app-sidebar"><Brand /><Skeleton label="Loading navigation" rows={7} /></aside>

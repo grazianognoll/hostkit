@@ -149,3 +149,7 @@ func (s *Store) Deployments() repository.DeploymentRepository {
 func (s *Store) CPanelSources() repository.CPanelSources {
 	return repository.SQLCPanelSources{DB: s.db}
 }
+
+func (s *Store) Notifications() repository.NotificationRepository {
+	return repository.SQLNotifications{DB: s.db}
+}

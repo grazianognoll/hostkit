@@ -30,6 +30,8 @@ func (s *Server) v1Routes() []v1Route {
 	return []v1Route{
 		{method: GET, path: "/{$}", scope: read, object: "api", description: "Discover the API contract and account routes.", handler: s.v1Index},
 		{method: GET, path: "/account", scope: keyIdentityScope, object: "account", description: "Read the authenticated tenant account and plan limits.", handler: s.v1Account},
+		{method: GET, path: "/notifications/preferences", scope: read, object: "notification_preferences", description: "Read your own optional email notification preferences.", handler: s.handleNotificationPreferences},
+		{method: PATCH, path: "/notifications/preferences", scope: apikeys.NotificationsWrite, object: "notification_preferences", description: "Update your own quota and certificate email preferences.", handler: s.handleNotificationPreferences, fields: "quota:boolean certificate:boolean"},
 		{method: GET, path: "/usage", scope: read, object: "usage", description: "Read usage, effective limits and remaining capacity.", handler: s.v1Usage},
 		{method: GET, path: "/billing", scope: apikeys.BillingRead, object: "billing", description: "Read subscription and plan information.", legacyPath: "/api/me/billing", handler: s.handleClientBilling},
 		{method: GET, path: "/sites", scope: read, object: "site", description: "List sites owned by this account.", handler: s.handleMeSites, list: "items"},

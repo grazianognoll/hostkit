@@ -19,6 +19,8 @@ type command struct {
 var commands = []command{
 	{"login", "", "", "", "api-url key-stdin", false},
 	{"whoami", "", "", "", "", false},
+	{"notifications get", "GET", "/notifications/preferences", "", "", false},
+	{"notifications set", "PATCH", "/notifications/preferences", "", "quota certificate", false},
 	{"sites list", "GET", "/sites", "", "limit cursor", false},
 	{"sites create", "POST", "/sites", "name", "runtime", false},
 	{"sites show", "GET", "/sites/{1}", "", "", false},
@@ -204,6 +206,18 @@ func (c command) operation(args []string, options map[string]string, readInput f
 				return op, errors.New("deployment logs require a numeric ID and do not accept --tail")
 			}
 			op.path = strings.TrimSuffix(op.path, "/logs") + "/deployments/" + deployment + "/logs"
+		}
+	case "notifications set":
+		for _, name := range []string{"quota", "certificate"} {
+			if value, ok := options[name]; ok {
+				if value != "true" && value != "false" {
+					return op, fmt.Errorf("--%s must be true or false", name)
+				}
+				values[name] = value == "true"
+			}
+		}
+		if len(values) == 0 {
+			return op, errors.New("provide --quota or --certificate")
 		}
 	case "rollback":
 		if release, ok := options["release"]; ok {

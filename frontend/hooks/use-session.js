@@ -11,7 +11,7 @@ export function useSession() { return useContext(SessionContext); }
 
 export function SessionProvider({ children }) {
   const path = usePathname();
-  const publicPage = path === "/login" || path === "/auth/reset-password" || path.startsWith("/mfa/");
+  const publicPage = path === "/login" || path === "/auth/reset-password" || path === "/auth/forgot-password" || path.startsWith("/mfa/");
   const identity = useApi(publicPage ? null : "/api/me", { interval: 60000 });
   const user = identity.data?.user || identity.data;
   const profile = useApi(user ? "/api/me/profile" : null);

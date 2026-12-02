@@ -60,28 +60,38 @@ function CreateTenant({ onClose, onCreated }) {
   const toast = useToast();
   const [name, setName] = useState("");
   const [password, setPassword] = useState(generatePassword);
+  const [address, setAddress] = useState("");
+  const [emailSetup, setEmailSetup] = useState(false);
   const [checked, setChecked] = useState(false);
   const errors = checked ? validateTenant(name, password) : {};
   async function submit(event) {
     event.preventDefault();
     setChecked(true);
-    if (Object.values(validateTenant(name, password)).some(Boolean)) return;
+    const problems = validateTenant(name, password);
+    if (problems.name || (emailSetup ? !address : problems.password)) return;
     try {
-      const result = await mutation.mutate({ client_name: name, password });
+      const result = await mutation.mutate({ client_name: name, password: emailSetup ? "" : password, ...(address && { notification_email: address }) });
       onCreated(result.job_id);
       toast("Tenant setup queued.");
     } catch { /* The form displays the mutation error. */ }
   }
-  return <Dialog open className="admin-dialog" title={mutation.data ? "Save the tenant password" : "Create tenant"} onClose={() => !mutation.loading && onClose()}>
+  return <Dialog open className="admin-dialog" title={mutation.data && !emailSetup ? "Save the tenant password" : "Create tenant"} onClose={() => !mutation.loading && onClose()}>
     {mutation.data ? <div className="admin-stack">
-      <Alert>Copy the initial password before closing. It is shown only here after creation.</Alert>
-      <Field label="Initial password"><PasswordInput value={password.trim()} readOnly autoComplete="off" copy /></Field>
+      {emailSetup ? <Alert>The password setup email is queued. Check notification deliveries for its status.</Alert> : <>
+        <Alert>Copy the initial password before closing. It is shown only here after creation.</Alert>
+        <Field label="Initial password"><PasswordInput value={password.trim()} readOnly autoComplete="off" copy /></Field>
+      </>}
       <Button onClick={onClose}>Done</Button>
     </div> : <form noValidate onSubmit={submit}>
       <Field label="Tenant name" error={errors.name} required><Input data-initial-focus value={name} onChange={(event) => setName(event.target.value)} /></Field>
-      <Field label="Initial password" hint="Use at least 8 characters, or generate a password." error={errors.password} required>
-        <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)} onGenerate={setPassword} copy strength autoComplete="new-password" />
+      <Field label="Notification email" required={emailSetup} hint="Use a verified address. This address can receive password reset links."
+        error={checked && (emailSetup && !address ? "Enter a notification email." : undefined)}>
+        <Input type="email" maxLength={254} value={address} onChange={(event) => setAddress(event.target.value)} />
       </Field>
+      <p><label><input type="checkbox" checked={emailSetup} onChange={(event) => setEmailSetup(event.target.checked)} /> Email a password setup link</label></p>
+      {!emailSetup && <Field label="Initial password" hint="Use at least 8 characters, or generate a password." error={errors.password} required>
+        <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)} onGenerate={setPassword} copy strength autoComplete="new-password" />
+      </Field>}
       {mutation.error && <Alert tone="danger">{mutation.error.message}</Alert>}
       <div className="ui-actions"><Button variant="secondary" onClick={onClose} disabled={mutation.loading}>Cancel</Button><Button type="submit" loading={mutation.loading}>Create tenant</Button></div>
     </form>}

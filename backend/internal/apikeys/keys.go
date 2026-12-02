@@ -17,17 +17,18 @@ import (
 )
 
 const (
-	Read           = "read"
-	SitesWrite     = "sites:write"
-	Deploy         = "deploy"
-	DatabasesWrite = "databases:write"
-	MailWrite      = "mail:write"
-	DNSWrite       = "dns:write"
-	BackupsWrite   = "backups:write"
-	BillingRead    = "billing:read"
-	AdminRead      = "admin:read"
-	AdminWrite     = "admin:write"
-	DefaultRate    = 60
+	Read               = "read"
+	SitesWrite         = "sites:write"
+	Deploy             = "deploy"
+	DatabasesWrite     = "databases:write"
+	MailWrite          = "mail:write"
+	DNSWrite           = "dns:write"
+	BackupsWrite       = "backups:write"
+	BillingRead        = "billing:read"
+	NotificationsWrite = "notifications:write"
+	AdminRead          = "admin:read"
+	AdminWrite         = "admin:write"
+	DefaultRate        = 60
 )
 
 type scope struct {
@@ -38,7 +39,7 @@ type scope struct {
 var scopes = map[string]scope{
 	Read: {}, SitesWrite: {}, Deploy: {}, DatabasesWrite: {feature: "mysql"},
 	MailWrite: {feature: "mailcow"}, DNSWrite: {},
-	BackupsWrite: {}, BillingRead: {},
+	BackupsWrite: {}, BillingRead: {}, NotificationsWrite: {},
 	AdminRead: {admin: true}, AdminWrite: {admin: true},
 }
 

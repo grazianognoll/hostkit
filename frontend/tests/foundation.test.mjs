@@ -59,8 +59,11 @@ test("navigation and access distinguish customer, administrator, and impersonati
     assert.equal(canOpen(href, "admin"), false);
     assert.equal(canOpen(href, "admin", true), true);
   }
-  assert.deepEqual(paths("admin", true), paths("client"));
-  assert.deepEqual(paths("client", true), paths("client"));
+  assert.ok(paths("admin").includes("/admin/notifications"));
+  assert.ok(paths("client").includes("/settings/notifications"));
+  assert.equal(canOpen("/settings/notifications", "admin", true), false);
+  assert.deepEqual(paths("admin", true), paths("client").filter((href) => href !== "/settings/notifications"));
+  assert.deepEqual(paths("client", true), paths("admin", true));
   assert.equal(canOpen("/admin/tenants/2", "client"), false);
   assert.equal(canOpen("/admin/tenants/2", "admin", true), false);
   assert.equal(canOpen("/settings/profile", "admin"), true);
