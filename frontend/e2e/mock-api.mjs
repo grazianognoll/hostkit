@@ -1,0 +1,140 @@
+import { readFileSync } from "node:fs";
+import { expect, test as base } from "@playwright/test";
+
+function fixture(name) {
+  return JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8"));
+}
+
+const accounts = fixture("accounts");
+const customer = fixture("customer");
+const admin = fixture("admin");
+const mutations = fixture("mutations");
+const csrf = "fixture-csrf";
+const completedJob = { id: 8, status: "succeeded" };
+const password = "fixture-password";
+export const credentials = {
+  client: { username: accounts.client.profile.username, password },
+  admin: { username: accounts.admin.profile.username, password, totp_code: "123456" },
+};
+
+export async function mockApi(page, role) {
+  const unmocked = [];
+  const calls = [];
+  const violations = [];
+  const data = structuredClone({ ...customer, ...admin });
+  const deletions = [];
+  const origin = "http://127.0.0.1:3111";
+  const cookie = { name: "hostkit_csrf", value: csrf, url: origin };
+  if (role) await page.context().addCookies([cookie]);
+
+  function removeDeletedResources() {
+    for (const { key, field, id } of deletions.splice(0)) {
+      data[key][field] = data[key][field].filter((row) => row.ID !== id);
+    }
+  }
+
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const method = request.method();
+    const key = `${method} ${url.pathname}`;
+    const template = key.replace(/\/\d+(?=\/|$)/g, "/:id");
+    const headers = {
+      "Access-Control-Allow-Origin": origin,
+      "Access-Control-Allow-Credentials": "true",
+      "Access-Control-Allow-Methods": "GET, POST, PATCH, PUT, DELETE, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, X-CSRF-Token",
+    };
+    const send = (status, json) => route.fulfill({ status, headers, ...(json === undefined ? {} : { json }) });
+    if (method === "OPTIONS" && request.headers()["access-control-request-method"]) return send(204);
+
+    const call = { method, path: url.pathname, query: url.search };
+    calls.push(call);
+    if (key === "POST /api/auth/login") {
+      const { username, password: supplied, totp_code } = request.postDataJSON();
+      call.hasTotp = Boolean(totp_code);
+      const account = Object.entries(credentials).find(([, value]) => value.username === username);
+      if (!account || supplied !== password) return send(401, { error: "Invalid credentials" });
+      const [nextRole, details] = account;
+      if (nextRole === "admin" && totp_code !== details.totp_code) {
+        return send(401, { mfa_required: true, methods: ["totp", "recovery_code"] });
+      }
+      role = nextRole;
+      return send(200, { user: accounts[role].identity, csrf_token: csrf });
+    }
+
+    const publicMutation = key === "POST /api/auth/reset-password";
+    const loginFinish = key === "POST /api/auth/login/passkey/finish";
+    const identityRequest = key === "GET /api/me" || key === "GET /api/me/profile";
+    const dynamicRead = [
+      "GET /api/admin/jobs/7", "GET /api/admin/jobs/8", "GET /api/me/jobs/8",
+      "GET /api/admin/tenants/1/billing/outbox",
+    ].includes(key);
+    const mutation = mutations[key] ?? mutations[template];
+    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || mutation || loginFinish)) {
+      unmocked.push(`${key}${url.search}`);
+      return send(404, { error: "Unmocked API call" });
+    }
+
+    if (loginFinish) {
+      role = "admin";
+      return send(200, { user: accounts.admin.identity, csrf_token: csrf });
+    }
+    if (!role && !publicMutation) return send(401, { error: "Unauthorized" });
+    if (url.pathname.startsWith("/api/admin/") && role !== "admin" && key !== "POST /api/admin/impersonation/stop") {
+      violations.push(`Unexpected admin API call as ${role}: ${key}`);
+      return send(403, { error: "Forbidden" });
+    }
+    if (method !== "GET" && !publicMutation && request.headers()["x-csrf-token"] !== csrf) {
+      violations.push(`Missing or incorrect CSRF header: ${key}`);
+      return send(403, { error: "Invalid CSRF token" });
+    }
+
+    if (key === "GET /api/me") return send(200, accounts[role].identity);
+    if (key === "GET /api/me/profile") return send(200, accounts[role].profile);
+    if (key === "GET /api/admin/jobs/7") return send(200, data["GET /api/admin/jobs"].jobs[0]);
+    if (key === "GET /api/admin/jobs/8" || key === "GET /api/me/jobs/8") {
+      removeDeletedResources();
+      return send(200, completedJob);
+    }
+    if (key === "GET /api/admin/tenants/1/billing/outbox") return send(200, data["GET /api/admin/billing/outbox"]);
+    if (key === "GET /api/me/backups" || key === "GET /api/admin/backups") {
+      const otherTenant = url.searchParams.get("tenant_id") === "2";
+      const target = url.searchParams.get("target");
+      if (target) return send(200, target === "local" && !otherTenant ? data.snapshots : { snapshots: [] });
+      if (otherTenant) return send(200, { enabled: true, runs: [], assets: [], mailboxes: [] });
+      if (url.searchParams.has("tenant_id")) return send(200, data["GET /api/me/backups"]);
+    }
+    if (key.endsWith("/billing/usage") && Object.hasOwn(data, key)) {
+      return send(200, { ...data[key], from: url.searchParams.get("from"), to: url.searchParams.get("to") });
+    }
+    if (Object.hasOwn(data, key)) return send(200, data[key]);
+
+    if (key === "POST /api/auth/logout" || key === "POST /api/admin/impersonation/stop") role = null;
+    if (template === "DELETE /api/me/sites/:id") {
+      deletions.push({ key: "GET /api/me/sites", field: "items", id: Number(url.pathname.split("/").at(-1)) });
+    }
+    if (key === "DELETE /api/me/databases") {
+      deletions.push({ key: "GET /api/me/databases", field: "databases", id: Number(url.searchParams.get("database_id")) });
+    }
+    const [status, body] = mutation;
+    return send(status, status === 202 ? { job_id: completedJob.id, job_status: "pending", ...body } : body);
+  });
+
+  return { calls, assertClean() {
+    expect(unmocked, "Unmocked API requests").toEqual([]);
+    expect(violations, "API contract violations").toEqual([]);
+  } };
+}
+
+export const test = base.extend({
+  apiMock: async ({ page }, use) => {
+    const mocks = [];
+    await use(async (role) => {
+      const mock = await mockApi(page, role);
+      mocks.push(mock);
+      return mock;
+    });
+    for (const mock of mocks) mock.assertClean();
+  },
+});

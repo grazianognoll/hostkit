@@ -1,0 +1,10 @@
+{
+  "client": {
+    "identity": {"id":11,"username":"fixture-client","role":"client","tenant_id":1},
+    "profile": {"id":11,"status":"active","tenant_status":"active","recovery_codes_remaining":0,"username":"fixture-client","role":"client","tenant_name":"Fixture agency","tenant_id":1,"totp_enabled":true,"passkey_enabled":true,"security_score":55,"security_grade":"C"}
+  },
+  "admin": {
+    "identity": {"id":1,"username":"fixture-admin","role":"admin","tenant_id":null},
+    "profile": {"id":1,"status":"active","tenant_id":null,"recovery_codes_remaining":8,"username":"fixture-admin","role":"admin","totp_enabled":true,"passkey_enabled":true,"security_score":90,"security_grade":"A"}
+  }
+}
