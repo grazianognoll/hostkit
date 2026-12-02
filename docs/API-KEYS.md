@@ -17,6 +17,8 @@ The credential format is `hk_live_<prefix>_<secret>`. The prefix is 10 random lo
 
 The [customer API v1](API-V1.md) accepts customer bearer keys and rejects session authentication. Use `/api/v1/openapi.json` for the exact v1 route and scope contract, and `/llms.txt` for agent recipes.
 
+Use **Connect an agent** on the customer API keys page to copy an MCP configuration. HTTP MCP uses the existing key authentication, scopes, IP allowlists and budgets. Audit metadata includes `via: mcp` for HTTP MCP. The CLI and stdio MCP use the v1 API. [Agent setup](AGENTS.md) · [CLI](CLI.md)
+
 ## Scopes
 
 Choose each scope explicitly. Write and deploy scopes grant no read permissions. Add `read` to read resources or poll a job created by a write request. For example, a site deployer can have `read` and `deploy`, while creating, deleting, or editing sites also requires `sites:write`.

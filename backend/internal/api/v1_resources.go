@@ -6,10 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/emanuele/hostkit/backend/internal/apikeys"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
@@ -25,6 +27,14 @@ func (s *Server) v1Index(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) v1Account(w http.ResponseWriter, r *http.Request) {
 	ctx, id := r.Context(), v1Tenant(r)
+	principal := principalFromContext(ctx)
+	key := principal.APIKey
+	scopes := s.usableKeyScopes(ctx, principal)
+	keyInfo := map[string]any{"prefix": key.Prefix, "scopes": scopes, "expires_at": key.ExpiresAt}
+	if !slices.Contains(scopes, apikeys.Read) {
+		writeJSON(w, 200, map[string]any{"key": keyInfo})
+		return
+	}
 	tenant, err := s.store.Tenants().ByID(ctx, id)
 	if err != nil {
 		w.WriteHeader(500)
@@ -40,7 +50,7 @@ func (s *Server) v1Account(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(500)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"plan": map[string]any{"id": plan.Plan.ID, "name": plan.Plan.Name, "slug": plan.Plan.Slug}, "name": tenant.ClientName, "status": tenant.Status, "system_id": tenant.SystemID,
+	writeJSON(w, 200, map[string]any{"key": keyInfo, "plan": map[string]any{"id": plan.Plan.ID, "name": plan.Plan.Name, "slug": plan.Plan.Slug}, "name": tenant.ClientName, "status": tenant.Status, "system_id": tenant.SystemID,
 		"created_at": tenant.CreatedAt, "limits": limits, "links": map[string]string{"self": v1Base + "/account", "usage": v1Base + "/usage"}})
 }
 

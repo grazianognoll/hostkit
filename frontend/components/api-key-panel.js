@@ -5,6 +5,7 @@ import { useApi } from "../hooks/use-api";
 import { useSession } from "../hooks/use-session";
 import { api } from "../lib/api";
 import { keyPresets, parseCIDRs, presetScopes, scopeGroups } from "../lib/api-keys.mjs";
+import { ConnectAgent } from "./connect-agent";
 import { AppShell } from "./layout/app-shell";
 import { Button } from "./ui/button";
 import { Card, CardContent } from "./ui/card";
@@ -207,6 +208,7 @@ export function APIKeyPanel({ admin = false }) {
         <Button variant="danger" disabled={pending} onClick={() => revoke()}>Revoke all keys</Button>
       </div>}
     </>}
+    {!admin && request.data?.enabled && !impersonating && <ConnectAgent />}
     {showCreate && request.data && <CreateKeyDialog admin={admin} config={request.data}
       onClose={() => setShowCreate(false)} onCreated={request.refresh} />}
   </AppShell>;

@@ -18,7 +18,7 @@ type v1Route struct {
 	result, list                string
 	fields                      string
 	destructive, dryRun, async  bool
-	artifact                    bool
+	artifact, mcpDestructive    bool
 	// Bind the {id} path variable to a legacy query or request body field.
 	queryID, bodyID string
 }
@@ -29,7 +29,7 @@ func (s *Server) v1Routes() []v1Route {
 	const siteFields = "runtime:string runtime_version:string"
 	return []v1Route{
 		{method: GET, path: "/{$}", scope: read, object: "api", description: "Discover the API contract and account routes.", handler: s.v1Index},
-		{method: GET, path: "/account", scope: read, object: "account", description: "Read the authenticated tenant account and plan limits.", handler: s.v1Account},
+		{method: GET, path: "/account", scope: keyIdentityScope, object: "account", description: "Read the authenticated tenant account and plan limits.", handler: s.v1Account},
 		{method: GET, path: "/usage", scope: read, object: "usage", description: "Read usage, effective limits and remaining capacity.", handler: s.v1Usage},
 		{method: GET, path: "/billing", scope: apikeys.BillingRead, object: "billing", description: "Read subscription and plan information.", legacyPath: "/api/me/billing", handler: s.handleClientBilling},
 		{method: GET, path: "/sites", scope: read, object: "site", description: "List sites owned by this account.", handler: s.handleMeSites, list: "items"},
@@ -45,17 +45,17 @@ func (s *Server) v1Routes() []v1Route {
 		{method: POST, path: deploymentCollection, scope: deploy, object: "deployment", description: "Queue a Git deployment with an optional one-time build preset override.", async: true, handler: s.handleGitDeployment, fields: "!source:git_source build_preset:string"},
 		{method: GET, path: "/sites/{id}/deploy-credential", scope: deploy, object: "deploy_credential", description: "Read the deploy credential configuration and SSH public key.", handler: s.handleDeployCredential},
 		{method: PUT, path: "/sites/{id}/deploy-credential", scope: sites, object: "deploy_credential", description: "Set a repository-bound credential or generate an SSH deploy key.", handler: s.handleDeployCredential, fields: "!kind:string !url:string private_key:secret token:secret"},
-		{method: DELETE, path: "/sites/{id}/deploy-credential", scope: sites, object: "deploy_credential", description: "Remove the repository credential.", handler: s.handleDeployCredential},
+		{method: DELETE, path: "/sites/{id}/deploy-credential", scope: sites, object: "deploy_credential", description: "Remove the repository credential.", mcpDestructive: true, handler: s.handleDeployCredential},
 		{method: GET, path: "/sites/{id}/deploy-webhook", scope: deploy, object: "deploy_webhook", description: "Read deploy webhook configuration.", handler: s.handleDeployHookConfig},
-		{method: PUT, path: "/sites/{id}/deploy-webhook", scope: deploy, object: "deploy_webhook", description: "Enable or rotate a deploy webhook. The response contains the one-time secret.", handler: s.handleDeployHookConfig, fields: "!url:string !branch:string !provider:string"},
-		{method: DELETE, path: "/sites/{id}/deploy-webhook", scope: deploy, object: "deploy_webhook", description: "Disable a deploy webhook.", handler: s.handleDeployHookConfig},
+		{method: PUT, path: "/sites/{id}/deploy-webhook", scope: deploy, object: "deploy_webhook", description: "Enable or rotate a deploy webhook. The response contains the one-time secret.", mcpDestructive: true, handler: s.handleDeployHookConfig, fields: "!url:string !branch:string !provider:string"},
+		{method: DELETE, path: "/sites/{id}/deploy-webhook", scope: deploy, object: "deploy_webhook", description: "Disable a deploy webhook.", mcpDestructive: true, handler: s.handleDeployHookConfig},
 		{method: PUT, path: deploymentCollection, scope: deploy, object: "deployment", description: "Stream a ZIP or gzip-compressed tar archive and queue deployment.", async: true, artifact: true},
 		{method: GET, path: deploymentCollection, scope: deploy, object: "deployment", description: "List site deployments.", handler: s.handleSiteDeployment, list: "items"},
 		{method: GET, path: deploymentCollection + "/{dep}", scope: deploy, object: "deployment", description: "Read deployment progress.", handler: s.handleSiteDeployment},
 		{method: GET, path: deploymentCollection + "/{dep}/logs", scope: deploy, object: "deployment_logs", description: "Read deployment lifecycle events.", handler: s.handleSiteDeployment},
 		{method: POST, path: deploymentCollection + "/{dep}/cancel", scope: deploy, object: "deployment", description: "Cancel a queued deployment or interrupt upload, extraction or build before activation.", handler: s.handleSiteDeployment, async: true},
 		{method: GET, path: "/sites/{id}/releases", scope: deploy, object: "release", description: "List site releases.", handler: s.handleSiteDeployment, list: "items"},
-		{method: POST, path: "/sites/{id}/rollback", scope: deploy, object: "deployment", description: "Activate a previous site release.", handler: s.handleSiteDeployment, async: true, fields: "release:integer"},
+		{method: POST, path: "/sites/{id}/rollback", scope: deploy, object: "deployment", description: "Activate a retained release, replacing the live release.", mcpDestructive: true, handler: s.handleSiteDeployment, async: true, fields: "release:integer"},
 		{method: PUT, path: "/sites/{id}/deployment-settings", scope: sites, object: "deployment_settings", description: "Configure build preset, directories and release retention.", handler: s.handleSiteDeployment, fields: "!retain_releases:integer build_preset:string working_dir:string output_dir:string"},
 		{method: POST, path: "/sites/deploy", scope: deploy, object: "deployment", description: "Queue deployment of the tenant site stack.", handler: s.handleMeDeploySites, async: true},
 		{method: GET, path: "/sites/{id}/logs", scope: read, object: "site_logs", description: "Read bounded container logs including web access and error streams. Filter by tail, since (RFC3339), and stream.", legacyPath: "/api/me/sites/{id}/logs", handler: s.handleMeSiteSubpath},
@@ -99,7 +99,7 @@ func (s *Server) v1Routes() []v1Route {
 		{method: GET, path: "/mailboxes", scope: read, object: "mailbox", description: "List managed mailboxes.", handler: s.handleMeMailcowMailboxes, list: "mailboxes"},
 		{method: POST, path: "/mailboxes", scope: mail, object: "mailbox", description: "Reserve and provision a mailbox on an active owned mail domain.", handler: s.handleMeMailcowMailboxes, result: "mailbox", fields: "!mailcow_domain_id:id !local_part:string !password:secret display_name:string quota_mb:integer", dryRun: true, async: true},
 		{method: PATCH, path: "/mailboxes/{id}", scope: mail, object: "mailbox", description: "Update mailbox settings or reset credentials when required.", handler: s.handleMeMailcowMailboxes, bodyID: "mailbox_id", result: "mailbox", fields: "password:secret display_name:string quota_mb:integer active:boolean", async: true},
-		{method: POST, path: "/mailboxes/{id}/reset-password", scope: mail, object: "mailbox_password_reset", description: "Queue a mailbox password reset. Omit the password to generate one returned only in the initial response.", handler: s.handleMeMailcowMailboxes, bodyID: "mailbox_id", fields: "password:secret", async: true},
+		{method: POST, path: "/mailboxes/{id}/reset-password", scope: mail, object: "mailbox_password_reset", description: "Queue a mailbox password reset. Omit the password to generate one returned only in the initial response.", mcpDestructive: true, handler: s.handleMeMailcowMailboxes, bodyID: "mailbox_id", fields: "password:secret", async: true},
 		{method: DELETE, path: "/mailboxes/{id}", scope: mail, object: "mailbox", description: "Queue deletion of the mailbox and its mail.", handler: s.handleMeMailcowMailboxes, queryID: "mailbox_id", result: "mailbox", destructive: true, async: true},
 		{method: GET, path: "/mailboxes/{id}/usage", scope: read, object: "mailbox_usage", description: "Read live mailbox disk usage in bytes.", handler: s.handleMailUsage, queryID: "mailbox_id"},
 		{method: GET, path: "/forwarding-rules", scope: read, object: "forwarding_rule", description: "List email forwarding rules.", handler: s.handleMeEmailForwardingRules, list: "items"},

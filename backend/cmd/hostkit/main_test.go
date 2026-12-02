@@ -1,0 +1,171 @@
+package main
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/emanuele/hostkit/backend/internal/panelclient"
+)
+
+const canaryKey = "hk_live_canary_cli_credential"
+
+func runTestCLI(t *testing.T, input string, args ...string) (int, string, string) {
+	t.Helper()
+	var out, stderr bytes.Buffer
+	app := cli{in: strings.NewReader(input), out: &out, stderr: &stderr}
+	code := app.run(t.Context(), args)
+	if strings.Contains(out.String()+stderr.String(), canaryKey) {
+		t.Fatal("CLI leaked the API key")
+	}
+	return code, out.String(), stderr.String()
+}
+
+func TestLoginAndConfigPermissions(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOSTKIT_API_URL", "")
+	t.Setenv("HOSTKIT_API_KEY", "")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+canaryKey || r.URL.Path != "/api/v1/account" {
+			t.Error("invalid authenticated request")
+		}
+		io.WriteString(w, `{"data":{"key":{"prefix":"sampleprefix","scopes":["deploy"],"expires_at":null}}}`)
+	}))
+	defer server.Close()
+	code, out, stderr := runTestCLI(t, canaryKey+"\n", "login", "--api-url", server.URL, "--key-stdin", "--json")
+	if code != 0 || strings.TrimSpace(out) != `{"authenticated":true}` || stderr != "" {
+		t.Fatalf("login failed (%d) %s", code, stderr)
+	}
+	path, _ := configPath()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("credential file mode %o", info.Mode().Perm())
+	}
+	code, out, _ = runTestCLI(t, "", "--json", "whoami")
+	if code != 0 || !strings.Contains(out, `"prefix":"sampleprefix"`) || !strings.Contains(out, `"scopes":["deploy"]`) {
+		t.Fatal("whoami omitted key metadata")
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := runTestCLI(t, "", "whoami"); code != 3 {
+		t.Fatalf("world-readable key accepted with exit %d", code)
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOSTKIT_API_URL", "https://wrong-panel.example")
+	if code, _, _ := runTestCLI(t, "", "whoami"); code != 3 {
+		t.Fatalf("stored key reused for another origin, exit %d", code)
+	}
+}
+
+func TestCLIFlagsAndOperations(t *testing.T) {
+	for _, tc := range []struct {
+		name, input        string
+		args               []string
+		method, path, body string
+	}{
+		{"git", "", []string{"deploy", "12", "--git", "https://example.test/site.git", "--ref", "main", "--wait"}, "POST", "/api/v1/sites/12/deployments?wait=60s", `"ref":"refs/heads/main"`},
+		{"archive", "", []string{"deploy", "12", "--tar", "release.tar.gz"}, "PUT", "/api/v1/sites/12/deployments", ""},
+		{"env create", "value", []string{"env", "set", "12", "APP_ENV", "--create", "--public", "--json"}, "POST", "/api/v1/sites/12/env", `"secret":false`},
+		{"env replace", "value", []string{"--json", "env", "set", "12", "APP_ENV"}, "PATCH", "/api/v1/sites/12/env/APP_ENV", `"secret":true`},
+		{"env unset", "", []string{"env", "unset", "12", "APP_ENV", "--yes"}, "DELETE", "/api/v1/sites/12/env/APP_ENV?confirm=true", ""},
+		{"deployment logs", "", []string{"logs", "12", "--deployment=42", "-f"}, "GET", "/api/v1/sites/12/deployments/42/logs", ""},
+		{"mail alias", "", []string{"mail", "alias", "from@example.test", "to@example.test"}, "POST", "/api/v1/mail/aliases", `"destination":"to@example.test"`},
+		{"backup restore", "", []string{"backups", "restore", "web", "12", "local", "snapshot", "export", "--yes"}, "POST", "/api/v1/backups/restores?confirm=true", `"mode":"export"`},
+		{"generic webhook", "", []string{"api", "PUT", "/sites/12/deploy-webhook", "--yes"}, "PUT", "/api/v1/sites/12/deploy-webhook", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd, args, options, err := parse(tc.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			op, err := cmd.operation(args, options, func(bool) (string, error) { return tc.input, nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if op.method != tc.method || op.path != tc.path || !strings.Contains(string(op.body), tc.body) {
+				t.Fatalf("unexpected operation %+v", op)
+			}
+			idempotent := tc.method != "GET" && tc.name != "generic webhook"
+			if op.idempotent != idempotent {
+				t.Fatal("unexpected idempotency settings")
+			}
+		})
+	}
+	for _, args := range [][]string{
+		{"--api-key", canaryKey, "whoami"}, {"login", "--api-key=" + canaryKey},
+		{"sites", "delete", "12"}, {"sites", "show", "12/../../account"},
+		{"deploy", "12", "--git", "https://example.test/repo"}, {"deploy", "12", "--tar", "x", "--git", "https://example.test/repo", "--ref", "main"},
+		{"api", "GET", "//evil.example.test"}, {"whoami", "--wait"}, {"env", "set", "12", "SECRET", "value-in-argv"},
+	} {
+		if code, _, _ := runTestCLI(t, "", args...); code != 2 {
+			t.Errorf("invalid command accepted (exit %d)", code)
+		}
+	}
+}
+
+func TestCLIHTTPExitCodesAndIdempotency(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		status, exit int
+		body         string
+		args         []string
+	}{
+		{"success", 200, 0, `{"data":[]}`, []string{"sites", "list"}},
+		{"auth", 401, 3, `{"error":{"code":"unauthenticated"}}`, []string{"sites", "list"}},
+		{"scope", 403, 3, `{"error":{"code":"scope_forbidden"}}`, []string{"sites", "list"}},
+		{"not found", 404, 4, `{"error":{"code":"not_found"}}`, []string{"sites", "show", "12"}},
+		{"quota", 409, 5, `{"error":{"code":"quota_exceeded"}}`, []string{"sites", "create", "test"}},
+		{"rate", 429, 5, `{"error":{"code":"rate_limited"}}`, []string{"sites", "list"}},
+		{"job timeout", 200, 6, `{"data":{"status":"running","done":false}}`, []string{"jobs", "wait", "1"}},
+		{"deploy timeout", 202, 6, `{"data":{"job":{"id":"2","status":"running","done":false}}}`, []string{"deploy", "12", "--wait"}},
+		{"job failed", 200, 1, `{"data":{"job":{"id":"2","status":"failed","done":true}}}`, []string{"deploy", "12", "--wait"}},
+		{"secret redaction", 500, 1, `{"error":{"code":"internal_error","message":"` + canaryKey + `"}}`, []string{"sites", "list"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer "+canaryKey {
+					t.Error("authorization missing")
+				}
+				if idem := r.Header.Get("Idempotency-Key"); (r.Method == "GET" && idem != "") || (r.Method == "POST" && len(idem) != 32) {
+					t.Error("unexpected idempotency header")
+				}
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+			t.Setenv("HOSTKIT_API_URL", server.URL)
+			t.Setenv("HOSTKIT_API_KEY", canaryKey)
+			code, out, stderr := runTestCLI(t, "", append(tc.args, "--json")...)
+			if code != tc.exit {
+				t.Fatalf("expected exit %d, got %d (%s %s)", tc.exit, code, out, stderr)
+			}
+			if tc.status == 202 && !strings.Contains(out, `"id":"2"`) {
+				t.Fatal("wait timeout lost the job ID")
+			}
+		})
+	}
+}
+
+func TestPrivateFileRejectsSymlinks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(path, []byte(canaryKey), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, path+".link"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := panelclient.ReadSecret(path + ".link"); err == nil {
+		t.Fatal("symlink was accepted")
+	}
+}

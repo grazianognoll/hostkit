@@ -63,3 +63,12 @@ doctor:
 .PHONY: compose-standalone
 compose-standalone:
 	@scripts/compose-standalone.sh
+
+.PHONY: cli mcp
+cli:
+	@mkdir -p bin
+	@CGO_ENABLED=0 go build -trimpath -o bin/hostkit ./backend/cmd/hostkit
+
+mcp:
+	@mkdir -p bin
+	@CGO_ENABLED=0 go build -trimpath -o bin/hostkit-mcp ./backend/cmd/hostkit-mcp

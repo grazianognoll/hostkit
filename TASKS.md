@@ -43,6 +43,7 @@
 - [ ] Tenant automation credentials, team roles and richer client self-service. [Feature roadmap](ROADMAP_FEATURES.md)
 
 - [x] Versioned customer automation API, OpenAPI discovery, idempotency, confirmation, dry-run and job waiting. See [Customer API v1](docs/API-V1.md).
+- [x] Customer MCP over HTTP and stdio, a scriptable CLI, and copyable agent setup on the API keys page. See [Agent setup](docs/AGENTS.md) and [CLI](docs/CLI.md).
 - [x] Customer site environment, restart, runtime apply and logs, verified DNS zone records, managed aliases and mailbox resets, and backup run details and restore previews.
 
 ## Artifact deployment follow-up

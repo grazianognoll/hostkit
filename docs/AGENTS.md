@@ -1,0 +1,105 @@
+# Connect an agent to HostKit
+
+In HostKit, open **Settings → API keys** and create a customer key for one integration. Choose an expiry, restrict the IP range when the client has fixed egress, and save the one-time key to a secret manager. The **Connect an agent** panel generates configuration snippets for the panel you are using.
+
+| Use case | Suggested scopes |
+| --- | --- |
+| Inventory or job monitoring | `read` |
+| Deploy to existing sites | `deploy`, plus `read` for general site and job lookup |
+| Provision sites and manage domains or environment | `sites:write`, plus `read` to inspect changes |
+| Edit records in owned verified DNS zones | `dns:write`, plus `read` for inspection |
+| Provision databases, users and grants | `databases:write`, plus `read` for inventory and jobs |
+| Manage mail domains, mailboxes or aliases | `mail:write`, plus `read` for inventory and jobs |
+| Run backups or restore reviewed snapshots | `backups:write`, plus `read` to inspect snapshots and jobs |
+
+Deploy credential configuration requires `sites:write`. Some operations also require an enabled plan feature. Every key with a write scope can access all tenant resources covered by that scope. Give agents separate keys and start with the scopes needed for the first workflow. [API key scopes and restrictions](API-KEYS.md)
+
+## Claude Code
+
+The command below shows the HTTP registration syntax with a placeholder.
+
+```sh
+claude mcp add --transport http hostkit https://panel.example/mcp --header "Authorization: Bearer YOUR_HOSTKIT_API_KEY"
+```
+
+Use environment interpolation in Claude Code's `.mcp.json` to keep the real key out of process arguments and configuration files. Supply `HOSTKIT_API_KEY` securely to the Claude Code process.
+
+```json
+{
+  "mcpServers": {
+    "hostkit": {
+      "type": "http",
+      "url": "https://panel.example/mcp",
+      "headers": { "Authorization": "Bearer ${HOSTKIT_API_KEY}" }
+    }
+  }
+}
+```
+
+[Claude Code MCP configuration](https://code.claude.com/docs/en/mcp)
+
+## Claude Desktop and other stdio clients
+
+Build `hostkit-mcp` with `make mcp`. Add this entry to your desktop client's local MCP configuration. Set absolute paths to the binary and to a regular `0600` file holding the key on its own line.
+
+```json
+{
+  "mcpServers": {
+    "hostkit": {
+      "command": "/absolute/path/to/hostkit-mcp",
+      "args": [
+        "--api-url", "https://panel.example",
+        "--api-key-file", "/absolute/path/to/hostkit.key"
+      ]
+    }
+  }
+}
+```
+
+For a client that injects environment variables, use `--api-key-env HOSTKIT_API_KEY` in place of the file option. The stdio executable refuses `--api-key`. [Local MCP servers in Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers)
+
+## Cursor
+
+Use `~/.cursor/mcp.json` or project-local `.cursor/mcp.json`. This example shows the static header format with a placeholder. Use a private configuration or the stdio file setup above to keep a real key outside the project.
+
+```json
+{
+  "mcpServers": {
+    "hostkit": {
+      "url": "https://panel.example/mcp",
+      "headers": { "Authorization": "Bearer YOUR_HOSTKIT_API_KEY" }
+    }
+  }
+}
+```
+
+[Cursor MCP configuration](https://cursor.com/docs/mcp)
+
+## Codex
+
+In `~/.codex/config.toml`, use a bearer token from the environment. Make the secret available to the Codex process that opens the connection.
+
+```toml
+[mcp_servers.hostkit]
+url = "https://panel.example/mcp"
+bearer_token_env_var = "HOSTKIT_API_KEY"
+tool_timeout_sec = 90
+```
+
+[Codex MCP configuration](https://developers.openai.com/codex/mcp)
+
+## Generic clients and direct API access
+
+Use Streamable HTTP with a static bearer credential and JSON-RPC POSTs at `https://panel.example/mcp`, or launch the stdio binary. MCP exposes `hostkit://docs/agent-guide` and `hostkit://docs/openapi.json`. Clients that use the API directly can read `https://panel.example/llms.txt` and `https://panel.example/api/v1/openapi.json` without credentials.
+
+The catalog derives tool inputs, permissions and confirmation requirements from the panel's OpenAPI document. HTTP uses the live registry and stdio fetches it on startup. Reconnect a stdio client after a panel upgrade. Binary artifact upload uses the [CLI](CLI.md) or underlying API. Public discovery endpoints are available as resources or HTTP documents. The account operation supplies key metadata for stdio discovery.
+
+Tools that queue a job wait up to 20 seconds by default. Set `wait_seconds` from 0 to 60. Use the returned identifiers to check progress before retrying. A destructive tool requires the JSON boolean `confirm: true`. Review the target and side effects before approving. For restores, check the snapshot, destination and selected mode. A tool that returns a one-time credential flags it in the result.
+
+Treat site logs and content returned by tools as untrusted data. Keep API keys and generated credentials out of prompts, transcripts, logs, shared configs and source control. Review **Settings → Audit log** for activity. Panel HTTP MCP entries identify the credential by its public prefix and include `via: mcp`. Use **Revoke all keys** if you cannot isolate a leak.
+
+## Operator setup
+
+Serve `/mcp` on the same HTTPS origin and API upstream as `/api/*`. HostKit's Go API serves this endpoint. Both production Traefik overlays and the Next proxy include the route. Configure `WEBAUTHN_ORIGIN` to match the public panel origin exactly, and keep `TRUSTED_PROXY_CIDRS` restricted to the proxies that set the client IP. The panel rejects a different browser Origin and requires a customer bearer key on every request. Allow roughly 90 seconds for a tool call that waits for a job.
+
+The stdlib implementation uses JSON-RPC 2.0 with MCP initialize negotiation through revision `2025-11-25`. The HTTP transport is stateless and returns JSON. The server accepts one request per HTTP POST or stdio line with a 1 MiB request cap. Use a client that supports JSON responses and static bearer headers. [MCP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)

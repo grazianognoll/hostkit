@@ -176,6 +176,9 @@ func TestV1RouteScopeAndTenantMatrix(t *testing.T) {
 				{"expired", expired, "key_expired", 401},
 				{"revoked", revoked, "key_revoked", 401},
 			} {
+				if route.scope == keyIdentityScope && tc.name == "wrong scope" {
+					continue
+				}
 				t.Run(tc.name, func(t *testing.T) {
 					w := v1TestCall(f, route.method, path, tc.key, bodies[name], "")
 					expectKeyStatus(t, w, tc.status, tc.code)
@@ -188,7 +191,11 @@ func TestV1RouteScopeAndTenantMatrix(t *testing.T) {
 					}
 				})
 			}
-			w := v1TestCall(f, route.method, path, allowed[route.scope], bodies[name], "")
+			key := allowed[route.scope]
+			if route.scope == keyIdentityScope {
+				key = missing["read"]
+			}
+			w := v1TestCall(f, route.method, path, key, bodies[name], "")
 			env := v1TestEnvelope(t, w)
 			if w.Code >= 500 || w.Code < 200 || w.Code >= 300 && w.Code < 400 {
 				t.Errorf("allowed route returned %d %s", w.Code, w.Body.String())
@@ -357,10 +364,11 @@ func TestV1OpenAPIMatchesRouter(t *testing.T) {
 		Info    struct{ Title, Version string }
 		Servers []struct{ URL string }
 		Paths   map[string]map[string]struct {
-			Description string
-			Scope       string `json:"x-required-scope"`
-			Responses   map[string]json.RawMessage
-			Parameters  []struct {
+			Description     string
+			Scope           string `json:"x-required-scope"`
+			CustomerKeyOnly bool   `json:"x-customer-key-only"`
+			Responses       map[string]json.RawMessage
+			Parameters      []struct {
 				Name, In string
 				Required bool
 				Schema   map[string]any
@@ -392,6 +400,9 @@ func TestV1OpenAPIMatchesRouter(t *testing.T) {
 			}
 			if operation.Description == "" || len(operation.Responses) == 0 {
 				t.Errorf("incomplete operation %s", pattern)
+			}
+			if operation.CustomerKeyOnly {
+				operation.Scope = keyIdentityScope
 			}
 			if operation.Scope != policy(httptest.NewRequest(strings.ToUpper(method), v1Base+"/", nil)) {
 				t.Errorf("policy drift for %s", pattern)

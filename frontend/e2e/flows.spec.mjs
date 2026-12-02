@@ -244,3 +244,22 @@ test("manage site environment and read logs", async ({ page, apiMock }) => {
   await seen;
   expect(mock.calls.some(({method, path}) => method === "PATCH" && path.endsWith("/env/NEW_TOKEN"))).toBe(true);
 });
+
+test("customer can copy an agent configuration with the current panel URL", async ({ page, context, apiMock }) => {
+  await apiMock("client");
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/settings/api-keys");
+  await expect(page.getByRole("heading", { name: "Connect an agent" })).toBeVisible();
+  const endpoint = new URL("/mcp", page.url()).href;
+  const config = page.getByRole("textbox", { name: "Cursor", exact: true });
+  await expect(config).toHaveValue(/YOUR_HOSTKIT_API_KEY/);
+  await page.getByRole("button", { name: "Copy Cursor config" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(JSON.parse(copied)).toEqual({
+    mcpServers: { hostkit: { url: endpoint, headers: { Authorization: "Bearer YOUR_HOSTKIT_API_KEY" } } },
+  });
+  await expect(page.getByRole("textbox", { name: "Codex", exact: true })).toHaveValue(
+    `[mcp_servers.hostkit]\nurl = "${endpoint}"\nbearer_token_env_var = "HOSTKIT_API_KEY"`,
+  );
+});

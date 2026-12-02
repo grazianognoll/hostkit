@@ -12,6 +12,8 @@ Create a **customer API key** in the panel with the scopes listed for the intend
 - `X-RateLimit-Limit` and `X-RateLimit-Remaining` describe the current key's token bucket. `X-RateLimit-Reset` is a Unix timestamp for replenishment. The headers contain zero when no key budget was applied, including on public discovery routes. Tenant rate limits and operation-specific cooldowns can also return 429. Honor `Retry-After` and `error.retry_after_seconds`.
 - Errors have `error.code`, `message`, `hint`, `param` (nullable), `docs_url`, and `retryable`. Missing scopes return 403 with `required_scope`. Quota errors include `limit` and `current` when those values are available. Missing or foreign resource IDs return the same 404. Only a caller that proves possession of a key receives its expiry or revocation state.
 
+`GET /account` returns `data.key` with the authenticated key’s public `prefix`, currently usable `scopes`, and `expires_at` (null for no expiry). For a key without `read`, the resource contains only key metadata and its standard identity fields.
+
 ## Safe writes and retries
 
 Use a fresh `Idempotency-Key` header of 1–255 printable ASCII characters for each intended write. The API reserves a key for 24 hours per tenant and API credential, comparing the method, path, normalized query parameters and exact body bytes. Retry with the original credential and identical request. A completed replay returns the stored status and body with the current request ID and `Idempotent-Replay: true`. Private values omitted on replay are indicated by `data.secret_redacted: true`. Request bodies and credentials are excluded from the replay store. The store uses keyed digests for keys and request fingerprints and saves a redacted response.
@@ -77,7 +79,7 @@ hk -H 'Content-Type: application/json' -H 'Idempotency-Key: restore-docs-export-
 
 Apply the SQLite or PostgreSQL migrations with the normal upgrade procedure. Use the existing [API-key configuration](API-KEYS.md#environment), with a stable pepper shared by all API instances so digests and cursors remain valid across instances and restarts. Key budgets and wait slots are local to each process. The database coordinates replay reservations across processes.
 
-Route both `/api/*` and `/llms.txt` to the Go API. The systemd production and Compose-only Traefik overlays include both. If the panel uses Next.js as its proxy, set `HOSTKIT_API_UPSTREAM` at build time and runtime. Keep external proxy response deadlines long enough for the operation and its requested wait. Next.js allows up to 100 seconds for its upstream rewrites. API key scopes, feature toggles, mail, DNS, backup, and agent configuration remain prerequisites for the corresponding operations.
+Route `/api/*`, `/llms.txt`, and `/mcp` to the Go API. The systemd production and Compose-only Traefik overlays include these routes. [Agent setup](AGENTS.md) If the panel uses Next.js as its proxy, set `HOSTKIT_API_UPSTREAM` at build time and runtime. Keep external proxy response deadlines long enough for the operation and its requested wait. Next.js allows up to 100 seconds for its upstream rewrites. API key scopes, feature toggles, mail, DNS, backup, and agent configuration remain prerequisites for the corresponding operations.
 
 ## Site operations
 
