@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -54,19 +55,19 @@ func TestCronWorkerLeaseAndDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
+	tick := time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)
 	repo := store.Cron()
 	newJob := func(enabled bool, next int64) repository.CronJob {
 		t.Helper()
 		job, err := repo.Create(ctx, repository.CronJob{TenantID: tenant.ID, Schedule: "* * * * *", Timezone: "UTC",
-			Command: command, Timeout: 30, NextAt: next, Enabled: enabled, CreatedAt: now.Unix()})
+			Command: command, Timeout: 30, NextAt: next, Enabled: enabled, CreatedAt: tick.Unix()})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return job
 	}
-	first := newJob(true, now.Add(-time.Hour).Truncate(time.Minute).Unix())
-	second := newJob(true, now.Add(time.Hour).Unix())
+	first := newJob(true, tick.Add(-time.Hour).Unix())
+	second := newJob(true, tick.Add(time.Hour).Unix())
 	disabled := newJob(false, first.NextAt)
 	var calls atomic.Int32
 	started := make(chan struct{})
@@ -117,7 +118,6 @@ func TestCronWorkerLeaseAndDispatch(t *testing.T) {
 	client := agentclient.New(server.URL, "cron-fixture")
 	a := NewWorker(store, client, slog.Default(), secrets)
 	b := NewWorker(store, client, slog.Default(), secrets)
-	tick := now.Truncate(time.Minute)
 	// Advance a missed minute job to the latest occurrence without replaying
 	// each of the missed minutes. Both schedulers compete for the same tick.
 	result := make(chan error, 2)
@@ -136,11 +136,9 @@ func TestCronWorkerLeaseAndDispatch(t *testing.T) {
 	if err != nil || disabled.RequestedAt != 0 {
 		t.Fatal("scheduler queued a disabled job")
 	}
-	// Make the first request immediately eligible even near a minute boundary.
-	if _, err := db.Exec("UPDATE cron_jobs SET requested_at=?, request_deadline=0 WHERE id=?", now.Unix()-1, first.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := repo.Request(ctx, tenant.ID, second.ID, now.Unix()); err != nil {
+	// Dispatch the scheduled request at the real clock, independently of the
+	// synthetic scheduler tick and its expiration window.
+	if _, err := db.ExecContext(ctx, "UPDATE cron_jobs SET request_deadline=0 WHERE id=?", first.ID); err != nil {
 		t.Fatal(err)
 	}
 	go func() { result <- a.processCron(ctx) }()
@@ -150,6 +148,10 @@ func TestCronWorkerLeaseAndDispatch(t *testing.T) {
 		t.Fatalf("run was not dispatched: %v", err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("cron dispatch did not start")
+	}
+	// This write must finish while the first agent response is blocked.
+	if err := repo.Request(ctx, tenant.ID, second.ID, tick.Unix()); err != nil {
+		t.Fatal(err)
 	}
 	if err := b.processCron(ctx); err != nil {
 		t.Fatal(err)
@@ -175,7 +177,10 @@ func TestCronWorkerLeaseAndDispatch(t *testing.T) {
 	if err != nil || len(audit) != 2 || strings.Contains(fmt.Sprint(audit), "node task.js") {
 		t.Fatal("run audit missing or contained command text")
 	}
-	if err := repo.Request(ctx, tenant.ID, first.ID, now.Unix()); err != nil {
+	if err := repo.Request(ctx, tenant.ID+1, first.ID, tick.Unix()); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("cross-tenant request returned %v", err)
+	}
+	if err := repo.Request(ctx, tenant.ID, first.ID, tick.Unix()); err != nil {
 		t.Fatal(err)
 	}
 	runContext, cancelRun := context.WithCancel(ctx)
@@ -210,7 +215,6 @@ func TestCronWorkerLeaseAndDispatch(t *testing.T) {
 	if err := b.processCron(ctx); err != nil || calls.Load() != 3 {
 		t.Fatalf("unexpected dispatch after deletion: %v", err)
 	}
-
 }
 
 func TestCronExpiredLeaseIsNeverReplayed(t *testing.T) {
