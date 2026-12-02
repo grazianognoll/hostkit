@@ -6,6 +6,7 @@ const nextConfig = {
     return backend
       ? [
           { source: "/api/:path*", destination: `${backend}/api/:path*` },
+          { source: "/hooks/deploy/:token", destination: `${backend}/hooks/deploy/:token` },
           { source: "/llms.txt", destination: `${backend}/llms.txt` },
         ]
       : [];

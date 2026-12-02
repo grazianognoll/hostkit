@@ -42,4 +42,4 @@
 - Automatic recovery of quota-blocked databases and remaining unmanaged drift, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
 - Tenant team roles, browser file management, searchable archival access logs, cron management, one-click installs, staging workflows. [Release deployment status](docs/DEPLOYS.md)
 
-- Git deployment credentials and webhooks, panel deployment controls, internet-enabled build egress policy, and masked build process logs. [Artifact deployment limits](docs/DEPLOYS.md)
+- Git deployments in container host mode, internet-enabled package builds, remote artifact URLs, and raw masked build process logs. The systemd Git path, repository-bound credentials, push webhooks, and panel deployment controls are implemented. Production Git and webhook acceptance still requires a quota-enabled Linux test host. [Deployment limits](docs/DEPLOYS.md)

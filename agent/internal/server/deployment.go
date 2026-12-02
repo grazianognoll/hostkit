@@ -38,6 +38,42 @@ func (s *Server) handleDeployment(w http.ResponseWriter, r *http.Request) {
 		s.writeSigned(w, r, http.StatusBadRequest, map[string]string{"error": "invalid deployment artifact"})
 		return
 	}
+	s.runDeployment(w, r, req.executeRequest, func(ctx context.Context) (*os.File, int) {
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(5 * time.Minute))
+		artifact, err := os.CreateTemp("", "hostkit-deploy-*")
+		if err != nil {
+			return nil, http.StatusServiceUnavailable
+		}
+		defer os.Remove(artifact.Name())
+		hash := sha256.New()
+		n, err := io.Copy(io.MultiWriter(artifact, hash), deploymentReader{ctx, http.MaxBytesReader(w, r.Body, limit)})
+		if err != nil || n == 0 || !hmac.Equal(hash.Sum(nil), digest) {
+			artifact.Close()
+			return nil, http.StatusBadRequest
+		}
+		return artifact, http.StatusOK
+	})
+}
+
+func (s *Server) handleGitDeployment(w http.ResponseWriter, r *http.Request) {
+	if !s.isAuthorized(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid signature"})
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 24<<10))
+	if err != nil || !s.signatures.verify(r.Header, raw) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid signature"})
+		return
+	}
+	var req executeRequest
+	if json.Unmarshal(raw, &req) != nil || req.Action != actions.ActionDeployRelease || req.JobID <= 0 {
+		s.writeSigned(w, r, http.StatusBadRequest, map[string]string{"error": "invalid deployment metadata"})
+		return
+	}
+	s.runDeployment(w, r, req, func(context.Context) (*os.File, int) { return nil, http.StatusOK })
+}
+
+func (s *Server) runDeployment(w http.ResponseWriter, r *http.Request, req executeRequest, load func(context.Context) (*os.File, int)) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	state := &agentDeployment{cancel: cancel}
@@ -47,22 +83,20 @@ func (s *Server) handleDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.deployments.Delete(key)
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(5 * time.Minute))
-	artifact, err := os.CreateTemp("", "hostkit-deploy-*")
-	if err != nil {
-		s.writeSigned(w, r, http.StatusServiceUnavailable, map[string]string{"error": "artifact staging unavailable"})
-		return
+	artifact, loadStatus := load(ctx)
+	if artifact != nil {
+		defer artifact.Close()
 	}
-	defer os.Remove(artifact.Name())
-	defer artifact.Close()
-	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(artifact, hash), deploymentReader{ctx, http.MaxBytesReader(w, r.Body, limit)})
 	if state.wasCanceled() {
 		s.writeSigned(w, r, http.StatusOK, executeResponse{Status: "canceled"})
 		return
 	}
-	if err != nil || n == 0 || !hmac.Equal(hash.Sum(nil), digest) {
-		s.writeSigned(w, r, http.StatusBadRequest, map[string]string{"error": "invalid deployment artifact"})
+	if loadStatus != http.StatusOK {
+		message := "invalid deployment artifact"
+		if loadStatus == http.StatusServiceUnavailable {
+			message = "artifact staging unavailable"
+		}
+		s.writeSigned(w, r, loadStatus, map[string]string{"error": message})
 		return
 	}
 	phases := []deploymentPhase{}

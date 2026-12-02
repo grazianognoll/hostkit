@@ -113,6 +113,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/actions", s.handleActions)
 	mux.HandleFunc("/v1/execute", s.handleExecute)
 	mux.HandleFunc("POST /v1/deployment", s.handleDeployment)
+	mux.HandleFunc("POST /v1/deployment/git", s.handleGitDeployment)
 	mux.HandleFunc("POST /v1/deployment/cancel", s.cancelDeployment)
 	mux.HandleFunc("POST /v1/ping", s.handlePing)
 	return mux

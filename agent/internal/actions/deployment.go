@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/emanuele/hostkit/agent/internal/deployarchive"
+	"github.com/emanuele/hostkit/agent/internal/gitdeploy"
 )
 
 const (
@@ -34,11 +35,12 @@ func (e *Executor) ExecuteDeployment(ctx context.Context, tenant string, payload
 func (e *Executor) deployment(ctx context.Context, action string, payload json.RawMessage) (string, error) {
 	var req struct {
 		siteCommandInput
-		Number         int64        `json:"number"`
-		Format         string       `json:"format"`
-		Keep           int          `json:"keep"`
-		Build          releaseBuild `json:"build"`
-		ExpectedActive *int64       `json:"expected_active"`
+		Number         int64              `json:"number"`
+		Format         string             `json:"format"`
+		Keep           int                `json:"keep"`
+		Build          releaseBuild       `json:"build"`
+		Git            *gitdeploy.Request `json:"git,omitempty"`
+		ExpectedActive *int64             `json:"expected_active"`
 	}
 	if json.Unmarshal(payload, &req) != nil || req.SiteID <= 0 || req.Number < 0 || req.Keep < 1 || req.Keep > 20 {
 		return "", fmt.Errorf("invalid deployment metadata")
@@ -69,15 +71,25 @@ func (e *Executor) deployment(ctx context.Context, action string, payload json.R
 		return "", fmt.Errorf("active release does not match deployment metadata")
 	}
 	var size int64
+	var gitCommit string
 	var progress func(string)
 	if action == ActionDeployRelease {
 		artifact, _ := ctx.Value(deploymentArtifactKey{}).(deploymentArtifact)
-		if artifact.file == nil || artifact.commit == nil || artifact.progress == nil {
+		if artifact.commit == nil || artifact.progress == nil || (artifact.file == nil) != (req.Format == "git") || (req.Git != nil) != (req.Format == "git") {
 			return "", fmt.Errorf("artifact upload required")
 		}
 		progress = artifact.progress
 		if req.Build.Preset != "" && req.Build.Preset != "none" && !e.buildQuotaReady(ctx, req.AccountInput) {
 			return "", fmt.Errorf("build requires an enforced tenant disk quota")
+		}
+		if req.Git != nil {
+			progress("clone")
+			artifact.file, gitCommit, err = e.fetchGitRelease(ctx, req.UID, *req.Git, req.Build)
+			if err != nil {
+				return "", fmt.Errorf("isolated Git fetch failed")
+			}
+			defer artifact.file.Close()
+			req.Format = "tar.gz"
 		}
 		progress("extract")
 		build := func() {
@@ -105,7 +117,7 @@ func (e *Executor) deployment(ctx context.Context, action string, payload json.R
 		return "", err
 	}
 	pruned := e.pruneSiteReleases(req.SiteID, req.Number, previousNumber, req.Keep)
-	result, err := json.Marshal(map[string]any{"number": req.Number, "previous": previousNumber, "size": size, "pruned": pruned})
+	result, err := json.Marshal(map[string]any{"number": req.Number, "previous": previousNumber, "size": size, "pruned": pruned, "git_commit": gitCommit})
 	return string(result), err
 }
 

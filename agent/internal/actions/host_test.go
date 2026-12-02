@@ -20,3 +20,12 @@ func (f fakeHost) runDiscard(ctx context.Context, input io.Reader, env []string,
 	_, err := f.run(ctx, "", input, env, executable, args...)
 	return err
 }
+
+func (f fakeHost) runStream(ctx context.Context, input io.Reader, output io.Writer, executable string, args ...string) error {
+	raw, err := f.run(ctx, "", input, nil, executable, args...)
+	if err != nil {
+		return err
+	}
+	_, err = output.Write(raw)
+	return err
+}

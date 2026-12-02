@@ -12,29 +12,31 @@ var (
 )
 
 type SiteRelease struct {
-	Number         int64  `json:"number"`
-	Source         string `json:"source"`
-	ArtifactSHA256 string `json:"artifact_sha256,omitempty"`
-	Status         string `json:"status"`
-	CreatedAt      int64  `json:"created_at"`
-	ActivatedAt    *int64 `json:"activated_at"`
-	Size           int64  `json:"size_bytes"`
-	DeploymentID   *int64 `json:"-"`
-	TriggeredBy    *int64 `json:"triggered_by_api_key_id,omitempty"`
-	Pruned         bool   `json:"pruned"`
+	GitURL, GitRef, GitCommit, TriggerKind string
+	Number                                 int64  `json:"number"`
+	Source                                 string `json:"source"`
+	ArtifactSHA256                         string `json:"artifact_sha256,omitempty"`
+	Status                                 string `json:"status"`
+	CreatedAt                              int64  `json:"created_at"`
+	ActivatedAt                            *int64 `json:"activated_at"`
+	Size                                   int64  `json:"size_bytes"`
+	DeploymentID                           *int64 `json:"-"`
+	TriggeredBy                            *int64 `json:"triggered_by_api_key_id,omitempty"`
+	Pruned                                 bool   `json:"pruned"`
 }
 
 type SiteDeployment struct {
-	JobID       int64     `json:"id"`
-	SiteID      int64     `json:"site_id"`
-	Number      int64     `json:"release_number"`
-	Operation   string    `json:"operation"`
-	Format      string    `json:"-"`
-	ArtifactRef string    `json:"-"`
-	CreatedAt   int64     `json:"created_at"`
-	Status      JobStatus `json:"status"`
-	PhasesJSON  string    `json:"-"`
-	Digest      string    `json:"-"`
+	GitURL, GitRef, GitSubdir, BuildOverride string
+	JobID                                    int64     `json:"id"`
+	SiteID                                   int64     `json:"site_id"`
+	Number                                   int64     `json:"release_number"`
+	Operation                                string    `json:"operation"`
+	Format                                   string    `json:"-"`
+	ArtifactRef                              string    `json:"-"`
+	CreatedAt                                int64     `json:"created_at"`
+	Status                                   JobStatus `json:"status"`
+	PhasesJSON                               string    `json:"-"`
+	Digest                                   string    `json:"-"`
 }
 
 type DeploymentSettings struct {
@@ -45,6 +47,14 @@ type DeploymentSettings struct {
 }
 
 type DeploymentRepository interface {
+	Credential(context.Context, int64, int64) (DeployCredential, error)
+	SetCredential(context.Context, int64, int64, DeployCredential) error
+	DeleteCredential(context.Context, int64, int64) error
+	Hook(context.Context, int64, int64, string) (DeployHook, error)
+	SetHook(context.Context, DeployHook) error
+	DeleteHook(context.Context, int64, int64) error
+	RecordHookDelivery(context.Context, int64, string, int64, int64) error
+	SetGitCommit(context.Context, SiteDeployment, string) error
 	Admit(context.Context, int64, int64, int64) error
 	Reserve(context.Context, int64, SiteRelease) (int64, error)
 	Create(context.Context, SiteDeployment) error
@@ -88,27 +98,30 @@ func (r SQLDeployments) Reserve(ctx context.Context, site int64, release SiteRel
 		VALUES ($1,0,'manual','active',$2) ON CONFLICT (site_id,number) DO NOTHING`, site, release.CreatedAt); err != nil {
 		return 0, err
 	}
+	if release.Source == "" {
+		release.Source = "tarball"
+	}
 	var number int64
-	err := db.QueryRowContext(ctx, `INSERT INTO site_releases(site_id,number,source,status,artifact_sha256,created_at,triggered_by)
-		SELECT $1,MAX(number)+1,'tarball','building',$2,$3,$4 FROM site_releases WHERE site_id=$1 RETURNING number`,
-		site, release.ArtifactSHA256, release.CreatedAt, release.TriggeredBy).Scan(&number)
+	err := db.QueryRowContext(ctx, `INSERT INTO site_releases(site_id,number,status,artifact_sha256,created_at,triggered_by,source,git_url,git_ref,trigger_kind)
+		SELECT $1,MAX(number)+1,'building',$2,$3,$4,$5,$6,$7,$8 FROM site_releases WHERE site_id=$1 RETURNING number`,
+		site, release.ArtifactSHA256, release.CreatedAt, release.TriggeredBy, release.Source, release.GitURL, release.GitRef, release.TriggerKind).Scan(&number)
 	return number, err
 }
 
 func (r SQLDeployments) Create(ctx context.Context, d SiteDeployment) error {
 	_, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, `INSERT INTO site_deployments
-		(job_id,site_id,release_number,operation,artifact_format,artifact_ref,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-		d.JobID, d.SiteID, d.Number, d.Operation, d.Format, d.ArtifactRef, d.CreatedAt)
+		(job_id,site_id,release_number,operation,artifact_format,artifact_ref,created_at,git_subdir,build_override) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		d.JobID, d.SiteID, d.Number, d.Operation, d.Format, d.ArtifactRef, d.CreatedAt, d.GitSubdir, d.BuildOverride)
 	return err
 }
 
-const deploymentSelect = `SELECT d.job_id,d.site_id,d.release_number,d.operation,d.artifact_format,d.artifact_ref,d.created_at,j.status,r.artifact_sha256,d.phases_json
+const deploymentSelect = `SELECT d.job_id,d.site_id,d.release_number,d.operation,d.artifact_format,d.artifact_ref,d.created_at,j.status,r.artifact_sha256,d.phases_json,COALESCE(r.git_url,''),COALESCE(r.git_ref,''),d.git_subdir,d.build_override
 	FROM site_deployments d JOIN jobs j ON j.id=d.job_id JOIN sites s ON s.id=d.site_id
 	JOIN site_releases r ON r.site_id=d.site_id AND r.number=d.release_number`
 
 func scanDeployment(row interface{ Scan(...any) error }) (SiteDeployment, error) {
 	var d SiteDeployment
-	err := row.Scan(&d.JobID, &d.SiteID, &d.Number, &d.Operation, &d.Format, &d.ArtifactRef, &d.CreatedAt, &d.Status, &d.Digest, &d.PhasesJSON)
+	err := row.Scan(&d.JobID, &d.SiteID, &d.Number, &d.Operation, &d.Format, &d.ArtifactRef, &d.CreatedAt, &d.Status, &d.Digest, &d.PhasesJSON, &d.GitURL, &d.GitRef, &d.GitSubdir, &d.BuildOverride)
 	return d, err
 }
 
@@ -135,7 +148,7 @@ func (r SQLDeployments) List(ctx context.Context, tenant, site, before int64, li
 }
 
 func (r SQLDeployments) Releases(ctx context.Context, tenant, site, before int64, limit int) ([]SiteRelease, error) {
-	rows, err := DatabaseConn(ctx, r.DB).QueryContext(ctx, `SELECT r.number,r.source,r.artifact_sha256,
+	rows, err := DatabaseConn(ctx, r.DB).QueryContext(ctx, `SELECT r.number,r.source,r.artifact_sha256,COALESCE(r.git_url,''),COALESCE(r.git_ref,''),COALESCE(r.git_commit,''),r.trigger_kind,
 		CASE WHEN r.status='building' AND EXISTS (
 			SELECT 1 FROM site_deployments d JOIN jobs j ON j.id=d.job_id
 			WHERE d.site_id=r.site_id AND d.release_number=r.number AND d.operation='deploy' AND j.status IN ('failed','dead','canceled')
@@ -150,7 +163,7 @@ func (r SQLDeployments) Releases(ctx context.Context, tenant, site, before int64
 	items := []SiteRelease{}
 	for rows.Next() {
 		var item SiteRelease
-		if err := rows.Scan(&item.Number, &item.Source, &item.ArtifactSHA256, &item.Status, &item.CreatedAt, &item.ActivatedAt, &item.Size, &item.TriggeredBy, &item.Pruned, &item.DeploymentID); err != nil {
+		if err := rows.Scan(&item.Number, &item.Source, &item.ArtifactSHA256, &item.GitURL, &item.GitRef, &item.GitCommit, &item.TriggerKind, &item.Status, &item.CreatedAt, &item.ActivatedAt, &item.Size, &item.TriggeredBy, &item.Pruned, &item.DeploymentID); err != nil {
 			return nil, err
 		}
 		items = append(items, item)

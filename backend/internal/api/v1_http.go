@@ -370,6 +370,8 @@ func v1ValidateFields(fields string, input map[string]json.RawMessage) string {
 			destination = new(bool)
 		case "strings":
 			destination = new([]string)
+		case "git_source":
+			destination = new(map[string]json.RawMessage)
 		case "redirects":
 			destination = new([]repository.DomainRedirect)
 		default:
@@ -394,7 +396,7 @@ func (s *Server) v1Reserve(w http.ResponseWriter, r *http.Request, tenantID, key
 	if len(values) == 0 {
 		return nil, true
 	}
-	if r.Method == GET || len(values) != 1 || !v1IdempotencyKey.MatchString(values[0]) {
+	if r.Method == GET || (r.Method == PUT && strings.HasSuffix(r.URL.Path, "/deploy-webhook")) || len(values) != 1 || !v1IdempotencyKey.MatchString(values[0]) {
 		writeV1Error(w, 400, "invalid_request", map[string]any{"param": "Idempotency-Key"})
 		return nil, false
 	}

@@ -76,3 +76,34 @@ func TestDeploymentSignedArtifactAndCancelScope(t *testing.T) {
 		}
 	}
 }
+
+func TestGitDeploymentVerifiesSignatureAndTenant(t *testing.T) {
+	t.Setenv("CLIENTS_ROOT", t.TempDir())
+	t.Setenv("AGENT_SIGNING_KEY", "")
+	const token = "deployment-test-token"
+	const tenant = "t0000000000000001"
+	const foreign = "t0000000000000002"
+	handler := New(actions.NewRegistry(), token).Handler()
+	original := fmt.Appendf(nil, `{"action":"deploy_release","tenant":%q,"job_id":9,"payload":{"tenant_linux_user":%q,"site_id":1,"format":"git","git":{"credential":"git-secret-test-canary"}}}`, tenant, tenant)
+	mismatched := bytes.Replace(original, []byte(`"tenant_linux_user":"`+tenant), []byte(`"tenant_linux_user":"`+foreign), 1)
+	for i, tc := range []struct {
+		name         string
+		signed, body []byte
+		status       int
+		result       string
+	}{
+		{"tampered tenant", original, mismatched, 401, "invalid signature"},
+		{"signed foreign account", mismatched, mismatched, 200, `"status":"failed"`},
+		{"replayed request", mismatched, mismatched, 401, "invalid signature"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := min(i, 1) + 1
+			r := deploymentTestRequest("/v1/deployment/git", token, fmt.Sprintf("%032x", id), tc.signed, tc.body)
+			out := httptest.NewRecorder()
+			handler.ServeHTTP(out, r)
+			if out.Code != tc.status || !bytes.Contains(out.Body.Bytes(), []byte(tc.result)) || bytes.Contains(out.Body.Bytes(), []byte("git-secret-test-canary")) {
+				t.Fatalf("unexpected response status %d", out.Code)
+			}
+		})
+	}
+}

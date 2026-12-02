@@ -48,4 +48,5 @@
 ## Artifact deployment follow-up
 
 - [ ] Verify archive deployments and offline build presets on a quota-enabled Linux host with real containers and PostgreSQL.
-- [ ] Add Git source security and credentials, signed deployment webhooks and panel controls.
+- [x] Add Git source isolation and credentials, authenticated deployment webhooks and panel controls.
+- [ ] Verify HTTPS and SSH Git fetches and GitHub and GitLab deliveries on a configured systemd Linux host.
