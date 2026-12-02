@@ -265,6 +265,30 @@ func (s *Server) routes() *routeMux {
 	register("/api/admin/tenants/{tenant}/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet, http.MethodPost), sessionOnly)
 	register("/api/admin/tenants/{tenant}/plan", admin(s.handleTenantPlan), sessionOnly)
 	register("/api/admin/tenants/{tenant}/billing/usage", admin(s.handleBillingUsage), sessionOnly)
+	cpanelAdmin := func(handler http.HandlerFunc) http.Handler {
+		return s.withBrowserOrigin(admin(handler), http.MethodGet, http.MethodPost)
+	}
+	register("/api/admin/cpanel-imports", cpanelAdmin(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			s.handleCPanelImports(w, r)
+		case http.MethodPost:
+			s.handleCPanelUpload(w, r)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}), sessionOnly)
+	register("/api/admin/cpanel-imports/pull", cpanelAdmin(s.handleCPanelPull), sessionOnly)
+	register("/api/admin/cpanel-imports/{import}", cpanelAdmin(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		s.handleCPanelImport(w, r)
+	}), sessionOnly)
+	register("/api/admin/cpanel-imports/{import}/cancel", cpanelAdmin(s.handleCPanelCancel), sessionOnly)
+	register("/api/admin/cpanel-imports/{import}/confirm", cpanelAdmin(s.handleCPanelConfirm), sessionOnly)
+	register("/api/admin/cpanel-imports/{import}/resume", cpanelAdmin(s.handleCPanelResume), sessionOnly)
 	register("/api/admin/tenants", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenants), repository.RoleAdmin))), keyMethods(GET, apikeys.AdminRead))
 	register("/api/admin/tenants/{tenant}/reconcile", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminReconcile), repository.RoleAdmin))), http.MethodGet, http.MethodPost), sessionOnly)
 	register("/api/admin/tenants/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminTenantFeatures), repository.RoleAdmin))), sessionOnly)
@@ -289,6 +313,7 @@ func (s *Server) routes() *routeMux {
 	register("/api/me/container-limits", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeContainerLimits), repository.RoleClient))), sessionOnly)
 	register("/api/me/access-stats", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeAccessStats), repository.RoleClient))), sessionOnly)
 	register("/api/me/databases", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDatabases), repository.RoleClient))), http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch), keyMethods(GET, apikeys.Read, POST, apikeys.DatabasesWrite, DELETE, apikeys.DatabasesWrite, PATCH, apikeys.DatabasesWrite))
+
 	for path, role := range map[string]repository.Role{"/api/me/databases/cleanup": repository.RoleClient, "/api/admin/databases/cleanup": repository.RoleAdmin} {
 		register(path, s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handlePostgresCleanup), role))), http.MethodGet, http.MethodPost, http.MethodDelete), sessionOnly)
 		register(path+"/operations", s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handlePostgresCleanupOperation), role))), http.MethodPost), sessionOnly)
@@ -1279,6 +1304,10 @@ func (s *Server) handleAdminJobs(w http.ResponseWriter, r *http.Request) {
 		decoder.UseNumber()
 		if err := decoder.Decode(&payloadAny); err != nil || payloadAny == nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "input must be a JSON object"})
+			return
+		}
+		if strings.HasPrefix(req.Action, "cpanel_") {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "use the dedicated cPanel importer"})
 			return
 		}
 		if strings.HasPrefix(req.Action, "backup_") {

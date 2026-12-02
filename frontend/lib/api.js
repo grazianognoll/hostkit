@@ -11,7 +11,8 @@ export function readCsrf() {
 export async function api(path, { method = "GET", body, signal, csrf, headers, redirectOnUnauthorized = true } = {}) {
   method = method.toUpperCase();
   const requestHeaders = new Headers(headers);
-  if (body !== undefined) requestHeaders.set("Content-Type", "application/json");
+  const multipart = typeof FormData !== "undefined" && body instanceof FormData;
+  if (body !== undefined && !multipart) requestHeaders.set("Content-Type", "application/json");
   if (method !== "GET" && method !== "HEAD") {
     const token = csrf || readCsrf();
     if (token) requestHeaders.set("X-CSRF-Token", token);
@@ -20,7 +21,7 @@ export async function api(path, { method = "GET", body, signal, csrf, headers, r
   try {
     response = await fetch(API_BASE + path, {
       method, credentials: "include", cache: "no-store", signal,
-      headers: requestHeaders, body: body === undefined ? undefined : JSON.stringify(body),
+      headers: requestHeaders, body: multipart || body === undefined ? body : JSON.stringify(body),
     });
   } catch (error) {
     if (signal?.aborted) throw error;

@@ -6,6 +6,7 @@
 - Tenant provisioning and suspension, SFTP keys and password controls, static/PHP/Node site lifecycle, renewable DNS ownership checks, DNS pointing diagnostics and per-domain redirects.
 - Private customer MySQL and PostgreSQL with agent-confirmed lifecycle, scoped users and grants, usage collection and size-limit enforcement. MySQL remote allowlists require a separate TLS-enabled deployment.
 - Mailcow and Docker Mailserver ownership-checked domain deletion and mailbox lifecycle, alias sync, quotas and health, manual DNS instructions and Cloudflare mail DNS publishing and verification.
+- Admin cPanel backup upload or SSH pull, saved dry-run plans, and resumable tenant and draft website import. [cPanel migration](docs/MIGRATION-CPANEL.md)
 - Restic backup runs, retention, history and restore for managed webroots, customer database dumps and Maildir. Web replacement automatically recreates and verifies active site containers and rolls back on failure. Database imports stage into a fresh managed database. Mail import records per-mailbox completion and reports partial results.
 - Job leases, retries, dead letters, idempotency for supported operations, tenant drift inventory and limited repairs, including PostgreSQL table, sequence and default-privilege grants, audit, monitoring, plans, tenant overrides, daily usage summaries and signed billing webhook delivery and public HTTPS tenant job webhooks. Admin views cover global health, tenant details, plans and billing delivery.
 - Optional Stripe subscriptions with hosted Checkout and Customer Portal, linked plan prices, and billing-specific grace, suspension and recovery.
@@ -26,6 +27,8 @@
 - Production acceptance checks for SFTP, quota enforcement, public TLS, mail delivery, live customer PostgreSQL and remote MySQL. The fresh-install test exercises local restic recovery in a disposable Linux container stack.
 
 ## Still missing
+
+- Automated cPanel database and mail restore, source hash reuse, application credential rewrites, and archived certificate import.
 
 - Online shrink of Compose-only loop-backed filesystems and automatic migration from measured homes. The standalone agent uses the raw Docker socket.
 

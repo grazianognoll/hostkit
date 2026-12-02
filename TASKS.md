@@ -2,6 +2,8 @@
 
 ## Implemented
 
+- cPanel archive inventory, SSH pull and upload, conflicts, and resumable draft website import. [cPanel migration](docs/MIGRATION-CPANEL.md)
+
 - [x] Session auth, Argon2id, admin MFA, tenant identity and HMAC-signed agent actions.
 - [x] Tenant and administrator API keys with scoped authentication, session-only management, limits, and audit attribution.
 - [x] Tenant provisioning and suspension, SFTP policy, site runtimes and routing, disk quotas and per-tenant aggregate container limits.
@@ -19,6 +21,8 @@
 - [x] Opt-in and on-demand recreation of missing managed resources with throttling, alerts, auditing and password resets.
 
 ## Operator acceptance
+
+- Verify the cPanel workflow with a real source account, source SSH permissions, and staging mounts on Debian or Ubuntu.
 
 - [ ] Run the production guide with the systemd agent on Debian or Ubuntu and validate host firewall, SFTP, quotas and public HTTPS.
 - [ ] Validate monitoring, real mail delivery, DNS changes, backup escrow and off-host restore.

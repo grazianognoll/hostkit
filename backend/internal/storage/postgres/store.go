@@ -122,6 +122,10 @@ func (s *Store) PostgresCleanup() repository.CleanupRepository {
 	return repository.SQLCleanup{DB: s.db}
 }
 
+func (s *Store) CPanelImports() repository.CPanelImports {
+	return repository.SQLCPanelImports{DB: s.db}
+}
+
 func (s *Store) APIKeys() repository.APIKeyRepository {
 	return repository.SQLAPIKeys{DB: s.db, Postgres: true}
 }

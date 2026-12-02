@@ -253,3 +253,7 @@ Generated websites use dedicated site edge and internal DB bridges. Only matchin
 Recreation is off by default and supports report-only and per-class automatic enrollment. An administrator can request recreation of a selected drift item. The worker verifies fresh absence against current tenant reservations and enforces an hourly per-tenant limit and a missing-entry circuit breaker. Successful confirmation resolves the drift with reason `recreated`. Recreated databases and mailboxes are empty, database logins are locked, and affected credentials require a customer reset. See [operations](docs/OPERATIONS.md#recreate-missing-resources).
 
 `HOSTKIT_HOST_MODE=container` selects the standalone Compose agent and OpenSSH SFTP service. It stores managed accounts in a shared volume and uses the same tenant identity and signed job scope. The default remains `systemd`.
+
+### cPanel import
+
+Administrators can upload or pull cPanel full backups, review saved plans, and confirm a lease-tracked job that provisions a new tenant and copies website files into draft sites. Reads and writes require an admin session and state changes require CSRF. Archive upload and pull require recent sign-in. The importer uses a tenant-bound delivery on the agent and leaves production deployment and cutover to the operator. See [cPanel migration](docs/MIGRATION-CPANEL.md).

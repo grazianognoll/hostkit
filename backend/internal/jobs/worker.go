@@ -18,6 +18,7 @@ import (
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
 	"github.com/emanuele/hostkit/backend/internal/alerting"
+	"github.com/emanuele/hostkit/backend/internal/cpanel"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
@@ -64,10 +65,18 @@ func NewWorker(store repository.Store, defaultAgent *agentclient.Client, logger 
 func (w *Worker) ConfigureQuotaResume(percent int) { w.quotaResumePercent = percent }
 
 func (w *Worker) Start(ctx context.Context, interval time.Duration) {
+	w.loop(ctx, interval, w.ProcessOnce)
+}
+
+func (w *Worker) StartCPanelImports(ctx context.Context, interval time.Duration) {
+	w.loop(ctx, interval, w.ProcessCPanelImportOnce)
+}
+
+func (w *Worker) loop(ctx context.Context, interval time.Duration, process func(context.Context) error) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		if err := w.ProcessOnce(ctx); err != nil && err != sql.ErrNoRows && ctx.Err() == nil {
+		if err := process(ctx); err != nil && err != sql.ErrNoRows && ctx.Err() == nil {
 			w.logger.Error("job worker error", "error", err)
 		}
 		select {
@@ -79,7 +88,15 @@ func (w *Worker) Start(ctx context.Context, interval time.Duration) {
 }
 
 func (w *Worker) ProcessOnce(ctx context.Context) error {
-	job, err := w.store.Jobs().ClaimNextPending(ctx)
+	return w.processNext(ctx, w.store.Jobs().ClaimNextPending)
+}
+
+func (w *Worker) ProcessCPanelImportOnce(ctx context.Context) error {
+	return w.processNext(ctx, w.store.Jobs().ClaimCPanelImport)
+}
+
+func (w *Worker) processNext(ctx context.Context, claim func(context.Context) (repository.Job, error)) error {
+	job, err := claim(ctx)
 	if err != nil {
 		return err
 	}
@@ -95,6 +112,10 @@ func (w *Worker) ProcessOnce(ctx context.Context) error {
 			detail = *job.Error
 		}
 		return w.finish(ctx, job, repository.JobDead, detail)
+	}
+
+	if payload.Action == cpanel.WebJob {
+		return w.importCPanelWeb(ctx, job, payload)
 	}
 
 	switch payload.Action {
@@ -524,7 +545,7 @@ func ActionMaxAttempts(action string) int {
 	switch action {
 	case "collect_resource_usage", "collect_access_stats", "site_status", TenantInventoryAction, DatabaseQuotaRepairAction, postgresObjectRepairAction, PlanDatabaseQuotaAction, PlanMailQuotaAction:
 		return 5
-	case "create_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys",
+	case cpanel.WebJob, "create_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys",
 		"set_disk_quota", "set_container_limits", "set_tenant_suspension", "site_start", "site_stop", "site_deploy",
 		"mysql_create_database", "mysql_drop_database", "mysql_create_user", "mysql_set_password", "postgres_set_password", "mysql_drop_user", "mysql_grant", "mysql_revoke",
 		"postgres_create_database", "postgres_drop_database", "postgres_create_user", "postgres_drop_user", "postgres_grant", "postgres_revoke",

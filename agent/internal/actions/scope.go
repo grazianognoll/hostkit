@@ -126,6 +126,9 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		defer files.Close()
 		scoped := *e
 		scoped.files = files
+		if action == ActionCPanelCopyWeb {
+			return scoped.copyCPanelWeb(ctx, tenant, payload)
+		}
 		return scoped.execute(action, payload)
 	case scopeDatabase:
 		if err := validateDatabaseScope(action, tenant, payload); err != nil {

@@ -10,7 +10,7 @@ import (
 // --- User ---
 
 func (r *userRepo) Create(ctx context.Context, u repository.User) (repository.User, error) {
-	row := r.db.QueryRowContext(ctx, `INSERT INTO users (tenant_id, role, username, password_hash, status) VALUES ($1,$2,$3,$4,$5) RETURNING id, tenant_id, role, username, password_hash, status, created_at, updated_at`, u.TenantID, u.Role, u.Username, u.PasswordHash, u.Status)
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `INSERT INTO users (tenant_id, role, username, password_hash, status) VALUES ($1,$2,$3,$4,$5) RETURNING id, tenant_id, role, username, password_hash, status, created_at, updated_at`, u.TenantID, u.Role, u.Username, u.PasswordHash, u.Status)
 	return scanUser(row)
 }
 func (r *userRepo) Update(ctx context.Context, u repository.User) (repository.User, error) {
@@ -73,26 +73,23 @@ func (r *tenantRepo) Create(ctx context.Context, t repository.Tenant) (repositor
 	if err != nil {
 		return repository.Tenant{}, err
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return repository.Tenant{}, err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `LOCK TABLE tenants IN SHARE ROW EXCLUSIVE MODE`); err != nil {
-		return repository.Tenant{}, err
-	}
-	row := tx.QueryRowContext(ctx, `
+	var created repository.Tenant
+	err = repository.DatabaseTransaction(ctx, r.db, 0, true, func(ctx context.Context) error {
+		tx := repository.DatabaseConn(ctx, r.db)
+		if _, err := tx.ExecContext(ctx, `LOCK TABLE tenants IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+			return err
+		}
+		row := tx.QueryRowContext(ctx, `
  INSERT INTO tenants (client_name,linux_user,base_path,status,agent_id,system_id,unix_uid)
  SELECT $1,$2,$3,$4,$5,$2,COALESCE(MAX(unix_uid)+1,$6)
  FROM tenants WHERE unix_uid BETWEEN $6 AND $7
  HAVING COALESCE(MAX(unix_uid)+1,$6) <= $7
  RETURNING id,client_name,system_id,unix_uid,status,service_status_job_id,agent_id,created_at,updated_at
  `, t.ClientName, systemID, repository.TenantBasePath(systemID), t.Status, t.AgentID, minUID, maxUID)
-	created, err := scanTenant(row)
-	if err != nil {
-		return repository.Tenant{}, err
-	}
-	return created, tx.Commit()
+		created, err = scanTenant(row)
+		return err
+	})
+	return created, err
 }
 func (r *tenantRepo) Update(ctx context.Context, t repository.Tenant) (repository.Tenant, error) {
 	row := r.db.QueryRowContext(ctx, `UPDATE tenants SET client_name=$1,agent_id=$2,updated_at=NOW() WHERE id=$3 RETURNING id,client_name,system_id,unix_uid,status,service_status_job_id,agent_id,created_at,updated_at`, t.ClientName, t.AgentID, t.ID)

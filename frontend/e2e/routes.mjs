@@ -20,6 +20,7 @@ export const routes = [
   ["/admin/api-keys", "Admin API keys", "admin"],
   ["/admin/agents", "Agents", "admin"],
   ["/admin/backups", "Tenant backups", "admin"],
+  ["/admin/cpanel", "cPanel imports", "admin"],
   ["/admin/billing", "Billing", "admin"],
   ["/admin/dashboard", "Admin dashboard", "admin"],
   ["/admin/features", "Features", "admin"],

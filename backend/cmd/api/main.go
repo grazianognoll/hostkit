@@ -241,6 +241,7 @@ func main() {
 	}
 
 	go worker.Start(ctx, 2*time.Second)
+	go worker.StartCPanelImports(ctx, 2*time.Second)
 	go worker.RunBackupWorker(ctx, backupsEnabled)
 	if backupsEnabled {
 		go worker.RunBackupScheduler(ctx)
