@@ -79,3 +79,28 @@ Optional settings go on the HostKit API. `HOSTKIT_MAIL_SPF` replaces the default
 - With `HOSTKIT_DMS_DATA` on the agent, HostKit backs up only the managed `<domain>/<local>` Maildirs. Set `BACKUP_MAIL_IMPORT_ROOT` on both the agent and Compose project for live imports. See [Tenant backups](BACKUP.md). Back up the DMS state volume separately if you need to recover queues.
 - A provider switch is a planned migration. Pause workers and back up control-plane and mail data. Export or transfer messages with an IMAP migration tool or a compatible Maildir import, provision fresh HostKit-owned target accounts and aliases, and plan password resets where necessary. Existing Mailcow markers, alias IDs and credentials are provider-specific. Start with an empty target and reconcile or recreate the panel reservations during the cutover. Test with a separate domain first, lower DNS TTLs ahead of the cutover, and update MX and DKIM to the target values. Keep the source available for rollback until deliveries and representative mailbox restores have been verified.
 - Run the local container test with `cd agent && HOSTKIT_DMS_LIVE_TEST=1 go test -v ./internal/actions -run '^TestDMSLive$' -count=1`. It uses temporary bind mounts, a test TLS certificate, and randomly assigned loopback ports.
+
+## Webmail
+
+Mailcow deployments use the bundled SOGo service at `https://${HOSTKIT_MAIL_HOST}/SOGo`. Keep SOGo and its HTTPS endpoint enabled in Mailcow.
+
+Docker Mailserver deployments can opt into Roundcube. The upstream `roundcube/roundcubemail` Apache image is pinned by version and manifest digest and provides native Linux amd64 and arm64 builds. Roundcube supports IMAP, SMTP and local SQLite, so this deployment runs without a second database service. [Roundcube Docker image](https://hub.docker.com/r/roundcube/roundcubemail)
+
+1. Choose an operator-owned DNS hostname such as `webmail.example.net`, distinct from the mail and panel names and outside customer control. Check for existing site routes and DNS entries before enabling it. Point a DNS-only A record and any working AAAA record to HostKit's Traefik. Allow public TCP 80/443 for the web entry points and HTTP ACME challenge. Use a trusted certificate for `HOSTKIT_MAIL_HOST` on DMS, with a full chain and a matching DNS SAN.
+2. Set `HOSTKIT_WEBMAIL_HOST=webmail.example.net` in the DMS Compose environment file, the panel's Compose environment, and the agent and doctor's environments. Set `HOSTKIT_PANEL_HOST` in the Compose environment as well when the panel has a public hostname. Use lowercase DNS names without schemes, paths, or port overrides. Start or update the HostKit panel project first so its Traefik creates `hostkit-webmail-ingress`.
+3. Add the webmail overlay to the **existing DMS Compose project**, using its existing environment file and project name. Keep any optional mail-port overlay you already use. The command below uses the project name `hostkit-mail`.
+
+   ```sh
+   docker compose --env-file /etc/hostkit/dms.env -p hostkit-mail \
+     -f deploy/docker-mailserver/compose.yml \
+     -f deploy/docker-mailserver/compose.webmail.yml --profile webmail up -d --wait
+   ```
+
+4. Restart the API and agent with the updated environment, then run `hostkit-doctor`. It checks the Roundcube container through the signed mail diagnostics and verifies the public TLS certificate for either provider. Open **Webmail** from a mail domain or mailbox and sign in with the full mailbox address and password. Test reading and sending mail with a disposable mailbox. For Mailcow, check SOGo's HTTP and container status on the Mailcow host.
+5. To disable Roundcube, stop and remove only the `webmail` service with the same project and overlay arguments, then clear `HOSTKIT_WEBMAIL_HOST` on the API, agent, and doctor. Keep the state volumes if you plan to re-enable it.
+
+Roundcube publishes no host ports. Traefik terminates HTTPS, redirects HTTP, applies browser security headers and limits requests per source IP to an average of 20 per second with a burst of 60. The limit is shared by users behind the same source address. With an upstream proxy, check Traefik's trusted forwarded-header and rate-limit source settings before exposing the service. The HTML interface uses inline scripts and styles, which the CSP permits. Roundcube sets Secure, HttpOnly, SameSite=Lax session cookies. The installer and all plugins are disabled. PHP caps each upload and the entire POST body at 10 MiB, so usable attachment size is lower. DMS message size limits still apply. Roundcube reaches DMS by its certificate hostname on a private bridge, over IMAPS on 993 and required STARTTLS submission on 587. Both connections verify the server certificate. HostKit links contain no mailbox credentials. Keep the Roundcube image current with reviewed upstream security releases.
+
+Back up the `webmail-db` and `webmail-keys` Compose volumes together using protected operator storage. Stop Roundcube before taking a filesystem-level copy of SQLite and preserve ownership and modes on restore. First startup generates the session encryption key in `webmail-keys`. Restrict access to the backups because they contain private account metadata and session material. Continue to back up DMS Maildirs, configuration and state separately.
+
+Per-customer aliases such as `webmail.customer.example` are future work. They require a verified hostname, a certificate and routing lifecycle, and safe creation and removal of a HostKit-managed Cloudflare CNAME.

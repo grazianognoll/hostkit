@@ -8,6 +8,7 @@
 - [x] Tenant and administrator API keys with scoped authentication, session-only management, limits, and audit attribution.
 - [x] Tenant provisioning and suspension, SFTP policy, site runtimes and routing, disk quotas and per-tenant aggregate container limits.
 - [x] Managed MySQL and PostgreSQL, quota enforcement, and opt-in remote MySQL.
+- [x] Optional Roundcube for Docker Mailserver, Mailcow SOGo links, and webmail diagnostics.
 - [x] Mailcow and Docker Mailserver lifecycle, managed aliases and manual or Cloudflare DNS.
 - [x] Control-plane follow-ups for tenant webhooks, credential revocation, impersonation, MFA rate limits, DNS ownership expiry and Mailcow deletion.
 - [x] Tenant restic backup, asset-level restore, history and retention, database staging and resumable mailbox import.

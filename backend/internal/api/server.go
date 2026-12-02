@@ -992,6 +992,10 @@ func (s *Server) handleMeSiteDomains(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		if mailconfig.Backend() == "docker-mailserver" && hostname == os.Getenv("HOSTKIT_WEBMAIL_HOST") {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "hostname is reserved for webmail"})
+			return
+		}
 		if len(domainChallengePrefix)+len(hostname) > 253 {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "hostname is too long for the verification record"})
 			return
@@ -2806,7 +2810,11 @@ func (s *Server) handleMeMailcowDomains(w http.ResponseWriter, r *http.Request) 
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list mailcow domains failed"})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"domains": items})
+		var domains []mailDomainResponse
+		for _, item := range items {
+			domains = append(domains, withWebmail(item))
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"domains": domains})
 	case http.MethodPost:
 		s.createMailDomain(w, r, *tenantID, p.User, false)
 	case http.MethodPatch:

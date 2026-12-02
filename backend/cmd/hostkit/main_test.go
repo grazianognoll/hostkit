@@ -114,6 +114,23 @@ func TestCLIFlagsAndOperations(t *testing.T) {
 	}
 }
 
+func TestCLIMailDomainsDisplaysWebmail(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/mail-domains" || r.URL.Query().Get("limit") != "5" {
+			t.Errorf("unexpected mail domain request: %s %s", r.Method, r.URL)
+		}
+		io.WriteString(w, `{"data":[{"id":"1","domain_name":"customer.example.test","webmail_url":"https://mail.example.test/SOGo"}]}`)
+	}))
+	defer server.Close()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOSTKIT_API_URL", server.URL)
+	t.Setenv("HOSTKIT_API_KEY", canaryKey)
+	code, out, stderr := runTestCLI(t, "", "mail", "domains", "--limit", "5")
+	if code != 0 || !strings.Contains(out, "https://mail.example.test/SOGo") {
+		t.Fatalf("mail domains exited %d, stdout %q, stderr %q", code, out, stderr)
+	}
+}
+
 func TestCLIHTTPExitCodesAndIdempotency(t *testing.T) {
 	for _, tc := range []struct {
 		name         string

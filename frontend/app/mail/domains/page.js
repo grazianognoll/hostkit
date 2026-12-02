@@ -54,6 +54,7 @@ export default function MailDomainsPage() {
             formatMiB(domain.QuotaMB), <CustomerStatus status={domain.MailcowActive ? "active" : failed[domain.DomainName] ? "failed" : "provisioning"} />,
             <div className="ui-actions">
               <Link href={`/mail/domains/dns?domain_id=${domain.ID}`}>DNS records</Link>
+              {domain.webmail_url && <a href={domain.webmail_url}>Webmail</a>}
               {!domain.MailcowActive && failed[domain.DomainName] && <Button size="sm" variant="secondary" loading={operation.busy}
                 onClick={() => provision({ domain_name: domain.DomainName, dns_provider: domain.DNSProvider, dns_token: "" })}>Retry setup</Button>}
               {domain.MailcowActive && <Button variant="danger" size="sm" loading={operation.busy} onClick={() => remove(domain)}>Delete</Button>}

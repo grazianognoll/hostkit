@@ -33,8 +33,9 @@ func Healthy(reported string, checks map[string]string) bool {
 			return false
 		}
 	}
-	for _, status := range checks {
-		if status != "ok" {
+	// Webmail availability is reported separately from mail delivery.
+	for name, status := range checks {
+		if name != "webmail_container" && status != "ok" {
 			return false
 		}
 	}

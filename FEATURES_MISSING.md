@@ -9,6 +9,7 @@
 - API artifact deployment with ZIP and tar.gz uploads, offline build presets, numbered releases, rollback and structured lifecycle logs. [Artifact deployments](docs/DEPLOYS.md)
 - Per-site environment variables with write-only secrets, queued runtime changes and restart, bounded site logs, and verified-zone DNS records through the customer API. [Site operations](docs/WEBSITES.md#environment-and-logs) · [Customer DNS records](docs/DNS-API.md)
 - Private customer MySQL and PostgreSQL with agent-confirmed lifecycle, scoped users and grants, usage collection and size-limit enforcement. MySQL remote allowlists require a separate TLS-enabled deployment.
+- Optional Roundcube webmail for Docker Mailserver and Mailcow SOGo links. Customer vanity webmail hostnames remain future work.
 - Mailcow and Docker Mailserver ownership-checked domain deletion and mailbox lifecycle, alias sync, quotas and health, manual DNS instructions and Cloudflare mail DNS publishing and verification.
 - Admin cPanel backup upload, SSH or WHM API pull, saved dry-run plans, resumable restores, and confirmed Cloudflare DNS cutover with managed-record rollback. [cPanel migration](docs/MIGRATION-CPANEL.md)
 - Restic backup runs, retention, history and restore for managed webroots, customer database dumps and Maildir. Web replacement automatically recreates and verifies active site containers and rolls back on failure. Database imports stage into a fresh managed database. Mail import records per-mailbox completion and reports partial results.

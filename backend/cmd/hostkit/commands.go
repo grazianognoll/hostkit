@@ -33,6 +33,7 @@ var commands = []command{
 	{"db list", "GET", "/databases", "", "limit cursor", false},
 	{"db user", "POST", "/database-users", "name", "engine wait", false},
 	{"db grant", "POST", "/database-grants", "database_id user_id", "privilege wait", false},
+	{"mail domains", "GET", "/mail-domains", "", "limit cursor", false},
 	{"mail domain", "POST", "/mail-domains", "domain_name", "wait", false},
 	{"mail mailbox", "POST", "/mailboxes", "mailcow_domain_id local_part", "wait", false},
 	{"mail alias", "POST", "/mail/aliases", "source destination", "wait", false},

@@ -35,6 +35,12 @@ From the checkout run `scripts/gen-env.sh`. It creates a new mode-0600 `.env` wi
 - `HOSTKIT_MAIL_HOST` on both services for email. Set `HOSTKIT_MAIL_BACKEND` consistently and install the selected mail stack separately. For Mailcow, put `MAILCOW_URL` and `MAILCOW_API_KEY` in the agent environment only. [Mail installation and DNS](EMAIL.md)
 - `HOSTKIT_BACKUPS_ENABLED=1` when you have configured at least one supported target in the agent environment. Plan backups land in local or S3-compatible restic repositories. Keep off-host copies and review [restore permissions and key escrow](BACKUP.md).
 
+| Environment variable | Applies to | Purpose |
+| --- | --- | --- |
+| `HOSTKIT_MAIL_BACKEND` | API, agent, doctor | Selects `mailcow` (default) or `docker-mailserver`. |
+| `HOSTKIT_MAIL_HOST` | API, agent, doctor, DMS Compose | Mail server DNS hostname. Mailcow webmail uses this host and the `/SOGo` path. |
+| `HOSTKIT_WEBMAIL_HOST` | API, agent, doctor, DMS Compose | Optional, unset by default. Sets the TLS hostname for the DMS Roundcube overlay and advertises the URL. |
+
 The overlay uses `172.30.0.0/24` for database infrastructure, `172.30.128.0/17` for site database bridges, `172.31.250.0/24`, `172.31.251.0/24`, and `172.31.252.0/24`. Check them against Docker, LAN and VPN networks before boot. If you change subnets, update the service endpoints, MySQL source and tenant host patterns, PostgreSQL HBA, agent bind address, and proxy allowlist together. The database services have no published ports. The agent connects from the host to the two dedicated customer database addresses on the Docker bridges.
 
 ```sh
@@ -206,5 +212,7 @@ For external Mailcow set `HOSTKIT_MAIL_BACKEND=mailcow`, `HOSTKIT_MAIL_HOST`, `M
 docker compose --env-file .env -p hostkit-mail -f deploy/docker-mailserver/compose.yml up -d --build
 make compose-standalone
 ```
+
+For Roundcube in Compose-only mode, follow the [webmail setup](EMAIL.md#webmail) and use `.env` with the same `-p hostkit-mail` arguments. Start or update the standalone panel project before applying the DMS webmail overlay. The shared Traefik ingress also serves Roundcube with the standalone public edge overlay and with the Pi profile. The pinned Roundcube image runs natively on Linux arm64. Allow RAM and storage for DMS and Roundcube in addition to the panel databases on an 8 GB Pi.
 
 Docker Mailserver publishes SMTP 25, submission 587 and IMAPS 993 by default. Persist its mail data, state and config and provide the certificates through its TLS volume. Configure MX, SPF, DKIM, DMARC, PTR and provider SMTP rules on the real host. [Mail setup and verification](EMAIL.md)

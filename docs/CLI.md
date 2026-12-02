@@ -25,7 +25,7 @@ Use numeric resource IDs from the API. `deploy SITE` deploys existing site conte
 | Sites | `sites list`, `sites create NAME`, `sites show SITE`, `sites delete SITE --yes` |
 | Environment | `env list SITE`, `env set SITE NAME`, `env unset SITE NAME --yes` |
 | Databases | `db list`, `db create NAME --engine mysql`, `db user NAME --engine mysql`, `db grant DATABASE USER --privilege SELECT` |
-| Mail | `mail domain HOSTNAME`, `mail mailbox DOMAIN LOCAL_PART`, `mail alias SOURCE DESTINATION` |
+| Mail | `mail domains` (includes webmail URL when configured), `mail domain HOSTNAME`, `mail mailbox DOMAIN LOCAL_PART`, `mail alias SOURCE DESTINATION` |
 | Domains | `domains add SITE HOSTNAME`, `domains verify DOMAIN` |
 | Backups | `backups run`, `backups list`, `backups list --target local`, `backups restore KIND RESOURCE TARGET SNAPSHOT MODE --yes` |
 | Jobs | `jobs wait JOB --timeout 60s` |

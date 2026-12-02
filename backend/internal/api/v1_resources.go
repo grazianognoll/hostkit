@@ -198,7 +198,7 @@ func (s *Server) v1CurrentResource(ctx context.Context, tenantID int64, object, 
 		if err != nil || domain.TenantID != tenantID {
 			return nil
 		}
-		value = domain
+		value = withWebmail(domain)
 	case "mailbox":
 		box, err := s.store.MailcowMailboxes().ByID(ctx, n)
 		if err != nil || box.TenantID != tenantID {

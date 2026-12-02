@@ -21,6 +21,8 @@ func v1FieldSchema(kind string) v1Schema {
 	case "git_source":
 		return v1Schema{"type": "object", "required": []string{"type", "url", "ref"}, "additionalProperties": false,
 			"properties": v1Schema{"type": v1Schema{"type": "string", "enum": []string{"git"}}, "url": v1StringSchema(), "ref": v1StringSchema(), "subdir": v1StringSchema()}}
+	case "uri":
+		return v1Schema{"type": "string", "format": "uri"}
 	case "secret":
 		return v1Schema{"type": "string", "format": "password", "writeOnly": true}
 	case "objects":
@@ -255,7 +257,7 @@ var v1ResourceFields = map[string]string{
 	"database_user":          "username:string engine:string status:string remote_cidrs:string",
 	"database_grant":         "database_id:id user_id:id privilege:string status:string",
 	"cleanup_window":         "remaining_opens:integer",
-	"mail_domain":            "domain_name:string mailcow_active:boolean max_mailboxes:integer quota_mb:integer",
+	"mail_domain":            "domain_name:string mailcow_active:boolean max_mailboxes:integer quota_mb:integer webmail_url:uri",
 	"mailbox":                "mailcow_domain_id:id local_part:string display_name:string quota_mb:integer active:boolean",
 	"mailbox_usage":          "bytes:integer",
 	"forwarding_rule":        "source:string destination:string enabled:boolean",
