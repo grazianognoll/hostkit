@@ -4,6 +4,7 @@ const states = {
   active: ["success", "Active"], succeeded: ["success", "Succeeded"],
   verified: ["success", "Verified"], live: ["success", "Live"], ok: ["success", "OK"],
   success: ["success", "Success"], draft: ["neutral", "Not deployed"],
+  timed_out: ["warning", "Timed out"], interrupted: ["warning", "Interrupted"], unavailable: ["warning", "Unavailable"],
   failed: ["danger", "Failed"], dead: ["danger", "Dead"], error: ["danger", "Error"],
   stopped: ["warning", "Stopped"], suspended: ["warning", "Suspended"],
   expired: ["warning", "Expired"], revoked: ["neutral", "Revoked"],

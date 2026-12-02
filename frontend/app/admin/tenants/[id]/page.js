@@ -11,6 +11,7 @@ import { AdminBackupPanel } from "../../../../components/admin-backups";
 import { AdminFeatures } from "../../../../components/admin-features";
 import { AdminBilling } from "../../../../components/admin-billing";
 import { AuditViewer, DriftTable, ReconcileButton } from "../../../../components/admin-activity";
+import { CronPanel } from "../../../../components/cron-panel";
 import { Button } from "../../../../components/ui/button";
 import { Disclosure, KeyValue } from "../../../../components/ui/data";
 import { useConfirm } from "../../../../components/ui/dialog";
@@ -38,6 +39,7 @@ function TenantDetail({ id }) {
   const jobStatus = job.data?.Status ?? job.data?.status;
   const finished = terminal.has(jobStatus);
   const busy = Boolean(jobId && !finished);
+  const [showCron, setShowCron] = useState(false);
   const [showBackups, setShowBackups] = useState(false);
   const title = tenant.data ? tenantIdentity(tenant.data).name : "Tenant details";
 
@@ -56,12 +58,13 @@ function TenantDetail({ id }) {
       <Resource resource={tenant}>{(details) => {
         const identity = tenantIdentity(details);
         const user = provisionedUser(audit.data?.audit_logs ?? [], identity.id);
-        return <Tabs label="Tenant details" tabs={[
+        return <Tabs label="Tenant details" onSelect={(label) => { if (label === "Cron jobs") setShowCron(true); }} tabs={[
           { label: "Overview", content: <Overview tenant={details} user={user} busy={busy} onQueued={setJob} /> },
           { label: "Plan & limits", content: <AdminTenantPlan tenant={id} plans={plans} /> },
           { label: "Features", content: <AdminFeatures tenant={id} /> },
           { label: "Backups", content: showBackups ? <AdminBackupPanel tenant={id} /> :
             <AdminSection title="Tenant backups"><div><Button variant="secondary" onClick={() => setShowBackups(true)}>Load backup history</Button></div></AdminSection> },
+          { label: "Cron jobs", content: showCron && <CronPanel adminEndpoint={`${base}/cron`} /> },
           { label: "Billing", content: <AdminBilling tenant={id} /> },
           { label: "Activity", content: <div className="admin-stack">
             <AdminSection title="Recent drift" actions={<ReconcileButton tenant={id}

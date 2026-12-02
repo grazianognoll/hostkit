@@ -1,4 +1,8 @@
 {
+  "POST /api/me/cron": [201],
+  "PATCH /api/me/cron/:id": [200],
+  "POST /api/me/cron/:id/run": [202],
+  "DELETE /api/me/cron/:id": [204],
   "POST /api/admin/cpanel-sources/migration/test": [200, {"items":[{"user":"example","domain":"example.org"}]}],
   "POST /api/admin/cpanel-sources/migration/pulls": [202, {"items":[]}],
   "POST /api/admin/cpanel-imports/import-BCDEFGHIJKLMNOPQRSTUVWXYZ2/dns/example.org": [200, {"wait_seconds":0}],

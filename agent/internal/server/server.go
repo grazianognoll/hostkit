@@ -184,7 +184,7 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 			s.metrics.rejections.WithLabelValues("scope").Inc()
 		}
 		switch req.Action {
-		case actions.ActionSiteDeploy, actions.ActionSiteStop, actions.ActionSiteDelete, actions.ActionBackupRun, actions.ActionBackupRestore, actions.ActionSetDiskQuota, actions.ActionSetContainerLimits, actions.ActionDeployTenantStack, actions.ActionSetTenantSuspension, actions.ActionCreateLinuxUser, actions.ActionDeleteLinuxUser, actions.ActionRotateSFTPPassword, actions.ActionSetSFTPPasswordAuth, actions.ActionSyncAuthorizedKeys:
+		case actions.ActionCronRun, actions.ActionSiteDeploy, actions.ActionSiteStop, actions.ActionSiteDelete, actions.ActionBackupRun, actions.ActionBackupRestore, actions.ActionSetDiskQuota, actions.ActionSetContainerLimits, actions.ActionDeployTenantStack, actions.ActionSetTenantSuspension, actions.ActionCreateLinuxUser, actions.ActionDeleteLinuxUser, actions.ActionRotateSFTPPassword, actions.ActionSetSFTPPasswordAuth, actions.ActionSyncAuthorizedKeys:
 			slog.Warn("tenant host action failed", "action", req.Action, "job_id", req.JobID, "error", err)
 		}
 		detail := map[string]string{"error": err.Error()}

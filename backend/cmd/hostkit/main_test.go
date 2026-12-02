@@ -169,3 +169,25 @@ func TestPrivateFileRejectsSymlinks(t *testing.T) {
 		t.Fatal("symlink was accepted")
 	}
 }
+
+func TestCronCLICommands(t *testing.T) {
+	for _, tc := range []struct {
+		args               []string
+		method, path, body string
+	}{
+		{[]string{"cron", "list"}, "GET", "/api/v1/cron", ""},
+		{[]string{"cron", "create", "@daily", "--site", "7", "--enabled", "false", "--timeout-seconds", "15"}, "POST", "/api/v1/cron", `{"command":"php script.php","enabled":false,"schedule":"@daily","site_id":"7","timeout_seconds":15}`},
+		{[]string{"cron", "update", "8", "--command-stdin", "--timezone", "Asia/Bangkok", "--tenant-wide"}, "PATCH", "/api/v1/cron/8", `{"command":"php script.php","tenant_wide":true,"timezone":"Asia/Bangkok"}`},
+		{[]string{"cron", "run", "8"}, "POST", "/api/v1/cron/8/run", ""},
+		{[]string{"cron", "delete", "8", "--yes"}, "DELETE", "/api/v1/cron/8?confirm=true", ""},
+	} {
+		cmd, args, opts, err := parse(tc.args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		op, err := cmd.operation(args, opts, func(bool) (string, error) { return "php script.php", nil })
+		if err != nil || op.method != tc.method || op.path != tc.path || string(op.body) != tc.body || op.idempotent != (tc.method != "GET") {
+			t.Fatalf("unexpected operation for %v: %+v (%v)", tc.args, op, err)
+		}
+	}
+}

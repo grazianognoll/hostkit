@@ -288,7 +288,7 @@ func v1CheckQuery(w http.ResponseWriter, r *http.Request, route v1Route) bool {
 		case "timeout":
 			allowed = route.path == "/jobs/{id}/wait"
 		case "wait":
-			allowed = r.Method != GET
+			allowed = r.Method != GET && route.object != "cron_job"
 		case "confirm":
 			allowed = route.destructive
 		case "dry_run":

@@ -3,6 +3,7 @@ export const routes = [
   ["/", "Overview", "client"],
   ["/backups", "Backups", "client"],
   ["/billing", "Billing", "client"],
+  ["/cron", "Cron jobs", "client"],
   ["/databases", "Databases", "client"],
   ["/email/forwarding", "Email forwarding", "client"],
   ["/mail/domains", "Mail domains", "client"],
@@ -29,7 +30,7 @@ export const routes = [
   ["/admin/plans", "Plans", "admin"],
   ["/admin/security", "Security report", "admin"],
   ["/admin/tenants", "Tenants", "admin"],
-  ["/admin/tenants/1", "Fixture agency", "admin", "/admin/tenants/[id]"],
+  ["/admin/tenants/1", "Fixture agency", "admin", "/admin/tenants/[id]", ["Cron jobs"]],
   ["/auth/reset-password", "Reset your password", null],
   ["/login", "Sign in", null],
 ].map(([url, heading, role, pattern, tabs = []]) => ({ url, heading, role, pattern: pattern ?? url.split("?")[0], tabs }));
