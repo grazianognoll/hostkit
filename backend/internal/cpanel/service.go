@@ -14,37 +14,42 @@ import (
 var ErrStore = errors.New("could not save cPanel import plan")
 
 func Ingest(ctx context.Context, store repository.CPanelImports, actor *int64, input io.Reader) (repository.CPanelImport, error) {
-	root, limits, err := Config()
+	item, discard, err := PrepareImport(ctx, store, input)
 	if err != nil {
-		return repository.CPanelImport{}, err
+		return item, err
 	}
-	id, plan, err := Stage(ctx, root, limits, input)
-	if err != nil {
-		return repository.CPanelImport{}, err
-	}
-	keep := false
-	defer func() {
-		if !keep {
-			_ = RemoveStage(root, id)
-		}
-	}()
-	if err := AddConflicts(ctx, store, &plan); err != nil {
-		return repository.CPanelImport{}, err
-	}
-	data, err := json.Marshal(plan)
-	if err != nil || len(data) > 8<<20 {
-		return repository.CPanelImport{}, ErrLimit
-	}
-	item := repository.CPanelImport{ID: id, Plan: data, Status: "planned"}
 	if err := store.Create(ctx, item, actor); err != nil {
+		discard()
 		return repository.CPanelImport{}, ErrStore
 	}
-	keep = true
-	item, err = store.ByID(ctx, id)
+	item, err = store.ByID(ctx, item.ID)
 	if err != nil {
 		return repository.CPanelImport{}, ErrStore
 	}
 	return item, nil
+}
+
+// PrepareImport stages and validates the archive before making its plan visible.
+func PrepareImport(ctx context.Context, store repository.CPanelImports, input io.Reader) (repository.CPanelImport, func(), error) {
+	root, limits, err := Config()
+	if err != nil {
+		return repository.CPanelImport{}, nil, err
+	}
+	id, plan, err := Stage(ctx, root, limits, input)
+	if err != nil {
+		return repository.CPanelImport{}, nil, err
+	}
+	discard := func() { _ = RemoveStage(root, id) }
+	if err := AddConflicts(ctx, store, &plan); err != nil {
+		discard()
+		return repository.CPanelImport{}, nil, err
+	}
+	data, err := json.Marshal(plan)
+	if err != nil || len(data) > 8<<20 {
+		discard()
+		return repository.CPanelImport{}, nil, ErrLimit
+	}
+	return repository.CPanelImport{ID: id, Plan: data, Status: "planned"}, discard, nil
 }
 
 func AddConflicts(ctx context.Context, store repository.CPanelImports, plan *Plan) error {

@@ -8,6 +8,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/api"
+	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"os"
 	"os/signal"
 
@@ -41,6 +48,10 @@ func main() {
 	planID := flag.Int64("plan-id", 0, "optional HostKit service plan for the new tenant")
 	admin := flag.String("admin", "", "active HostKit admin username used for attribution")
 	dryRun := flag.Bool("dry-run", false, "stage and inspect the archive without changing tenant resources")
+	whmSource := flag.String("whm-source", "", "named WHM or cPanel API source")
+	listAccounts := flag.Bool("list-accounts", false, "list accounts on the named source")
+	pullAccounts := flag.String("pull-accounts", "", "queue a comma-separated list of source accounts")
+	dnsDiff := flag.String("dns-diff", "", "preview DNS cutover for this zone and --import-id")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -49,6 +60,22 @@ func main() {
 	switch {
 	case flag.NArg() != 0, *planID < 0, len(archives) > 512, (*restoreMySQL || *restoreMail || *restoreTLS) && !*execute:
 		err = errors.New("invalid cPanel import arguments")
+	case *whmSource != "" || *listAccounts || *pullAccounts != "":
+		if *whmSource == "" || *listAccounts == (*pullAccounts != "") || *execute || *dryRun || len(archives) != 0 ||
+			*source != "" || *account != "" || *importID != "" || *planID != 0 || *dnsDiff != "" || (*pullAccounts != "" && *admin == "") {
+			err = errors.New("use --whm-source with --list-accounts or --pull-accounts and --admin")
+			break
+		}
+		err = withStore(func(store repository.Store) error {
+			return operateSource(ctx, store, *whmSource, *pullAccounts, *admin)
+		})
+	case *dnsDiff != "":
+		if !cpanel.ValidID(*importID) || *execute || len(archives) != 0 || *source != "" || *account != "" || *planID != 0 {
+			err = errors.New("use --dns-diff zone with --import-id")
+			break
+		}
+		err = withStore(func(store repository.Store) error { return previewDNS(ctx, store, *importID, *dnsDiff) })
+
 	case *execute && !*dryRun && len(archives) == 0 && *source == "" && *account == "" && *admin != "" && cpanel.ValidID(*importID):
 		err = withStore(func(store repository.Store) error {
 			actor, err := store.Users().ByUsername(ctx, *admin)
@@ -111,7 +138,7 @@ func plan(ctx context.Context, store repository.Store, archives []string, source
 	return printRecord(item)
 }
 
-func printRecord(item repository.CPanelImport) error {
+func printRecord(item any) error {
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(item)
@@ -132,4 +159,65 @@ func readFiles(paths []string, consume func(io.Reader) error) error {
 		readers = append(readers, file)
 	}
 	return consume(io.MultiReader(readers...))
+}
+
+func operateSource(ctx context.Context, store repository.Store, id, accounts, admin string) error {
+	source, err := store.CPanelSources().ByID(ctx, id)
+	if err != nil {
+		return errors.New("cPanel source unavailable")
+	}
+	if accounts == "" {
+		box, err := secretbox.FromEnv(slog.Default())
+		if err != nil {
+			return err
+		}
+		remote, err := cpanel.OpenSource(source, box)
+		if err != nil {
+			return err
+		}
+		defer remote.Close()
+		if source.Kind == "cpanel" {
+			backups, err := remote.Backups(ctx)
+			if err != nil {
+				return err
+			}
+			return printRecord(backups)
+		}
+		list, err := remote.Accounts(ctx)
+		if err != nil {
+			return err
+		}
+		return printRecord(list)
+	}
+	actor, err := store.Users().ByUsername(ctx, admin)
+	if err != nil || actor.Role != repository.RoleAdmin || actor.Status != "active" {
+		return errors.New("active HostKit admin required")
+	}
+	pulls, err := cpanel.QueuePulls(ctx, store, actor.ID, source, strings.Split(accounts, ","), false)
+	if err != nil {
+		return errors.New("could not queue cPanel pulls")
+	}
+	return printRecord(pulls)
+}
+
+func previewDNS(ctx context.Context, store repository.Store, id, zone string) error {
+	box, err := secretbox.FromEnv(slog.Default())
+	if err != nil {
+		return err
+	}
+	agentURL := os.Getenv("AGENT_URL")
+	if agentURL == "" {
+		agentURL = "https://localhost:8081"
+	}
+	server := api.NewServer(store, api.Config{JobSecrets: box, AgentClient: agentclient.New(agentURL, os.Getenv("AGENT_SHARED_TOKEN"))})
+	if err := server.ConfigureDomainDNS("1.1.1.1,8.8.8.8", os.Getenv("HOSTKIT_PUBLIC_IPS")); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	preview, err := server.PreviewCPanelDNS(ctx, id, zone)
+	if err != nil {
+		return err
+	}
+	return printRecord(preview)
 }

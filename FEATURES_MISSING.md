@@ -10,7 +10,7 @@
 - Per-site environment variables with write-only secrets, queued runtime changes and restart, bounded site logs, and verified-zone DNS records through the customer API. [Site operations](docs/WEBSITES.md#environment-and-logs) · [Customer DNS records](docs/DNS-API.md)
 - Private customer MySQL and PostgreSQL with agent-confirmed lifecycle, scoped users and grants, usage collection and size-limit enforcement. MySQL remote allowlists require a separate TLS-enabled deployment.
 - Mailcow and Docker Mailserver ownership-checked domain deletion and mailbox lifecycle, alias sync, quotas and health, manual DNS instructions and Cloudflare mail DNS publishing and verification.
-- Admin cPanel backup upload or SSH pull, saved dry-run plans, and resumable draft website and optional MySQL, mail, and TLS restore. [cPanel migration](docs/MIGRATION-CPANEL.md)
+- Admin cPanel backup upload, SSH or WHM API pull, saved dry-run plans, resumable restores, and confirmed Cloudflare DNS cutover with managed-record rollback. [cPanel migration](docs/MIGRATION-CPANEL.md)
 - Restic backup runs, retention, history and restore for managed webroots, customer database dumps and Maildir. Web replacement automatically recreates and verifies active site containers and rolls back on failure. Database imports stage into a fresh managed database. Mail import records per-mailbox completion and reports partial results.
 - Job leases, retries, dead letters, idempotency for supported operations, tenant drift inventory and limited repairs, including PostgreSQL table, sequence and default-privilege grants, audit, monitoring, plans, tenant overrides, daily usage summaries and signed billing webhook delivery and public HTTPS tenant job webhooks. Admin views cover global health, tenant details, plans and billing delivery.
 - Optional Stripe subscriptions with hosted Checkout and Customer Portal, linked plan prices, and billing-specific grace, suspension and recovery.
@@ -32,7 +32,7 @@
 
 ## Still missing
 
-- Automatic cPanel application configuration rewrites, PostgreSQL restore, DNS publication, and WHM-token backup pulls. Some database, mail, and certificate formats require manual migration.
+- Automatic cPanel application configuration rewrites, PostgreSQL restore, and archive downloads using only a cPanel account token. Direct DNS mutation requires a configured Cloudflare zone and applies to HostKit-managed changes. Other providers and conflicting unmanaged records require operator action. [cPanel migration](docs/MIGRATION-CPANEL.md)
 
 - Online shrink of Compose-only loop-backed filesystems and automatic migration from measured homes. The standalone agent uses the raw Docker socket.
 

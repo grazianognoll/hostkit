@@ -42,7 +42,7 @@ var specialNetworks = []netip.Prefix{
 	netip.MustParsePrefix("fec0::/10"),
 }
 
-func publicIP(addr netip.Addr) bool {
+func PublicIP(addr netip.Addr) bool {
 	addr = addr.Unmap()
 	if addr.Zone() != "" || !addr.IsGlobalUnicast() || addr.IsPrivate() {
 		return false
@@ -79,7 +79,7 @@ func checkedDial(resolver resolver, dial func(context.Context, string, string) (
 			}
 		}
 		for _, addr := range addrs {
-			if !publicIP(addr) {
+			if !PublicIP(addr) {
 				return nil, errors.New("destination resolves to a blocked address")
 			}
 		}
@@ -120,7 +120,7 @@ func ValidateTenantWebhook(raw string, development bool) error {
 		(endpoint.Scheme != "https" && !(development && endpoint.Scheme == "http")) {
 		return errors.New("webhook requires an HTTPS URL without userinfo or fragment")
 	}
-	if ip, err := netip.ParseAddr(endpoint.Hostname()); err == nil && !development && !publicIP(ip) {
+	if ip, err := netip.ParseAddr(endpoint.Hostname()); err == nil && !development && !PublicIP(ip) {
 		return errors.New("webhook destination is blocked")
 	}
 	return nil

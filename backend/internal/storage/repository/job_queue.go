@@ -53,6 +53,10 @@ func (r SQLJobs) ClaimBackup(ctx context.Context) (Job, error)      { return r.c
 
 func (r SQLJobs) ClaimCPanelImport(ctx context.Context) (Job, error) { return r.claim(ctx, "cpanel") }
 
+func (r SQLJobs) ClaimCPanelPull(ctx context.Context) (Job, error) {
+	return r.claim(ctx, "cpanel_pull")
+}
+
 func (r SQLJobs) claim(ctx context.Context, lane string) (Job, error) {
 	now := time.Now().UTC()
 	due := "next_run_at <= CURRENT_TIMESTAMP"
@@ -65,18 +69,29 @@ func (r SQLJobs) claim(ctx context.Context, lane string) (Job, error) {
 		earlierLeaseAge = "COALESCE(julianday(earlier.lease_until),julianday(substr(earlier.lease_until,1,19))) <= julianday('now')"
 		lock = ""
 	}
+	sourceOrder := ""
+	if lane == "cpanel_pull" {
+		sourceOrder = `
+			AND NOT EXISTS (SELECT 1 FROM cpanel_pulls current_pull
+				JOIN cpanel_sources current_source ON current_source.id=current_pull.source_id
+				JOIN cpanel_sources other_source ON other_source.host=current_source.host
+				JOIN cpanel_pulls other ON other.source_id=other_source.id
+				JOIN jobs other_job ON other_job.id=other.job_id WHERE current_pull.job_id=jobs.id AND other.job_id<>jobs.id
+				AND (other_job.status='running' OR (other.job_id<jobs.id AND other_job.status='pending')))`
+	}
 	// Keep expired jobs eligible for inspection by the new owner so terminal
 	// outcomes can scrub payloads and update resource state through normal paths.
 	return scanJob(r.DB.QueryRowContext(ctx, `UPDATE jobs SET status='running',
 		attempts=attempts+1, worker_id=$1, lease_until=$2, started_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP
 		WHERE id=(SELECT id FROM jobs
 			WHERE (CASE WHEN type IN ('backup_run','backup_restore') THEN 'backup'
-				WHEN type = 'cpanel_import_web' THEN 'cpanel' ELSE 'general' END) = $3
+				WHEN type = 'cpanel_import_web' THEN 'cpanel'
+				WHEN type = 'cpanel_source_pull' THEN 'cpanel_pull' ELSE 'general' END) = $3
 			AND ((status='pending' AND `+due+`) OR (status='running' AND (lease_until IS NULL OR `+leaseAge+`)))
 			AND NOT EXISTS (SELECT 1 FROM jobs earlier WHERE earlier.tenant_id=jobs.tenant_id
 				AND earlier.id<>jobs.id
 				AND ((earlier.status='running' AND ((earlier.lease_until IS NOT NULL AND NOT (`+earlierLeaseAge+`)) OR jobs.status='pending' OR earlier.id<jobs.id))
-				OR (earlier.status='pending' AND jobs.status='pending' AND earlier.id<jobs.id)))
+				OR (earlier.status='pending' AND jobs.status='pending' AND earlier.id<jobs.id))) `+sourceOrder+`
 			ORDER BY id LIMIT 1`+lock+`) RETURNING `+jobColumns, rand.Text(), r.timestamp(now.Add(JobLease)), lane))
 }
 

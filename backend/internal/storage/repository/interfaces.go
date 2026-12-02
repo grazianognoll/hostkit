@@ -48,6 +48,7 @@ type Store interface {
 	BackupLogs() BackupLogRepository
 	Backups() BackupRepository
 	CPanelImports() CPanelImports
+	CPanelSources() CPanelSources
 }
 
 type UserRepository interface {
@@ -138,6 +139,7 @@ type JobRepository interface {
 	ClaimNextPending(context.Context) (Job, error)
 	ClaimBackup(context.Context) (Job, error)
 	ClaimCPanelImport(context.Context) (Job, error)
+	ClaimCPanelPull(context.Context) (Job, error)
 	Heartbeat(context.Context, Job) error
 	ChangeJob(context.Context, Job, JobStatus, string) error
 	Finish(context.Context, int64, JobStatus, string, *string) error

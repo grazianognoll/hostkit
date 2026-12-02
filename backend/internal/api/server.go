@@ -276,6 +276,12 @@ func (s *Server) routes() *routeMux {
 	cpanelAdmin := func(handler http.HandlerFunc) http.Handler {
 		return s.withBrowserOrigin(admin(handler), http.MethodGet, http.MethodPost)
 	}
+	register("/api/admin/cpanel-sources", cpanelAdmin(s.handleCPanelSources), sessionOnly)
+	register("/api/admin/cpanel-sources/{source}/test", cpanelAdmin(s.handleCPanelSourceTest), sessionOnly)
+	register("/api/admin/cpanel-sources/{source}/pulls", cpanelAdmin(s.handleCPanelSourcePulls), sessionOnly)
+	register("/api/admin/cpanel-sources/{source}/pulls/{job}/resume", cpanelAdmin(s.handleCPanelSourceResume), sessionOnly)
+	register("/api/admin/cpanel-imports/{import}/dns/{zone}", cpanelAdmin(s.handleCPanelDNS), sessionOnly)
+
 	register("/api/admin/cpanel-imports", cpanelAdmin(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:

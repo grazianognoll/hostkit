@@ -2,7 +2,7 @@
 
 ## Implemented
 
-- cPanel archive inventory, SSH pull and upload, conflicts, and resumable draft website import with optional MySQL, mail, and compatible TLS restore. [cPanel migration](docs/MIGRATION-CPANEL.md)
+- cPanel archive inventory, upload, SSH and WHM API pulls, resumable restore, and explicit Cloudflare DNS cutover with TTL lowering and rollback. [cPanel migration](docs/MIGRATION-CPANEL.md)
 
 - [x] Session auth, Argon2id, admin MFA, tenant identity and HMAC-signed agent actions.
 - [x] Tenant and administrator API keys with scoped authentication, session-only management, limits, and audit attribution.
@@ -22,7 +22,7 @@
 
 ## Operator acceptance
 
-- Verify the cPanel workflow with a real source account, source SSH permissions, and staging mounts on Debian or Ubuntu.
+- Verify the cPanel workflow on a real WHM and UAPI source, including restricted SSH authorization and revocation, Debian or Ubuntu staging mounts, and a live test Cloudflare cutover and rollback.
 
 - [ ] Run the production guide with the systemd agent on Debian or Ubuntu and validate host firewall, SFTP, quotas and public HTTPS.
 - [ ] Validate monitoring, real mail delivery, DNS changes, backup escrow and off-host restore.

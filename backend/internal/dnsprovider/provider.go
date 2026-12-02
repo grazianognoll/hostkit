@@ -8,6 +8,7 @@ import (
 )
 
 type Record struct {
+	Tags     []string       `json:"tags,omitempty"`
 	ID       string         `json:"id,omitempty"`
 	Type     string         `json:"type"`
 	Name     string         `json:"name"`
