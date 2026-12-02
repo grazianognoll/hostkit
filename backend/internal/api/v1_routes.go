@@ -31,6 +31,9 @@ func (s *Server) v1Routes() []v1Route {
 	return []v1Route{
 		{method: GET, path: "/{$}", scope: read, object: "api", description: "Discover the API contract and account routes.", handler: s.v1Index},
 		{method: GET, path: "/account", scope: keyIdentityScope, object: "account", description: "Read the authenticated tenant account and plan limits.", handler: s.v1Account},
+		{method: GET, path: "/admin/tenants/{id}/deletion", scope: apikeys.AdminWrite, object: "tenant_deletion", description: "Preview customer deletion or read its checkpoints.", handler: s.handleTenantDeletion},
+		{method: POST, path: "/admin/tenants/{id}/deletion", scope: apikeys.AdminWrite, object: "tenant_deletion", description: "Queue or resume customer deletion. Review the preview and supply the exact customer name.", handler: s.handleTenantDeletion, fields: "!name:string !confirm:boolean backups:string", mcpDestructive: true},
+		{method: POST, path: "/admin/tenants/deletion", scope: apikeys.AdminWrite, object: "tenant_deletion", description: "Queue customer deletion by exact name. Use the ID-based operation to pin an existing customer or retry an operation.", handler: s.handleTenantDeletion, fields: "!name:string !confirm:boolean backups:string"},
 		{method: GET, path: "/notifications/preferences", scope: read, object: "notification_preferences", description: "Read your own optional email notification preferences.", handler: s.handleNotificationPreferences},
 		{method: PATCH, path: "/notifications/preferences", scope: apikeys.NotificationsWrite, object: "notification_preferences", description: "Update your own quota and certificate email preferences.", handler: s.handleNotificationPreferences, fields: "quota:boolean certificate:boolean"},
 		{method: GET, path: "/usage", scope: read, object: "usage", description: "Read usage, effective limits and remaining capacity.", handler: s.v1Usage},

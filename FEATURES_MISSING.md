@@ -2,6 +2,8 @@
 
 ## Implemented
 
+- Administrator customer deletion with preview, resumable cleanup including cron and notifications, and backup retention or purge. [Customer deletion](docs/TENANT-DELETION.md)
+
 - Bearer-only customer API v1 for sites, domains, databases, mail, backups, jobs, audit, account, and usage. OpenAPI discovery, job waits, mutation idempotency, destructive confirmations, and creation previews. [Customer API v1](docs/API-V1.md)
 
 - Session authentication with Argon2id, admin MFA by default, optional client MFA, TOTP and passkeys, recovery codes, atomic password resets with credential revocation, recent sign-in for factor changes, access audit and tenant-scoped client APIs.
@@ -45,6 +47,7 @@
 - Stripe metered billing and HostKit-generated invoices. Customers can access Stripe invoices through the Customer Portal.
 - An automated database rename or swap after a staged restore, and a general managed database credential-rotation workflow.
 - Automatic recovery of quota-blocked databases and remaining unmanaged drift, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
+- Customer self-service deletion.
 - Tenant team roles, searchable archival access logs, one-click WordPress installation and updates, and staging workflows. [WordPress status](docs/WORDPRESS.md)
 - Streamed file transfers, recursive file operations, ZIP creation and ZIP or tar.gz extraction. [File manager](docs/FILES.md)
 

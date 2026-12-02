@@ -217,6 +217,17 @@ func main() {
 	}()
 
 	worker := jobs.NewWorker(store, agentClient, slog.Default(), secrets)
+	deletionCooldown, err := time.ParseDuration(envOrDefault("TENANT_DELETION_NAME_COOLDOWN", "720h"))
+	cancelMode := envOrDefault("TENANT_DELETION_STRIPE_CANCEL", "immediate")
+	if err != nil || deletionCooldown <= 0 || (cancelMode != "immediate" && cancelMode != "period_end") {
+		slog.Error("invalid tenant deletion configuration")
+		os.Exit(1)
+	}
+	var cancellation jobs.SubscriptionCanceler
+	if stripeBilling != nil {
+		cancellation = stripeBilling
+	}
+	worker.ConfigureTenantDeletion(deletionCooldown, cancellation, cancelMode == "period_end")
 	recreation, err := jobs.LoadRecreationConfig()
 	if err != nil {
 		slog.Error("invalid recreation configuration", "error", err)
@@ -256,10 +267,12 @@ func main() {
 	}
 
 	go worker.Start(ctx, 2*time.Second)
+	go worker.StartTenantDeletion(ctx, 2*time.Second)
 	go worker.StartCron(ctx)
 	go worker.StartCPanelImports(ctx, 2*time.Second)
 	go worker.StartCPanelPulls(ctx, 2*time.Second)
 	go worker.RunBackupWorker(ctx, backupsEnabled)
+	go worker.RunTenantBackupExpiry(ctx)
 	if backupsEnabled {
 		go worker.RunBackupScheduler(ctx)
 	}

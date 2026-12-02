@@ -66,6 +66,12 @@ type Registry struct {
 
 func NewRegistry() Registry {
 	return Registry{allowed: map[string]actionScope{
+		ActionBackupDeletionInventory: scopeBackup,
+		ActionBackupPurge:             scopeBackup,
+		ActionTenantDeletionSuspend:   scopeFilesystem,
+		ActionTenantEraseInventory:    scopeFilesystem,
+		ActionTenantErase:             scopeFilesystem,
+
 		ActionDoctor:               scopeDiagnostics,
 		ActionQuotaReadiness:       scopeDiagnostics,
 		ActionBackupRun:            scopeBackup,

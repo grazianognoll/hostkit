@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/emanuele/hostkit/backend/internal/dnsprovider"
+	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/miekg/dns"
 )
 
@@ -198,9 +199,34 @@ func (s *Server) handleDNSZoneRecords(w http.ResponseWriter, r *http.Request) {
 	var record dnsprovider.Record
 	var previous *dnsprovider.Record
 	if editor != nil {
-		record, err = editor.ChangeRecord(ctx, zone, id, want, check)
+		err = s.store.WithDatabaseTransaction(ctx, tenantID, func(ctx context.Context) error {
+			if err := s.requireTenantMutation(ctx, tenantID); err != nil {
+				return err
+			}
+			current, err := repo.VerifiedClaim(ctx, tenantID, zone)
+			if err != nil {
+				return err
+			}
+			if current != claim {
+				return sql.ErrNoRows
+			}
+			settings, err := s.store.MailcowDomains().ByDomainName(ctx, zone)
+			if err != nil {
+				return err
+			}
+			if settings.TenantID != tenantID || settings.DNSProvider != "cloudflare" || settings.DNSToken != domain.DNSToken {
+				return sql.ErrNoRows
+			}
+			record, err = editor.ChangeRecord(ctx, zone, id, want, func(record dnsprovider.Record) error {
+				return s.zoneRecordAllowed(ctx, zone, record)
+			})
+			return err
+		})
 	} else {
 		err = s.store.WithDatabaseTransaction(ctx, tenantID, func(ctx context.Context) error {
+			if err := s.requireTenantMutation(ctx, tenantID); err != nil {
+				return err
+			}
 			var err error
 			record, err = s.changeManualDNS(ctx, tenantID, claim, id, want, func(existing dnsprovider.Record) error {
 				previous = &existing
@@ -211,6 +237,10 @@ func (s *Server) handleDNSZoneRecords(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, dnsprovider.ErrRecordNotFound) {
 		http.NotFound(w, r)
+		return
+	}
+	if errors.Is(err, repository.ErrTenantDeletionConflict) {
+		w.WriteHeader(409)
 		return
 	}
 	if writeV1QuotaViolation(w, err) {

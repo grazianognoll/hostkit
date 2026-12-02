@@ -32,6 +32,7 @@ type Executor struct {
 	loops           *loopVolumes
 	postgres        postgresHost
 	operations      *[64]sync.Mutex
+	cronRuns        *cronRuns
 	deleteSiteFiles bool
 }
 
@@ -46,6 +47,7 @@ func NewExecutor(registry Registry, clientsRoot string, mc MailBackend) *Executo
 		dockerLogs:      dockerLogHTTP{},
 		postgres:        pgxHost{},
 		operations:      &[64]sync.Mutex{},
+		cronRuns:        &cronRuns{tenants: make(map[string]*cronActivity)},
 		deleteSiteFiles: os.Getenv("HOSTKIT_DELETE_SITE_FILES") == "1",
 	}
 }
@@ -103,7 +105,7 @@ func (e *Executor) execute(action string, payload json.RawMessage) (string, erro
 	case ActionDeployTenantStack:
 		return e.deployTenantStack(payload, false, true, false)
 	case ActionSetTenantSuspension:
-		return e.setSuspension(payload)
+		return e.setSuspension(payload, false)
 	case ActionDeleteLinuxUser:
 		return e.deleteLinuxUser(payload)
 	case ActionCreateLinuxUser:

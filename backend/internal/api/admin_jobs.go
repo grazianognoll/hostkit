@@ -46,6 +46,10 @@ func (s *Server) changeAdminJob(w http.ResponseWriter, r *http.Request, id int64
 	// the queue can be changed together.
 	allowed := err == nil && job.Type == "agent_action" && payload.Database == nil && jobs.ManualJobAction(payload.Action)
 	if operation == "retry" {
+		if job.TenantID != nil {
+			tenant, err := s.store.Tenants().ByID(r.Context(), *job.TenantID)
+			allowed = allowed && err == nil && !repository.TenantDeleting(tenant.Status)
+		}
 		status = repository.JobPending
 		allowed = allowed && !payload.SealedSecrets
 	}

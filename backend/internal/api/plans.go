@@ -286,6 +286,9 @@ func (s *Server) handleTenantPlan(w http.ResponseWriter, r *http.Request) {
 	var result repository.TenantPlan
 	err := plans.WithCatalogTransaction(ctx, func(ctx context.Context) error {
 		return s.store.WithDatabaseTransaction(ctx, id, func(ctx context.Context) error {
+			if err := s.requireTenantMutation(ctx, id); err != nil {
+				return err
+			}
 			before, err := plans.ForTenant(ctx, id)
 			if err != nil {
 				return err
@@ -338,6 +341,9 @@ func (s *Server) publishPlanChangeJobs(ctx context.Context, user repository.User
 	tenant, err := s.store.Tenants().ByID(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if repository.TenantDeleting(tenant.Status) {
+		return nil, nil
 	}
 	at := time.Now().UTC()
 	queued, err := s.queuePlanJobs(ctx, user, tenant, before.Effective, after.Effective, at)

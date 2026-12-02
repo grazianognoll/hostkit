@@ -45,7 +45,22 @@ type NotificationRepository interface {
 	Recent(context.Context) ([]Delivery, error)
 }
 
-type SQLNotifications struct{ DB *sql.DB }
+type SQLNotifications struct {
+	DB       *sql.DB
+	Postgres bool
+}
+
+// Lock the same user row that deletion disables, so queue and submission
+// admission cannot race with the deletion transaction.
+func (r SQLNotifications) withActiveUser(ctx context.Context, id int64, fn func(context.Context) error) error {
+	return DatabaseTransaction(ctx, r.DB, 0, r.Postgres, func(ctx context.Context) error {
+		conn := DatabaseConn(ctx, r.DB)
+		if err := exactlyOne(conn.ExecContext(ctx, "UPDATE users SET password_hash=password_hash WHERE id=$1 AND status='active'", id)); err != nil {
+			return err
+		}
+		return fn(ctx)
+	})
+}
 
 func (r SQLNotifications) Preferences(ctx context.Context, id int64) (NotificationPreferences, error) {
 	p := NotificationPreferences{Quota: true, Certificate: true}
@@ -58,11 +73,13 @@ func (r SQLNotifications) Preferences(ctx context.Context, id int64) (Notificati
 
 func (r SQLNotifications) SetPreferences(ctx context.Context, id int64, quota, certificate *bool) (NotificationPreferences, error) {
 	var p NotificationPreferences
-	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `INSERT INTO notification_preferences(user_id,quota,certificate)
+	err := r.withActiveUser(ctx, id, func(ctx context.Context) error {
+		return DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `INSERT INTO notification_preferences(user_id,quota,certificate)
 	VALUES ($1,COALESCE(CAST($2 AS BOOLEAN),TRUE),COALESCE(CAST($3 AS BOOLEAN),TRUE))
 	ON CONFLICT(user_id) DO UPDATE SET quota=COALESCE(CAST($2 AS BOOLEAN),notification_preferences.quota),
 	certificate=COALESCE(CAST($3 AS BOOLEAN),notification_preferences.certificate)
 	RETURNING quota,certificate`, id, quota, certificate).Scan(&p.Quota, &p.Certificate)
+	})
 	return p, err
 }
 
@@ -78,7 +95,7 @@ func (r SQLNotifications) Contact(ctx context.Context, id int64) (string, error)
 // SetContact runs in the caller's transaction and fences concurrent reset issuance and redemption.
 func (r SQLNotifications) SetContact(ctx context.Context, id int64, addr string) error {
 	conn := DatabaseConn(ctx, r.DB)
-	if err := exactlyOne(conn.ExecContext(ctx, `UPDATE users SET password_hash=password_hash WHERE id=$1`, id)); err != nil {
+	if err := exactlyOne(conn.ExecContext(ctx, `UPDATE users SET password_hash=password_hash WHERE id=$1 AND status='active'`, id)); err != nil {
 		return err
 	}
 	old, err := r.Contact(ctx, id)
@@ -109,10 +126,20 @@ func (r SQLNotifications) ClearCooldown(ctx context.Context, key string) error {
 }
 
 func (r SQLNotifications) Enqueue(ctx context.Context, n Notification) error {
-	_, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, `INSERT INTO notification_outbox
+	enqueue := func(ctx context.Context) error {
+		_, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, `INSERT INTO notification_outbox
 	(event_key,user_id,recipient,template,params,status,error,created_at,available_at,expires_at)
 	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(event_key) DO NOTHING`,
-		n.Key, n.UserID, n.Recipient, n.Template, n.Params, n.Status, n.Error, n.CreatedAt, n.AvailableAt, n.ExpiresAt)
+			n.Key, n.UserID, n.Recipient, n.Template, n.Params, n.Status, n.Error, n.CreatedAt, n.AvailableAt, n.ExpiresAt)
+		return err
+	}
+	if n.UserID == nil {
+		return enqueue(ctx)
+	}
+	err := r.withActiveUser(ctx, *n.UserID, enqueue)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	return err
 }
 
@@ -122,6 +149,7 @@ func (r SQLNotifications) Claim(ctx context.Context, now, until int64, lease str
 	WHERE event_key=(SELECT event_key FROM notification_outbox WHERE
 	((status='pending' AND available_at<=$1) OR (status='leased' AND lease_until<=$1))
 	AND (expires_at=0 OR expires_at>$1)
+	AND (user_id IS NULL OR EXISTS (SELECT 1 FROM users WHERE users.id=user_id AND status='active'))
 	ORDER BY CASE WHEN template='password_reset' THEN 0 ELSE 1 END,available_at,created_at,event_key LIMIT 1)
 	AND ((status='pending' AND available_at<=$1) OR (status='leased' AND lease_until<=$1))
 	RETURNING event_key,user_id,recipient,template,params,status,attempts,created_at,available_at,expires_at,lease_token`,
@@ -142,9 +170,15 @@ func (r SQLNotifications) TakeRecipientSlot(ctx context.Context, recipient strin
 }
 
 func (r SQLNotifications) BeginSubmission(ctx context.Context, n Notification, now int64) error {
-	return exactlyOne(r.DB.ExecContext(ctx, `UPDATE notification_outbox SET status='submitting',attempts=attempts+1
+	submit := func(ctx context.Context) error {
+		return exactlyOne(DatabaseConn(ctx, r.DB).ExecContext(ctx, `UPDATE notification_outbox SET status='submitting',attempts=attempts+1,lease_until=CAST($3 AS BIGINT)+30
 	WHERE event_key=$1 AND lease_token=$2 AND status='leased' AND lease_until>$3
 	AND (expires_at=0 OR expires_at>$3)`, n.Key, n.Lease, now))
+	}
+	if n.UserID == nil {
+		return submit(ctx)
+	}
+	return r.withActiveUser(ctx, *n.UserID, submit)
 }
 
 func (r SQLNotifications) Finish(ctx context.Context, n Notification, status, message string, next int64) error {
