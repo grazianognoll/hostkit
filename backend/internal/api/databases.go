@@ -120,7 +120,7 @@ func (s *Server) handleDatabaseResource(w http.ResponseWriter, r *http.Request, 
 					if err != nil {
 						return err
 					}
-					if !jobs.DatabaseUserRequiresReset(resets, dbUser.Username) {
+					if !dbUser.CredentialsResetRequired && !jobs.DatabaseUserRequiresReset(resets, dbUser.Username) {
 						return databaseRequestError{"database user does not require a password reset", http.StatusConflict}
 					}
 					action = dbUser.Engine + "_set_password"
@@ -358,7 +358,7 @@ func (s *Server) listDatabaseResources(ctx context.Context, tenant repository.Te
 			}
 			for i := range users {
 				if users[i].Engine == engine {
-					users[i].CredentialsResetRequired = jobs.DatabaseUserRequiresReset(resets, users[i].Username)
+					users[i].CredentialsResetRequired = users[i].CredentialsResetRequired || jobs.DatabaseUserRequiresReset(resets, users[i].Username)
 				}
 			}
 		}

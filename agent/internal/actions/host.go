@@ -14,6 +14,7 @@ import (
 )
 
 type hostCommand interface {
+	runDiscard(context.Context, io.Reader, []string, string, ...string) error
 	checkChroot(string) error
 	chown(*os.Root, string, int, int) error
 	run(ctx context.Context, directory string, input io.Reader, env []string, executable string, args ...string) ([]byte, error)
@@ -27,7 +28,16 @@ func (linuxHost) chown(root *os.Root, path string, uid, gid int) error {
 	return root.Chown(path, uid, gid)
 }
 
-func (linuxHost) run(ctx context.Context, directory string, input io.Reader, env []string, executable string, args ...string) ([]byte, error) {
+func (h linuxHost) run(ctx context.Context, directory string, input io.Reader, env []string, executable string, args ...string) ([]byte, error) {
+	return h.command(ctx, directory, input, env, false, executable, args...)
+}
+
+func (h linuxHost) runDiscard(ctx context.Context, input io.Reader, env []string, executable string, args ...string) error {
+	_, err := h.command(ctx, "", input, env, true, executable, args...)
+	return err
+}
+
+func (linuxHost) command(ctx context.Context, directory string, input io.Reader, env []string, discard bool, executable string, args ...string) ([]byte, error) {
 	if runtime.GOOS != "linux" {
 		return nil, fmt.Errorf("%s requires a Linux host", executable)
 	}
@@ -44,6 +54,12 @@ func (linuxHost) run(ctx context.Context, directory string, input io.Reader, env
 				return strings.HasPrefix(item, setting+"=")
 			})
 		}
+	}
+	if discard {
+		if err := cmd.Run(); err != nil {
+			return nil, commandError{executable, exitCode(err)}
+		}
+		return nil, nil
 	}
 	var stderr bytes.Buffer
 	if executable == "xfs_quota" {

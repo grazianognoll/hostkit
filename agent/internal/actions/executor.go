@@ -240,6 +240,11 @@ func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate, 
 		e.writeStatus(statusPath, "failed", now)
 		return "", err
 	}
+	for _, site := range req.Sites {
+		if err := e.syncSiteCertificates(req.Tenant, site.ID, site.Domains); err != nil {
+			return "", err
+		}
+	}
 	if req.SiteID > 0 {
 		if err := e.files.Remove(siteStopPath(req.SiteID)); err != nil && !os.IsNotExist(err) {
 			return "", err
@@ -618,7 +623,6 @@ func (e *Executor) mysqlCreateDatabase(payload json.RawMessage) (string, error) 
 	if err := validateDBName(req.DBName); err != nil {
 		return "", err
 	}
-	ifNotExists := " IF NOT EXISTS"
 	if req.RecreateOnly {
 		// MySQL can retain database ACLs after a database is dropped.
 		// Creating the name would make these grants effective again.
@@ -626,13 +630,23 @@ func (e *Executor) mysqlCreateDatabase(payload json.RawMessage) (string, error) 
 		if err != nil || strings.TrimSpace(acl) != "0" {
 			return "", fmt.Errorf("MySQL database recreation requires a clean grant inventory")
 		}
-		ifNotExists = ""
 	}
-	_, err := e.mysqlExec(fmt.Sprintf("CREATE DATABASE%s `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;", ifNotExists, req.DBName))
-	if err != nil {
+	if err := e.createMySQLDatabase(context.Background(), req.DBName, req.RecreateOnly); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("database %s created", req.DBName), nil
+}
+
+func (e *Executor) createMySQLDatabase(ctx context.Context, name string, fresh bool) error {
+	if err := validateDBName(name); err != nil {
+		return err
+	}
+	ifNotExists := " IF NOT EXISTS"
+	if fresh {
+		ifNotExists = ""
+	}
+	_, err := e.mysqlExecContext(ctx, fmt.Sprintf("CREATE DATABASE%s `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;", ifNotExists, name))
+	return err
 }
 
 func (e *Executor) mysqlDropDatabase(payload json.RawMessage) (string, error) {

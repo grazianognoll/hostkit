@@ -166,6 +166,9 @@ func (w *Worker) finishDatabase(ctx context.Context, job repository.Job, t Datab
 			}
 		} else {
 			if t.Kind == "user" && (strings.HasSuffix(action, "_set_password") || strings.HasSuffix(action, "_create_user")) {
+				if err := w.store.ManagedDatabaseUsers().ClearCredentialReset(ctx, tenantID, t.ID); err != nil {
+					return err
+				}
 				user, err := w.store.ManagedDatabaseUsers().ByID(ctx, t.ID)
 				if err != nil {
 					return err

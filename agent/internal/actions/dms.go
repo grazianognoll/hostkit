@@ -183,9 +183,15 @@ func (d *dmsBackend) AddMailbox(ctx context.Context, req mailcow.AddMailboxReque
 	if req.Quota < 1 || req.Quota > 2147483647 || len(req.Password) == 0 || len(req.Password) > 72 || strings.ContainsRune(req.Password, 0) {
 		return fmt.Errorf("DMS requires a positive mailbox quota and a password of 1–72 bytes without NUL")
 	}
+	return d.addMailbox(ctx, req, domain, "")
+}
+
+func (d *dmsBackend) addMailbox(ctx context.Context, req mailcow.AddMailboxRequest, domain, hash string) error {
+	address := req.LocalPart + "@" + domain
 	return d.withDomain(ctx, domain, func(f dmsFiles, state *dmsDomain) error {
 		if box, ok := state.Boxes[address]; ok {
-			if bcrypt.CompareHashAndPassword([]byte(strings.TrimPrefix(box.Hash, "{BLF-CRYPT}")), []byte(req.Password)) != nil {
+			if hash != "" && box.Hash != hash || hash == "" &&
+				bcrypt.CompareHashAndPassword([]byte(strings.TrimPrefix(box.Hash, "{BLF-CRYPT}")), []byte(req.Password)) != nil {
 				return fmt.Errorf("DMS mailbox already exists")
 			}
 			return f.requireLine(dmsAccounts, address, dmsAccountLine(address, box, state.Active))
@@ -199,11 +205,14 @@ func (d *dmsBackend) AddMailbox(ctx context.Context, req mailcow.AddMailboxReque
 		if err := d.requireEmptyMailboxData(domain, req.LocalPart); err != nil {
 			return err
 		}
-		hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), 12)
-		if err != nil {
-			return err
+		if hash == "" {
+			generated, err := bcrypt.GenerateFromPassword([]byte(req.Password), 12)
+			if err != nil {
+				return err
+			}
+			hash = "{BLF-CRYPT}" + string(generated)
 		}
-		box := dmsMailbox{Hash: "{BLF-CRYPT}" + string(hash), Active: req.Active == 1, Quota: req.Quota}
+		box := dmsMailbox{Hash: hash, Active: req.Active == 1, Quota: req.Quota}
 		state.Boxes[address] = box
 		// Apply a provisional quota in userdb even if the change detector
 		// observes this account before the quota CLI finishes.

@@ -23,7 +23,13 @@ var ErrWebsites = errors.New("website inventory is empty or exceeds the selected
 
 // Confirm creates a separate tenant and draft websites. The queue and panel
 // records commit together, so an interrupted confirmation can be replayed.
-func Confirm(ctx context.Context, store repository.Store, actor int64, id string, planID int64) (repository.CPanelImport, error) {
+type ConfirmOptions struct {
+	MySQL bool
+	Mail  bool
+	TLS   bool
+}
+
+func Confirm(ctx context.Context, store repository.Store, actor int64, id string, planID int64, options ConfirmOptions) (repository.CPanelImport, error) {
 	item := repository.CPanelImport{}
 	if !ValidID(id) || actor <= 0 || planID < 0 {
 		return item, ErrConflict
@@ -136,12 +142,23 @@ func Confirm(ctx context.Context, store repository.Store, actor int64, id string
 		if len(websites) == 0 {
 			return ErrWebsites
 		}
+		plan.RestoreMySQL = options.MySQL && (len(plan.Databases) > 0 || len(plan.DatabaseUsers) > 0)
+		if plan.RestoreMySQL && (len(plan.Databases) > limits.Get("max_databases") || len(plan.DatabaseUsers) > limits.Get("max_database_users")) {
+			return repository.ErrDatabaseLimit
+		}
 		plan.DatabaseMapping = remapDatabaseNames(tenant.SystemID, plan.Account, plan.Databases, 46)
 		plan.DatabaseUserMapping = remapDatabaseNames(tenant.SystemID, plan.Account, plan.DatabaseUsers, 14)
 		if len(plan.Mailboxes) > 0 {
 			plan.MailboxMapping = make(map[string]string)
 			for _, mailbox := range plan.Mailboxes {
 				plan.MailboxMapping[mailbox.Address] = tenant.SystemID + "_" + mailboxSuffix(mailbox.Address)
+			}
+		}
+		plan.RestoreTLS = options.TLS
+		plan.RestoreMail = options.Mail && len(plan.MailDomains()) > 0
+		if plan.RestoreMail {
+			if err := reserveMail(ctx, store, tenant, plan, limits); err != nil {
+				return err
 			}
 		}
 		finalPlan, err := json.Marshal(plan)

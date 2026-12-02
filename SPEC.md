@@ -256,7 +256,7 @@ Recreation is off by default and supports report-only and per-class automatic en
 
 ### cPanel import
 
-Administrators can upload or pull cPanel full backups, review saved plans, and confirm a lease-tracked job that provisions a new tenant and copies website files into draft sites. Reads and writes require an admin session and state changes require CSRF. Archive upload and pull require recent sign-in. The importer uses a tenant-bound delivery on the agent and leaves production deployment and cutover to the operator. See [cPanel migration](docs/MIGRATION-CPANEL.md).
+Administrators can upload or pull cPanel full backups, review saved plans, and confirm a lease-tracked job that provisions a new tenant and copies website files into draft sites. Confirmation can also restore managed MySQL databases and users, scoped mail resources and Maildir messages, and archived TLS pairs for verified routes. Zone records are supplied for manual DNS cutover. Reads and writes require an admin session and state changes require CSRF. Archive upload and pull require recent sign-in. The importer uses a tenant-bound delivery on the agent and leaves production deployment and cutover to the operator. See [cPanel migration](docs/MIGRATION-CPANEL.md).
 
 ## Customer automation API
 

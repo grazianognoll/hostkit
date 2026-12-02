@@ -158,6 +158,9 @@ func (e *Executor) siteCommand(action string, payload json.RawMessage) (string, 
 	if err := e.requireAccount(ctx, req.AccountInput); err != nil {
 		return "", err
 	}
+	if err := e.syncSiteCertificates(req.Tenant, req.SiteID, nil); err != nil {
+		return "", err
+	}
 	exists, err := e.siteManifestExists(req.SiteID)
 	if err != nil {
 		return "", err
@@ -193,6 +196,9 @@ func (e *Executor) siteCommand(action string, payload json.RawMessage) (string, 
 			return "", err
 		}
 		if err := e.archiveSite(req.SiteID); err != nil {
+			return "", err
+		}
+		if err := e.files.RemoveAll(tlsSiteStorage(req.SiteID)); err != nil {
 			return "", err
 		}
 		if err := e.removeSiteConfigs(req.SiteID); err != nil {
@@ -336,6 +342,9 @@ func (e *Executor) refreshSiteRouting(payload json.RawMessage) (string, error) {
 			}
 		}
 		if len(items) == 0 {
+			if err := e.syncSiteCertificates(req.Tenant, site.ID, nil); err != nil {
+				return "", err
+			}
 			continue
 		}
 		_, stopErr := e.files.Lstat(siteStopPath(site.ID))
@@ -344,6 +353,9 @@ func (e *Executor) refreshSiteRouting(payload json.RawMessage) (string, error) {
 		}
 		if req.RecreateOnly {
 			if !hasRoute || stopErr == nil {
+				if err := e.syncSiteCertificates(req.Tenant, site.ID, nil); err != nil {
+					return "", err
+				}
 				return "", fmt.Errorf("routing recreation requires a running site")
 			}
 			_, routes, err := e.inventoryContainers(ctx, req.Tenant, true)
@@ -370,6 +382,9 @@ func (e *Executor) refreshSiteRouting(payload json.RawMessage) (string, error) {
 			return "", err
 		}
 		if site.WithdrawRoutes {
+			if err := e.syncSiteCertificates(req.Tenant, site.ID, nil); err != nil {
+				return "", err
+			}
 			// Disable old labels first. A failed replacement must not leave
 			// a revoked hostname served by the previous containers.
 			if _, err := e.host.run(ctx, home, nil, nil, "docker", append(siteComposeArgs(req.Tenant, home, site.ID), "stop")...); err != nil {
@@ -397,6 +412,9 @@ func (e *Executor) refreshSiteRouting(payload json.RawMessage) (string, error) {
 			args = append(args, "--no-deps", "--", fmt.Sprintf("site-%d-web", site.ID))
 		}
 		if _, err := e.host.run(ctx, home, nil, nil, "docker", args...); err != nil {
+			return "", err
+		}
+		if err := e.syncSiteCertificates(req.Tenant, site.ID, site.Domains); err != nil {
 			return "", err
 		}
 	}

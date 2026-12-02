@@ -1,4 +1,5 @@
 {
+  "POST /api/admin/cpanel-imports/import-ABCDEFGHIJKLMNOPQRSTUVWXYZ/confirm": [202, {"status":"queued"}],
   "POST /api/me/sites": [201, {"item":{"ID":3,"Name":"new-site","Runtime":"static","DeploymentStatus":"draft"}}],
   "PATCH /api/me/sites/:id": [204],
   "DELETE /api/me/sites/:id": [202],

@@ -49,6 +49,29 @@ test("a customer cannot load an admin page", async ({ page, apiMock }) => {
   await expect(page.getByRole("link", { name: "Go to overview" })).toHaveAttribute("href", "/");
 });
 
+test("an admin explicitly opts into cPanel service restore", async ({ page, apiMock }) => {
+  await apiMock("admin");
+  await page.goto("/admin/cpanel");
+  await page.getByRole("button", { name: "Review plan" }).click();
+  await page.getByRole("button", { name: "Import draft websites" }).click();
+  const dialog = page.getByRole("dialog");
+  const restore = dialog.getByRole("checkbox", { name: "Restore archived MySQL databases and users" });
+  const mail = dialog.getByRole("checkbox", { name: "Restore archived mailboxes, messages and forwarders" });
+  await expect(restore).not.toBeChecked();
+  await expect(mail).not.toBeChecked();
+  const tls = dialog.getByRole("checkbox", { name: /Use a compatible archived TLS certificate/ });
+  await expect(tls).not.toBeChecked();
+  await restore.focus();
+  await restore.press("Space");
+  await expect(restore).toBeChecked();
+  await mail.check();
+  await tls.check();
+  const confirmation = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/confirm"));
+  await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
+  expect((await confirmation).postDataJSON()).toEqual({ confirm_restore_mysql: true, confirm_restore_mail: true, confirm_restore_tls: true, plan_id: 0 });
+  await expect(dialog).toHaveCount(0);
+});
+
 test("a missing session redirects to sign-in with the original destination", async ({ page, apiMock }) => {
   await apiMock(null);
   const next = "/mail/domains/dns?domain_id=1";

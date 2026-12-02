@@ -34,6 +34,9 @@ func main() {
 	source := flag.String("ssh-source", "", "configured OpenSSH host alias")
 	account := flag.String("cpanel-user", "", "source account for SSH pkgacct")
 	execute := flag.Bool("execute", false, "queue the confirmed import of website files into draft sites")
+	restoreMySQL := flag.Bool("restore-mysql", false, "restore managed MySQL databases and users after the website copy")
+	restoreMail := flag.Bool("restore-mail", false, "restore archived mail into the configured mail backend")
+	restoreTLS := flag.Bool("restore-tls", false, "import supported archived TLS pairs for verified deployment")
 	importID := flag.String("import-id", "", "saved import ID to execute")
 	planID := flag.Int64("plan-id", 0, "optional HostKit service plan for the new tenant")
 	admin := flag.String("admin", "", "active HostKit admin username used for attribution")
@@ -44,7 +47,7 @@ func main() {
 	defer stop()
 	var err error
 	switch {
-	case flag.NArg() != 0, *planID < 0, len(archives) > 512:
+	case flag.NArg() != 0, *planID < 0, len(archives) > 512, (*restoreMySQL || *restoreMail || *restoreTLS) && !*execute:
 		err = errors.New("invalid cPanel import arguments")
 	case *execute && !*dryRun && len(archives) == 0 && *source == "" && *account == "" && *admin != "" && cpanel.ValidID(*importID):
 		err = withStore(func(store repository.Store) error {
@@ -52,7 +55,7 @@ func main() {
 			if err != nil || actor.Role != repository.RoleAdmin || actor.Status != "active" {
 				return errors.New("active HostKit admin required")
 			}
-			item, err := cpanel.Confirm(ctx, store, actor.ID, *importID, *planID)
+			item, err := cpanel.Confirm(ctx, store, actor.ID, *importID, *planID, cpanel.ConfirmOptions{MySQL: *restoreMySQL, Mail: *restoreMail, TLS: *restoreTLS})
 			if err != nil {
 				return err
 			}

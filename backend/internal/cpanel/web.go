@@ -18,9 +18,8 @@ func validTenantID(value string) bool {
 	return len(value) == 17 && value[0] == 't' && strings.Trim(value[1:], "0123456789abcdef") == ""
 }
 
-// PrepareWeb writes a second, link-free tree for a read-only agent mount. No
-// account metadata, SQL dumps, mail or TLS files are copied to that mount.
-func PrepareWeb(ctx context.Context, tenant, id, account string, websites map[int64]string, diskBytes int64) error {
+// PrepareWeb writes a link-free delivery for the read-only agent mount.
+func PrepareWeb(ctx context.Context, tenant, id, account string, websites map[int64]string, diskBytes int64, restore ...Plan) error {
 	if !validTenantID(tenant) || !ValidID(id) || !accountName.MatchString(account) || len(websites) == 0 || len(websites) > 256 || diskBytes <= 0 {
 		return ErrWebFiles
 	}
@@ -73,11 +72,61 @@ func PrepareWeb(ctx context.Context, tenant, id, account string, websites map[in
 		targets["homedir/"+source] = append(targets["homedir/"+source], name)
 	}
 	var wrapper string
+	var plan Plan
+	if len(restore) > 0 {
+		plan = restore[0]
+	}
+	var databaseInventory []string
+	if plan.RestoreMySQL {
+		databaseInventory = append([]string{}, plan.Databases...)
+	}
+	mailboxes, mailDomains := make(map[string]bool), make(map[string]bool)
+	if plan.RestoreMail {
+		if err := files.Mkdir("mail", 0700); err != nil {
+			return ErrWebFiles
+		}
+		for _, box := range plan.Mailboxes {
+			if box.Maildir {
+				local, domain, _ := strings.Cut(box.Address, "@")
+				if address(local, domain) != box.Address {
+					return ErrWebFiles
+				}
+				mailboxes[box.Address] = true
+				if err := files.MkdirAll(filepath.Join("mail/messages", domain, local), 0700); err != nil {
+					return ErrWebFiles
+				}
+			}
+		}
+		for _, domain := range plan.MailDomains() {
+			mailDomains[domain] = true
+		}
+	}
+	dumps := make(map[string]string)
+	for _, database := range databaseInventory {
+		if !sqlName.MatchString(database) {
+			return ErrWebFiles
+		}
+		name := "mysql/" + database + ".sql"
+		dumps[name] = name
+	}
+	if databaseInventory != nil {
+		if err := files.Mkdir("mysql", 0700); err != nil {
+			return ErrWebFiles
+		}
+		dumps["mysql.sql"] = "mysql/accounts"
+	}
+	tlsFiles := make(map[string]string)
+	for _, candidate := range plan.TLSCandidates() {
+		for source, target := range candidate.Files {
+			tlsFiles[source] = target
+		}
+	}
+	stagedDumps := make(map[string]bool)
 	found := make(map[string]bool)
 	var cron []byte
 	var copiedEntries int
 	err = readArchive(ctx, archive, limits, func(name string, h *tar.Header, data io.Reader) error {
-		if name == "." || (h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeDir) {
+		if name == "." {
 			return nil
 		}
 		first, tail, _ := strings.Cut(name, "/")
@@ -89,6 +138,33 @@ func PrepareWeb(ctx context.Context, tenant, id, account string, websites map[in
 		}
 		if wrapper != "." {
 			name = tail
+		}
+		if target, ok := tlsFiles[name]; ok {
+			if h.Typeflag != tar.TypeReg || h.Size <= 0 || h.Size > 1<<20 || h.Size > diskBytes {
+				return ErrWebFiles
+			}
+			diskBytes -= h.Size
+			return writeWebsiteFile(files, []string{target}, data, h.Size)
+		}
+		if target, ok := mailDelivery(name, mailboxes, mailDomains); ok {
+			if h.Typeflag != tar.TypeReg || h.Size > diskBytes ||
+				(strings.HasPrefix(target, "mail/shadow/") && h.Size > 4<<20) {
+				return ErrWebFiles
+			}
+			diskBytes -= h.Size
+			return writeWebsiteFile(files, []string{target}, data, h.Size)
+		}
+		if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeDir {
+			return nil
+		}
+		if target, ok := dumps[name]; ok {
+			if h.Typeflag != tar.TypeReg || stagedDumps[name] || h.Size > diskBytes ||
+				(name == "mysql.sql" && h.Size > 4<<20) {
+				return ErrWebFiles
+			}
+			stagedDumps[name] = true
+			diskBytes -= h.Size
+			return writeWebsiteFile(files, []string{target}, data, h.Size)
 		}
 		if name == "cron/"+account {
 			// A cron filename is never used as a filesystem destination.
@@ -138,6 +214,11 @@ func PrepareWeb(ctx context.Context, tenant, id, account string, websites map[in
 	})
 	if err != nil {
 		return err
+	}
+	for _, database := range databaseInventory {
+		if !stagedDumps["mysql/"+database+".sql"] {
+			return ErrWebFiles
+		}
 	}
 	if len(found) != len(websites) {
 		return ErrWebFiles

@@ -45,7 +45,7 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 			names[domain.ID] = domain.DomainName
 		}
 		for i := range items {
-			items[i].CredentialsResetRequired = resets["mailbox:"+items[i].LocalPart+"@"+names[items[i].MailcowDomainID]]
+			items[i].CredentialsResetRequired = items[i].CredentialsResetRequired || resets["mailbox:"+items[i].LocalPart+"@"+names[items[i].MailcowDomainID]]
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"mailboxes": items})
 		return
@@ -170,7 +170,7 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 			if err != nil {
 				return err
 			}
-			if !resets["mailbox:"+address] {
+			if !item.CredentialsResetRequired && !resets["mailbox:"+address] {
 				return mailRequestError{http.StatusConflict, "mailbox does not require a password reset"}
 			}
 		}

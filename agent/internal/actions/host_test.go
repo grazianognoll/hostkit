@@ -15,3 +15,8 @@ func (f fakeHost) run(ctx context.Context, dir string, input io.Reader, env []st
 func (fakeHost) chown(*os.Root, string, int, int) error { return nil }
 
 func (fakeHost) checkChroot(string) error { return nil }
+
+func (f fakeHost) runDiscard(ctx context.Context, input io.Reader, env []string, executable string, args ...string) error {
+	_, err := f.run(ctx, "", input, env, executable, args...)
+	return err
+}

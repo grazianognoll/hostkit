@@ -43,7 +43,7 @@ func (w *Worker) importCPanelWeb(ctx context.Context, job repository.Job, payloa
 	}
 	var plan cpanel.Plan
 	var websites map[int64]string
-	if json.Unmarshal(item.Plan, &plan) != nil || json.Unmarshal([]byte(item.Websites), &websites) != nil || len(websites) == 0 || item.Checkpoint > len(websites)+2 || item.Checkpoint < 0 {
+	if json.Unmarshal(item.Plan, &plan) != nil || json.Unmarshal([]byte(item.Websites), &websites) != nil || len(websites) == 0 || item.Checkpoint > len(websites)+2+plan.RestoreSteps() || item.Checkpoint < 0 {
 		return w.finish(ctx, job, repository.JobFailed, "invalid cPanel website inventory")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
@@ -57,10 +57,15 @@ func (w *Worker) importCPanelWeb(ctx context.Context, job repository.Job, payloa
 		res, err := client.Execute(ctx, agentclient.ExecuteRequest{Action: action, Tenant: tenant.SystemID, JobID: job.ID, Payload: raw})
 		return err == nil && res.Status == "ok"
 	}
-	advance := func(checkpoint int, action string) error {
+	advance := func(checkpoint int, action string, persist func(context.Context) error) error {
 		return w.store.WithDatabaseTransaction(ctx, tenant.ID, func(ctx context.Context) error {
 			if err := imports.Advance(ctx, item.ID, job, checkpoint); err != nil {
 				return err
+			}
+			if persist != nil {
+				if err := persist(ctx); err != nil {
+					return err
+				}
 			}
 			_, err := w.store.AuditLogs().Create(ctx, repository.AuditLog{
 				ActorID: job.ActorID, ActorRole: repository.RoleAdmin, TenantID: &tenant.ID, Action: action, Target: item.ID, Result: "success", Metadata: "{}",
@@ -72,15 +77,15 @@ func (w *Worker) importCPanelWeb(ctx context.Context, job repository.Job, payloa
 		if !execute("create_linux_user", 0) {
 			return fail("could not provision cPanel import tenant")
 		}
-		if err := advance(1, "cpanel.tenant.provision"); err != nil {
+		if err := advance(1, "cpanel.tenant.provision", nil); err != nil {
 			return err
 		}
 	}
 	if item.Checkpoint < 2 {
-		if err := cpanel.PrepareWeb(ctx, tenant.SystemID, item.ID, plan.Account, websites, limits.DiskMB<<20); err != nil {
+		if err := cpanel.PrepareWeb(ctx, tenant.SystemID, item.ID, plan.Account, websites, limits.DiskMB<<20, plan); err != nil {
 			return fail("could not stage cPanel docroots within the tenant limits")
 		}
-		if err := advance(2, "cpanel.web.stage"); err != nil {
+		if err := advance(2, "cpanel.web.stage", nil); err != nil {
 			return err
 		}
 	}
@@ -96,14 +101,38 @@ func (w *Worker) importCPanelWeb(ctx context.Context, job repository.Job, payloa
 		if !execute("cpanel_copy_web", siteID) {
 			return fail(fmt.Sprintf("could not copy files into draft site %d", siteID))
 		}
-		if err := advance(checkpoint, "cpanel.web.copy"); err != nil {
+		if err := advance(checkpoint, "cpanel.web.copy", nil); err != nil {
 			return err
 		}
+	}
+	detail := "website files copied to draft sites"
+	if plan.RestoreMySQL {
+		if err := w.restoreCPanelMySQL(ctx, client, tenant, item, job, plan, len(websites)+2, advance); err != nil {
+			return fail(err.Error())
+		}
+		detail = "website files copied and MySQL restore completed; review operator items"
+	}
+	if plan.RestoreMail {
+		offset := len(websites) + 2
+		if plan.RestoreMySQL {
+			offset += len(plan.Databases) + len(plan.DatabaseUsers)
+		}
+		if err := w.restoreCPanelMail(ctx, client, tenant, item, job, plan, offset, advance); err != nil {
+			return fail(err.Error())
+		}
+		detail = "cPanel restore completed; review operator items and cutover requirements"
+	}
+	if candidates := plan.TLSCandidates(); len(candidates) > 0 {
+		offset := len(websites) + 2 + plan.RestoreSteps() - len(candidates)
+		if err := w.restoreCPanelTLS(ctx, client, tenant, item, job, websites, candidates, offset, advance); err != nil {
+			return fail(err.Error())
+		}
+		detail = "cPanel restore completed; review operator items and cutover requirements"
 	}
 	return w.store.WithDatabaseTransaction(ctx, tenant.ID, func(ctx context.Context) error {
 		if err := w.store.Tenants().ConfirmServiceStatus(ctx, tenant.ID, job.ID, "active"); err != nil {
 			return err
 		}
-		return w.finish(ctx, job, repository.JobSucceeded, "website files copied to draft sites")
+		return w.finish(ctx, job, repository.JobSucceeded, detail)
 	})
 }

@@ -42,11 +42,14 @@ func (s *Server) handleCPanelImport(w http.ResponseWriter, r *http.Request) {
 	}
 	var websites map[int64]string
 	_ = json.Unmarshal([]byte(item.Websites), &websites)
+	var plan cpanel.Plan
+	_ = json.Unmarshal(item.Plan, &plan)
+	total := len(websites) + 2 + plan.RestoreSteps()
 	writeJSON(w, http.StatusOK, struct {
 		repository.CPanelImport
 		JobDetail *string `json:"job_detail,omitempty"`
 		Total     int     `json:"steps,omitempty"`
-	}{item, detail, len(websites) + 2})
+	}{item, detail, total})
 }
 
 func (s *Server) handleCPanelCancel(w http.ResponseWriter, r *http.Request) {
@@ -99,7 +102,7 @@ func (s *Server) handleCPanelCancel(w http.ResponseWriter, r *http.Request) {
 }
 
 func cpanelRecordError(w http.ResponseWriter, err error) {
-	if errors.Is(err, repository.ErrJobChanged) || errors.Is(err, cpanel.ErrConflict) || errors.Is(err, cpanel.ErrWebsites) {
+	if errors.Is(err, repository.ErrJobChanged) || errors.Is(err, cpanel.ErrConflict) || errors.Is(err, cpanel.ErrWebsites) || errors.Is(err, repository.ErrDatabaseLimit) || errors.Is(err, cpanel.ErrMailLimits) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}
@@ -206,12 +209,15 @@ func (s *Server) handleCPanelConfirm(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		PlanID  int64 `json:"plan_id"`
 		Confirm bool  `json:"confirm_web_only"`
+		Restore bool  `json:"confirm_restore_mysql"`
+		Mail    bool  `json:"confirm_restore_mail"`
+		TLS     bool  `json:"confirm_restore_tls"`
 	}
-	if decodeJSON(r, s.cfg.MaxBodyBytes, &input) != nil || !input.Confirm || input.PlanID < 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "confirm the draft website import"})
+	if decodeJSON(r, s.cfg.MaxBodyBytes, &input) != nil || input.Confirm == (input.Restore || input.Mail || input.TLS) || input.PlanID < 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "choose a cPanel import mode"})
 		return
 	}
-	item, err := cpanel.Confirm(r.Context(), s.store, p.User.ID, r.PathValue("import"), input.PlanID)
+	item, err := cpanel.Confirm(r.Context(), s.store, p.User.ID, r.PathValue("import"), input.PlanID, cpanel.ConfirmOptions{MySQL: input.Restore, Mail: input.Mail, TLS: input.TLS})
 	if err != nil {
 		cpanelRecordError(w, err)
 		return

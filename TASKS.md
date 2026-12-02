@@ -2,7 +2,7 @@
 
 ## Implemented
 
-- cPanel archive inventory, SSH pull and upload, conflicts, and resumable draft website import. [cPanel migration](docs/MIGRATION-CPANEL.md)
+- cPanel archive inventory, SSH pull and upload, conflicts, and resumable draft website import with optional MySQL, mail, and compatible TLS restore. [cPanel migration](docs/MIGRATION-CPANEL.md)
 
 - [x] Session auth, Argon2id, admin MFA, tenant identity and HMAC-signed agent actions.
 - [x] Tenant and administrator API keys with scoped authentication, session-only management, limits, and audit attribution.

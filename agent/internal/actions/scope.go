@@ -129,6 +129,18 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		if action == ActionCPanelCopyWeb {
 			return scoped.copyCPanelWeb(ctx, tenant, payload)
 		}
+		if action == ActionCPanelImportMySQL {
+			return scoped.importCPanelMySQL(ctx, tenant, payload)
+		}
+		if action == ActionCPanelMySQLUser {
+			return scoped.importCPanelMySQLUser(ctx, tenant, payload)
+		}
+		if action == ActionCPanelImportMailbox {
+			return scoped.importCPanelMailbox(ctx, tenant, payload)
+		}
+		if action == ActionCPanelImportTLS {
+			return scoped.importCPanelTLS(ctx, tenant, payload)
+		}
 		return scoped.execute(action, payload)
 	case scopeDatabase:
 		if err := validateDatabaseScope(action, tenant, payload); err != nil {

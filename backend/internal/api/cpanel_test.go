@@ -27,11 +27,13 @@ import (
 )
 
 func TestCPanelImportAdminFlow(t *testing.T) {
-	t.Run("SQLite", func(t *testing.T) { testCPanelImportAdminFlow(t, false) })
-	t.Run("PostgreSQL", func(t *testing.T) { testCPanelImportAdminFlow(t, true) })
+	t.Run("SQLite/web", func(t *testing.T) { testCPanelImportAdminFlow(t, false, false) })
+	t.Run("SQLite/restore", func(t *testing.T) { testCPanelImportAdminFlow(t, false, true) })
+	t.Run("PostgreSQL/web", func(t *testing.T) { testCPanelImportAdminFlow(t, true, false) })
+	t.Run("PostgreSQL/restore", func(t *testing.T) { testCPanelImportAdminFlow(t, true, true) })
 }
 
-func testCPanelImportAdminFlow(t *testing.T, pg bool) {
+func testCPanelImportAdminFlow(t *testing.T, pg, restore bool) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +110,7 @@ func testCPanelImportAdminFlow(t *testing.T, pg bool) {
 		t.Fatal(err)
 	}
 
-	var copies atomic.Int32
+	var copies, dumps, grants, mailboxes atomic.Int32
 	var importedTenant atomic.Value
 	agent := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body agentclient.ExecuteRequest
@@ -116,11 +118,20 @@ func testCPanelImportAdminFlow(t *testing.T, pg bool) {
 			t.Errorf("request decode: %v", err)
 		}
 		var input struct {
-			Tenant string `json:"tenant_linux_user"`
-			SiteID int64  `json:"site_id"`
+			Tenant   string `json:"tenant_linux_user"`
+			SiteID   int64  `json:"site_id"`
+			Source   string `json:"source"`
+			Database string `json:"db_name"`
+			Username string `json:"username"`
+			Plugin   string `json:"plugin"`
+			Hash     string `json:"hash"`
+			Domain   string `json:"domain"`
+			Host     string `json:"hostname"`
+			Local    string `json:"local_part"`
+			Maildir  bool   `json:"maildir"`
 		}
 		_ = json.Unmarshal(body.Payload, &input)
-		if body.Tenant == normal.SystemID || body.Tenant != input.Tenant || !strings.HasPrefix(body.Tenant, "t") || body.JobID == 0 {
+		if body.Tenant == normal.SystemID || (input.Tenant != "" && body.Tenant != input.Tenant) || !strings.HasPrefix(body.Tenant, "t") || body.JobID == 0 {
 			t.Errorf("incorrect tenant scope in action %s", body.Action)
 		}
 		switch body.Action {
@@ -134,6 +145,68 @@ func testCPanelImportAdminFlow(t *testing.T, pg bool) {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
+		case "cpanel_import_mysql":
+			if !restore || body.Tenant != importedTenant.Load() || input.Source != "example_wp" || input.Database != body.Tenant+"_wp" {
+				t.Error("incorrect MySQL restore mapping")
+			}
+			dumps.Add(1)
+		case "cpanel_mysql_user":
+			if !restore || body.Tenant != importedTenant.Load() || !strings.HasPrefix(input.Username, body.Tenant+"_") {
+				t.Error("incorrect MySQL user mapping")
+			}
+			if input.Username == body.Tenant+"_wp" {
+				if input.Plugin != "mysql_native_password" || input.Hash != "*"+strings.Repeat("AB", 20) {
+					t.Error("incorrect archived credential handling")
+				}
+				_, _ = w.Write([]byte(`{"status":"ok","output":"complete"}`))
+			} else {
+				if input.Username != body.Tenant+"_reset" || input.Hash != "" {
+					t.Error("incorrect reset-only account")
+				}
+				_, _ = w.Write([]byte(`{"status":"ok","output":"reset required"}`))
+			}
+			return
+		case "mysql_grant":
+			if !restore || body.Tenant != importedTenant.Load() || input.Database != body.Tenant+"_wp" || input.Username != body.Tenant+"_wp" {
+				t.Error("incorrect MySQL grant scope")
+			}
+			grants.Add(1)
+		case "mailcow_add_domain":
+			if !restore || body.Tenant != importedTenant.Load() || input.Domain != "example.org" {
+				t.Error("incorrect mail domain scope")
+			}
+		case "cpanel_import_mailbox":
+			if !restore || body.Tenant != importedTenant.Load() || input.Domain != "example.org" ||
+				input.Local != body.Tenant+"_info" || input.Source != "info@example.org" ||
+				!input.Maildir || input.Hash != "$6$demo$"+strings.Repeat("A", 86) {
+				t.Error("incorrect mail restore mapping")
+			}
+			stage := filepath.Join(root, "deliveries", body.Tenant)
+			files, err := filepath.Glob(filepath.Join(stage, "import-*", "mail", "messages", "example.org", "info", "cur", "*"))
+			if err != nil || len(files) != 1 {
+				t.Error("Maildir was not staged")
+			}
+			folders, err := filepath.Glob(filepath.Join(stage, "import-*", "mail", "messages", "example.org", "info", ".Archive", "new", "*"))
+			metadata, _ := filepath.Glob(filepath.Join(stage, "import-*", "mail", "messages", "example.org", "info", "dovecot.index"))
+			if err != nil || len(folders) != 1 || len(metadata) != 0 {
+				t.Error("Maildir staging did not preserve the folder or included Dovecot metadata")
+			}
+			mailboxes.Add(1)
+			_, _ = w.Write([]byte(`{"status":"ok","output":"complete"}`))
+			return
+		case "mailcow_sync_aliases":
+			if !restore || body.Tenant != importedTenant.Load() || input.Domain != "example.org" ||
+				!bytes.Contains(body.Payload, []byte(body.Tenant+"_info@example.org")) {
+				t.Error("incorrect cPanel alias mapping")
+			}
+			_, _ = w.Write([]byte(`{"status":"ok","output":"{\"managed_aliases\":{\"info@example.org\":1,\"sales@example.org\":2}}"}`))
+			return
+		case "cpanel_import_tls":
+			if !restore || body.Tenant != importedTenant.Load() || input.SiteID <= 0 || input.Host != "example.org" {
+				t.Error("incorrect TLS restore scope")
+			}
+			_, _ = w.Write([]byte(`{"status":"ok","output":"archived TLS pair installed for verified deployment"}`))
+			return
 		default:
 			t.Errorf("unexpected agent action %q", body.Action)
 		}
@@ -189,11 +262,15 @@ func testCPanelImportAdminFlow(t *testing.T, pg bool) {
 	path := base + "/" + item.ID
 	request("GET", path, "customer", "", "", nil, 403)
 	request("POST", path+"/confirm", "special", "valid", "application/json", []byte(`{}`), 400)
-	res = request("POST", path+"/confirm", "special", "valid", "application/json", []byte(`{"confirm_web_only":true}`), 202)
+	confirmation := []byte(`{"confirm_web_only":true}`)
+	if restore {
+		confirmation = []byte(`{"confirm_restore_mysql":true,"confirm_restore_mail":true,"confirm_restore_tls":true}`)
+	}
+	res = request("POST", path+"/confirm", "special", "valid", "application/json", confirmation, 202)
 	if err := json.Unmarshal(res.Body.Bytes(), &item); err != nil || item.TenantID == nil || item.UserID == nil || item.JobID == nil {
 		t.Fatalf("invalid queued import: %v", err)
 	}
-	request("POST", path+"/confirm", "special", "valid", "application/json", []byte(`{"confirm_web_only":true}`), 202)
+	request("POST", path+"/confirm", "special", "valid", "application/json", confirmation, 202)
 	worker := jobs.NewWorker(store, client, slog.Default(), jobTestKey(t))
 	if err := worker.ProcessCPanelImportOnce(ctx); err != nil {
 		t.Fatal(err)
@@ -210,10 +287,33 @@ func testCPanelImportAdminFlow(t *testing.T, pg bool) {
 	}
 	finished, err := store.Jobs().ByID(ctx, *item.JobID)
 	if err != nil || finished.Status != repository.JobSucceeded || finished.Attempts != 2 || finished.ActorID != admin.ID || copies.Load() != 3 {
-		t.Fatalf("incorrect resumed execution: %+v, %v, calls %d", finished, err, copies.Load())
+		detail := ""
+		if finished.Error != nil {
+			detail = *finished.Error
+		}
+		t.Fatalf("incorrect resumed execution: %+v, %v, calls %d, detail %s", finished, err, copies.Load(), detail)
 	}
 	res = request("GET", path, "special", "", "", nil, 200)
-	if !strings.Contains(res.Body.String(), `"checkpoint":4`) || !strings.Contains(res.Body.String(), `"job_status":"succeeded"`) {
+	expected := `"checkpoint":4`
+	if restore {
+		expected = `"checkpoint":11`
+		databases, err := store.ManagedDatabases().ListByTenantID(ctx, *item.TenantID)
+		if err != nil || len(databases) != 1 || dumps.Load() != 1 || grants.Load() != 1 {
+			t.Fatal("missing or repeated managed MySQL restore")
+		}
+		users, err := store.ManagedDatabaseUsers().ListByTenantID(ctx, *item.TenantID)
+		if err != nil || len(users) != 2 || !users[0].CredentialsResetRequired || users[1].CredentialsResetRequired {
+			t.Fatal("unexpected MySQL password reset flags")
+		}
+		if mailboxes.Load() != 1 {
+			t.Fatal("missing or repeated mail import")
+		}
+		if !strings.Contains(res.Body.String(), "Set a new MySQL password") || strings.Contains(res.Body.String(), strings.Repeat("AB", 20)) ||
+			strings.Contains(res.Body.String(), "$6$demo$") || strings.Contains(res.Body.String(), "PRIVATE KEY-----") {
+			t.Fatal("missing operator item or archived credential appeared in API")
+		}
+	}
+	if !strings.Contains(res.Body.String(), expected) || !strings.Contains(res.Body.String(), `"job_status":"succeeded"`) {
 		t.Fatalf("progress missing: %s", res.Body)
 	}
 	request("POST", path+"/cancel", "special", "valid", "application/json", nil, 409)
