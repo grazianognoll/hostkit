@@ -27,6 +27,7 @@ type ConfirmOptions struct {
 	MySQL bool
 	Mail  bool
 	TLS   bool
+	Cron  bool
 }
 
 func Confirm(ctx context.Context, store repository.Store, actor int64, id string, planID int64, options ConfirmOptions) (repository.CPanelImport, error) {
@@ -155,6 +156,7 @@ func Confirm(ctx context.Context, store repository.Store, actor int64, id string
 			}
 		}
 		plan.RestoreTLS = options.TLS
+		plan.RestoreCron = options.Cron && plan.Cron
 		plan.RestoreMail = options.Mail && len(plan.MailDomains()) > 0
 		if plan.RestoreMail {
 			if err := reserveMail(ctx, store, tenant, plan, limits); err != nil {

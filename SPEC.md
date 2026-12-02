@@ -94,6 +94,7 @@ All mutating infrastructure actions must execute as async jobs through the agent
   - Show DNS instructions and current verification checks
   - Verify ownership using DNS TXT or an administrator override. Only verified, active bindings receive proxy routes and ACME certificate requests.
   - Check public DNS pointing separately and configure HTTPS, canonical hostname, and path redirects.
+- Schedule tenant-wide and per-site cron jobs using leased worker ticks, plan quotas, and signed agent dispatch to a bounded nonroot PHP or Node runtime. The panel, API v1, CLI and MCP manage schedules and report the latest result. [Cron jobs](docs/CRON.md)
 - Deploy site archives and Git revisions through API v1 with tenant scope, isolated offline build presets, atomic release selection and rollback. The Deployments tab manages Git releases, repository credentials, and push webhook setup. Git requires an opted-in systemd agent. [Site deployments](docs/DEPLOYS.md)
 - Deploy, start, stop, and delete tenant-owned static Nginx, PHP-FPM, or Node.js 22 sites. Confirm panel deployment state from agent operations and show live container status.
 - Manage email forwarding rules for owned domains

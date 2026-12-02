@@ -18,6 +18,7 @@ import (
 )
 
 type Plan struct {
+	RestoreCron         bool              `json:"restore_cron,omitempty"`
 	RestoreTLS          bool              `json:"restore_tls,omitempty"`
 	RestoreMail         bool              `json:"restore_mail,omitempty"`
 	RestoreMySQL        bool              `json:"restore_mysql,omitempty"`
@@ -714,7 +715,6 @@ func (inv *inventory) artifacts() {
 		{"mm", "Mailman lists"}, {"mma", "Mailman archives"}, {"vf", "Exim filters"},
 		{"vad", "Mail domain aliases"}, {"ccs", "CCS calendars"}, {"digestshadow", "WebDisk credentials"},
 		{"reseller", "Reseller ACLs"}, {"domainkeys", "Original DKIM signing keys"},
-		{"cron", "Cron installation"},
 	} {
 		if tree[item.key] {
 			p.Unsupported = append(p.Unsupported, item.label)

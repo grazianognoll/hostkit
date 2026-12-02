@@ -5,7 +5,7 @@ const account = [
 ];
 const customer = [
   ["", [["Overview", "/", "home"]]],
-  ["Websites", [["Sites & domains", "/sites/domains", "globe"]]],
+  ["Websites", [["Sites & domains", "/sites/domains", "globe"], ["Cron jobs", "/cron", "activity"]]],
   ["Databases", [["Databases", "/databases", "database"]]],
   ["Email", [
     ["Mailboxes", "/mail/mailboxes", "mail"],

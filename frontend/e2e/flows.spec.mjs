@@ -66,9 +66,12 @@ test("an admin explicitly opts into cPanel service restore", async ({ page, apiM
   await expect(restore).toBeChecked();
   await mail.check();
   await tls.check();
+  const cron = dialog.getByRole("checkbox", { name: "Import compatible crontab entries as disabled jobs" });
+  await expect(cron).not.toBeChecked();
+  await cron.check();
   const confirmation = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/confirm"));
   await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
-  expect((await confirmation).postDataJSON()).toEqual({ confirm_restore_mysql: true, confirm_restore_mail: true, confirm_restore_tls: true, plan_id: 0 });
+  expect((await confirmation).postDataJSON()).toEqual({ confirm_restore_mysql: true, confirm_restore_mail: true, confirm_restore_tls: true, confirm_restore_cron: true, plan_id: 0 });
   await expect(dialog).toHaveCount(0);
 });
 

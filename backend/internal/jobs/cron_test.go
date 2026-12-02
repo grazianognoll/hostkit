@@ -1,0 +1,200 @@
+package jobs
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/emanuele/hostkit/backend/internal/agentclient"
+	"github.com/emanuele/hostkit/backend/internal/agenttest"
+	"github.com/emanuele/hostkit/backend/internal/cronjobs"
+	"github.com/emanuele/hostkit/backend/internal/secretbox"
+	"github.com/emanuele/hostkit/backend/internal/storage/repository"
+	"github.com/emanuele/hostkit/backend/internal/storage/sqlite"
+	"github.com/emanuele/hostkit/backend/internal/storage/sqlite/migrator"
+)
+
+func TestCronWorkerLeaseAndDispatch(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "cron.db")
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := migrator.Apply(db, os.DirFS("../../migrations"), false); err != nil {
+		t.Fatal(err)
+	}
+	store := sqlite.NewStore(db)
+	tenant, err := store.Tenants().Create(ctx, repository.Tenant{ClientName: "cron tenant", Status: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	site, err := store.Sites().Create(ctx, repository.Site{TenantID: tenant.ID, Name: "cron site", Runtime: "node", RuntimeVersion: "22"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE sites SET deployment_status='active' WHERE id=?", site.ID); err != nil {
+		t.Fatal(err)
+	}
+	secrets, err := secretbox.ParseKey(strings.Repeat("aa", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := secrets.Seal([]byte("node task.js"), cronjobs.CommandAAD(tenant.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	repo := store.Cron()
+	newJob := func(enabled bool, next int64) repository.CronJob {
+		t.Helper()
+		job, err := repo.Create(ctx, repository.CronJob{TenantID: tenant.ID, Schedule: "* * * * *", Timezone: "UTC",
+			Command: command, Timeout: 30, NextAt: next, Enabled: enabled, CreatedAt: now.Unix()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job
+	}
+	first := newJob(true, now.Add(-time.Hour).Truncate(time.Minute).Unix())
+	second := newJob(true, now.Add(time.Hour).Unix())
+	disabled := newJob(false, first.NextAt)
+	var calls atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	server := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(started)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		}
+		var request agentclient.ExecuteRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+		}
+		var input struct {
+			Tenant  string `json:"tenant_linux_user"`
+			UID     int64  `json:"unix_uid"`
+			Site    int64  `json:"site_id"`
+			Command string `json:"command"`
+		}
+		if json.Unmarshal(request.Payload, &input) != nil || request.Action != "cron_run" || request.Tenant != tenant.SystemID ||
+			input.Tenant != tenant.SystemID || input.UID != tenant.UnixUID || input.Site != site.ID || input.Command != "node task.js" ||
+			r.Header.Get("X-Agent-Signature") == "" {
+			t.Error("agent run used incorrect tenant scope, site, command or signing")
+		}
+		_, _ = fmt.Fprint(w, `{"status":"ok","output":"{\"status\":\"succeeded\",\"exit_code\":0,\"output\":\"test output\"}"}`)
+	}))
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	client := agentclient.New(server.URL, "cron-fixture")
+	a := NewWorker(store, client, slog.Default(), secrets)
+	b := NewWorker(store, client, slog.Default(), secrets)
+	tick := now.Truncate(time.Minute)
+	// Advance a missed minute job to the latest occurrence without replaying
+	// each of the missed minutes. Both schedulers compete for the same tick.
+	result := make(chan error, 2)
+	go func() { result <- a.scheduleCronAt(ctx, tick) }()
+	go func() { result <- b.scheduleCronAt(ctx, tick) }()
+	for range 2 {
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+	}
+	scheduled, err := repo.Get(ctx, tenant.ID, first.ID)
+	if err != nil || scheduled.NextAt != tick.Add(time.Minute).Unix() || scheduled.RequestedAt < tick.Unix() {
+		t.Fatalf("incorrect catch-up: %+v, %v", scheduled, err)
+	}
+	disabled, err = repo.Get(ctx, tenant.ID, disabled.ID)
+	if err != nil || disabled.RequestedAt != 0 {
+		t.Fatal("scheduler queued a disabled job")
+	}
+	// Make the first request immediately eligible even near a minute boundary.
+	if _, err := db.Exec("UPDATE cron_jobs SET requested_at=?, request_deadline=0 WHERE id=?", now.Unix()-1, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Request(ctx, tenant.ID, second.ID, now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	go func() { result <- a.processCron(ctx) }()
+	select {
+	case <-started:
+	case err := <-result:
+		t.Fatalf("run was not dispatched: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("cron dispatch did not start")
+	}
+	if err := b.processCron(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 1 {
+		t.Fatal("tenant runs overlapped")
+	}
+	close(release)
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	if err := b.processCron(ctx); err != nil || calls.Load() != 2 {
+		t.Fatalf("manual run was not dispatched after release: %v", err)
+	}
+	for _, job := range []repository.CronJob{first, second} {
+		stored, err := repo.Get(ctx, tenant.ID, job.ID)
+		if err != nil || stored.LeaseUntil != 0 || stored.LastRunAt == nil || stored.LastStatus != "succeeded" ||
+			stored.LastExitCode == nil || *stored.LastExitCode != 0 || stored.LastOutput != "test output" {
+			t.Fatalf("run result not recorded: %+v, %v", stored, err)
+		}
+	}
+	audit, err := store.AuditLogs().List(ctx, repository.AuditFilter{TenantID: &tenant.ID, Action: "cron.run", Limit: 10})
+	if err != nil || len(audit) != 2 || strings.Contains(fmt.Sprint(audit), "node task.js") {
+		t.Fatal("run audit missing or contained command text")
+	}
+}
+
+func TestCronExpiredLeaseIsNeverReplayed(t *testing.T) {
+	db := mustOpenDB(t)
+	db.SetMaxOpenConns(1)
+	if err := migrator.Apply(db, os.DirFS("../../migrations"), false); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	store := sqlite.NewStore(db)
+	tenant, err := store.Tenants().Create(ctx, repository.Tenant{ClientName: "interrupted", Status: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := store.Cron()
+	job, err := repo.Create(ctx, repository.CronJob{TenantID: tenant.ID, Schedule: "@daily", Timezone: "UTC", Timeout: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Request(ctx, tenant.ID, job.ID, 100); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := repo.Claim(ctx, tenant.ID, job.ID, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Expire(ctx, claimed.LeaseUntil); err != nil {
+		t.Fatal(err)
+	}
+	job, err = repo.Get(ctx, tenant.ID, job.ID)
+	if err != nil || job.LastStatus != "interrupted" || job.LeaseUntil != 0 || job.RequestedAt != 0 {
+		t.Fatalf("expired work became runnable again: %+v, %v", job, err)
+	}
+}

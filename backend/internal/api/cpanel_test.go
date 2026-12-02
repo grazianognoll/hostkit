@@ -19,6 +19,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
 	"github.com/emanuele/hostkit/backend/internal/agenttest"
 	"github.com/emanuele/hostkit/backend/internal/cpanel/cpanelfixture"
+	"github.com/emanuele/hostkit/backend/internal/cronjobs"
 	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/storage/postgres"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
@@ -233,7 +234,13 @@ func testCPanelImportAdminFlow(t *testing.T, pg, restore bool) {
 		}
 		return rec
 	}
-	mock := cpanelfixture.Build(t, "cpmove-example/", true, cpanelfixture.Example(t))
+	archive := cpanelfixture.Example(t)
+	for i := range archive {
+		if archive[i].Name == "cron/example" {
+			archive[i].Body += "@daily /usr/bin/php /home/example/public_html/refresh.php\n"
+		}
+	}
+	mock := cpanelfixture.Build(t, "cpmove-example/", true, archive)
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	for i, data := range [][]byte{mock[:17], mock[17:]} {
@@ -264,14 +271,15 @@ func testCPanelImportAdminFlow(t *testing.T, pg, restore bool) {
 	request("POST", path+"/confirm", "special", "valid", "application/json", []byte(`{}`), 400)
 	confirmation := []byte(`{"confirm_web_only":true}`)
 	if restore {
-		confirmation = []byte(`{"confirm_restore_mysql":true,"confirm_restore_mail":true,"confirm_restore_tls":true}`)
+		confirmation = []byte(`{"confirm_restore_mysql":true,"confirm_restore_mail":true,"confirm_restore_tls":true,"confirm_restore_cron":true}`)
 	}
 	res = request("POST", path+"/confirm", "special", "valid", "application/json", confirmation, 202)
 	if err := json.Unmarshal(res.Body.Bytes(), &item); err != nil || item.TenantID == nil || item.UserID == nil || item.JobID == nil {
 		t.Fatalf("invalid queued import: %v", err)
 	}
 	request("POST", path+"/confirm", "special", "valid", "application/json", confirmation, 202)
-	worker := jobs.NewWorker(store, client, slog.Default(), jobTestKey(t))
+	secrets := jobTestKey(t)
+	worker := jobs.NewWorker(store, client, slog.Default(), secrets)
 	if err := worker.ProcessCPanelImportOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +304,21 @@ func testCPanelImportAdminFlow(t *testing.T, pg, restore bool) {
 	res = request("GET", path, "special", "", "", nil, 200)
 	expected := `"checkpoint":4`
 	if restore {
-		expected = `"checkpoint":11`
+		expected = `"checkpoint":12`
+		cron, err := store.Cron().List(ctx, *item.TenantID)
+		if err != nil || len(cron) != 1 || cron[0].Enabled || cron[0].SiteID == nil {
+			t.Fatalf("expected one disabled site cron job: %d, %v", len(cron), err)
+		}
+		stored, err := store.Cron().Get(ctx, *item.TenantID, cron[0].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		command, err := secrets.Open(stored.Command, cronjobs.CommandAAD(*item.TenantID))
+		if err != nil || string(command) != "php /srv/site/refresh.php" ||
+			!strings.Contains(res.Body.String(), "1 disabled jobs created, 1 entries skipped") ||
+			strings.Contains(res.Body.String(), "refresh.php") {
+			t.Fatal("invalid converted cron command or report")
+		}
 		databases, err := store.ManagedDatabases().ListByTenantID(ctx, *item.TenantID)
 		if err != nil || len(databases) != 1 || dumps.Load() != 1 || grants.Load() != 1 {
 			t.Fatal("missing or repeated managed MySQL restore")
