@@ -21,6 +21,32 @@ import (
 var wordpressMetadataHook []byte
 
 func (e *Executor) wordpressExtensionCounts(ctx context.Context, req wordpressInstallInput, home, public string, site siteDeployment, manifest siteManifest, status *wordpress.CoreStatus) error {
+	return e.withWordPressMetadata(ctx, req, home, public, site, manifest, false, func(run wordpressCLI, relay *wordpress.MetadataRelay) error {
+		for _, check := range []struct {
+			kind string
+			dest **int
+		}{
+			{"plugin", &status.PluginUpdates},
+			{"theme", &status.ThemeUpdates},
+		} {
+			output := wordpressListOutput{}
+			if err := run(8*time.Second, nil, &output, check.kind, "list", "--update=available", "--format=json"); err != nil {
+				return err
+			}
+			count, err := wordpressUpdateCount(output.Bytes())
+			if err != nil || relay.Failed() {
+				return errors.New("WordPress extension check failed")
+			}
+			*check.dest = &count
+		}
+		return nil
+	})
+}
+
+//go:embed wordpress_update.php
+var wordpressUpdateHook []byte
+
+func (e *Executor) withWordPressMetadata(ctx context.Context, req wordpressInstallInput, home, public string, site siteDeployment, manifest siteManifest, writable bool, use func(wordpressCLI, *wordpress.MetadataRelay) error) error {
 	// .hostkit is the same agent-controlled directory used for Compose files.
 	if err := trustedReleaseDirectory(e.files, ".hostkit"); err != nil {
 		return err
@@ -57,42 +83,37 @@ func (e *Executor) wordpressExtensionCounts(ctx context.Context, req wordpressIn
 	if err := e.host.chown(e.files, relativeSocket, owner, owner); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "metadata.php"), wordpressMetadataHook, 0444); err != nil {
+	hook := wordpressMetadataHook
+	if writable {
+		hook = wordpressUpdateHook
+	}
+	if err := os.WriteFile(filepath.Join(dir, "metadata.php"), hook, 0444); err != nil {
 		return err
 	}
 	if err := os.Chmod(dir, 0755); err != nil {
 		return err
 	}
-	relay, closeClient, err := wordpress.NewMetadataRelay(os.Getenv("HOSTKIT_GIT_DENY_CIDRS"))
+	newRelay := wordpress.NewMetadataRelay
+	if writable {
+		newRelay = wordpress.NewUpdateRelay
+	}
+	relay, closeClient, err := newRelay(os.Getenv("HOSTKIT_GIT_DENY_CIDRS"))
 	if err != nil {
 		return err
 	}
 	defer closeClient()
-	server := &http.Server{Handler: relay, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 4 * time.Second, WriteTimeout: 8 * time.Second,
+	writeTimeout := 8 * time.Second
+	if writable {
+		writeTimeout = 75 * time.Second
+	}
+	server := &http.Server{Handler: relay, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 4 * time.Second, WriteTimeout: writeTimeout,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	defer server.Close()
 	go server.Serve(socket)
 
 	bind := readOnlySiteBind(filepath.Join(".hostkit", filepath.Base(dir)), "/run/hostkit")
-	return e.runWordPressCLI(ctx, req, home, public, site, manifest, false, &bind, func(run wordpressCLI) error {
-		for _, check := range []struct {
-			kind string
-			dest **int
-		}{
-			{"plugin", &status.PluginUpdates},
-			{"theme", &status.ThemeUpdates},
-		} {
-			output := wordpressListOutput{}
-			if err := run(8*time.Second, nil, &output, check.kind, "list", "--update=available", "--format=json"); err != nil {
-				return err
-			}
-			count, err := wordpressUpdateCount(output.Bytes())
-			if err != nil || relay.Failed() {
-				return errors.New("WordPress extension check failed")
-			}
-			*check.dest = &count
-		}
-		return nil
+	return e.runWordPressCLI(ctx, req, home, public, site, manifest, writable, &bind, func(run wordpressCLI) error {
+		return use(run, relay)
 	})
 }
 

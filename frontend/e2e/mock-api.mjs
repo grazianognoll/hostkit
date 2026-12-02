@@ -38,6 +38,7 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
   let tenantDeletion;
   let wordpress;
   let wordpressPolls = 0;
+  let wordpressUpdatePolls = 0;
   let wordpressPasswordClaimed = false;
   const files = new Map([["index.html", "aGVsbG8K"]]);
   const keys = structuredClone(keyFixture.items);
@@ -89,7 +90,7 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
       "GET /api/admin/tenants/1/billing/outbox",
     ].includes(key);
     const keyRequest = /^\/api\/(?:me|admin)\/api-keys(?:\/\d+|\/revoke-all)?$/.test(url.pathname);
-    const wordpressRequest = /^\/api\/me\/sites\/1\/wordpress(?:-password|-versions)?$/.test(url.pathname);
+    const wordpressRequest = /^\/api\/me\/sites\/1\/wordpress(?:-password|-versions|\/update)?$/.test(url.pathname);
     const phpMutation = key === "PATCH /api/me/sites/1/php";
     const envMutation = method !== "GET" && /^\/api\/me\/sites\/1\/env(?:\/[A-Z0-9_]+)?$/.test(url.pathname);
     const tenantDeletionRequest = url.pathname === "/api/admin/tenants/1/deletion";
@@ -188,6 +189,9 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
         if (++wordpressPolls > 1) {
           Object.assign(wordpress, { status: "installed", phase: 7, job_status: "succeeded" });
         }
+        if (wordpress.update_job_id && ++wordpressUpdatePolls > 1) {
+          Object.assign(wordpress, { update_status: "rolled_back", update_phase: 4, update_reason: "WordPress health check failed after the update" });
+        }
         return send(200, wordpress);
       }
       if (key === "GET /api/me/sites/1/wordpress-versions") {
@@ -202,6 +206,10 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
       }
       const input = request.postDataJSON();
       call.body = input;
+      if (key === "POST /api/me/sites/1/wordpress/update") {
+        Object.assign(wordpress, { update_job_id: 20, update_status: "running", update_phase: 3 });
+        return send(202, { job_id: 20, job_status: "pending" });
+      }
       wordpress = { job_id: 19, status: "installing", job_status: "running", phase: 4,
         version: "7.1.5", admin_user: input.admin_user };
       return send(202, { job_id: 19, job_status: "pending" });

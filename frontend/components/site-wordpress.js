@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useApi, useMutation } from "../hooks/use-api";
 import { Identifier, Query } from "./customer-ui";
 import { Button } from "./ui/button";
-import { Field } from "./ui/field";
+import { Field, Select } from "./ui/field";
 import { Alert } from "./ui/feedback";
 import { Input } from "./ui/input";
 import { useConfirm } from "./ui/dialog";
@@ -17,6 +17,7 @@ export function SiteWordPress({ base, live }) {
   const status = useApi(endpoint, { interval: 3000 });
   const install = useMutation(endpoint);
   const resume = useMutation(base + "/wordpress-resume");
+  const update = useMutation(endpoint + "/update");
   const claim = useMutation(base + "/wordpress-password");
   const [password, setPassword] = useState("");
   const [checkVersions, setCheckVersions] = useState(false);
@@ -26,6 +27,24 @@ export function SiteWordPress({ base, live }) {
   const failed = ["failed", "dead", "canceled"].includes(item?.job_status);
   const canInstall = item?.status === "not_installed" || (failed && item.phase === 0);
   const queued = install.data?.job_id && install.data.job_id !== item?.job_id;
+
+  const queuedUpdate = update.data?.job_id && update.data.job_id !== item?.update_job_id;
+  const updating = queuedUpdate || ["queued", "running"].includes(item?.update_status);
+
+  async function submitUpdate(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    if (!await confirm({ title: "Update WordPress?",
+      body: "HostKit will take a snapshot and briefly interrupt the site. If the update fails, HostKit will restore the website files and database.",
+      confirmLabel: "Update WordPress" })) return;
+    try {
+      await update.mutate({ core: form.get("core"), plugins: form.has("plugins"), themes: form.has("themes"), confirm: true });
+      setCheckVersions(false);
+      status.refresh();
+    } catch {
+      // The mutation exposes the error beside the submit button.
+    }
+  }
 
   async function submit(event) {
     event.preventDefault();
@@ -96,6 +115,37 @@ export function SiteWordPress({ base, live }) {
           {versions.data?.theme_updates != null && <p role="status">Theme updates available: {versions.data.theme_updates}</p>}
           {versions.data?.extension_check_failed && <p role="status">WordPress.org extension check unavailable.</p>}
         </div>
+        <section aria-labelledby="wordpress-update-heading" className="customer-stack">
+          <h3 id="wordpress-update-heading">Update WordPress</h3>
+          {updating ? <>
+            <p role="status">{queuedUpdate ? "WordPress update queued" :
+              ["Taking a snapshot", "Applying updates", "Checking the site", "Restoring the snapshot"][item.update_phase]}</p>
+            <progress aria-label="WordPress update progress" value={queuedUpdate ? 0 : item.update_phase} max={4} />
+          </> : <>
+            {item.update_status === "succeeded" && <p role="status">WordPress update completed.</p>}
+            {item.update_status === "rolled_back" && <Alert tone="warning">WordPress update rolled back. {item.update_reason}</Alert>}
+            {["failed", "rollback_failed"].includes(item.update_status) && <Alert tone="danger">{item.update_reason}</Alert>}
+            {item.update_status === "rollback_failed" && <>
+              <Button loading={resume.loading} onClick={async () => {
+                if (await confirm({ title: "Retry WordPress rollback?",
+                  body: "After resolving the host problem, restore the saved website files and database.",
+                  confirmLabel: "Retry rollback" })) await resumeInstall();
+              }}>Retry WordPress rollback</Button>
+              {resume.error && <Alert tone="danger">{resume.error.message}</Alert>}
+            </>}
+          </>}
+          {live && !updating && item.update_status !== "rollback_failed" && <form className="customer-form" onSubmit={submitUpdate}>
+            <Field label="Core update"><Select name="core" defaultValue="minor">
+              <option value="minor">Minor updates only</option>
+              <option value="major">Latest release, including major updates</option>
+              <option value="none">Skip core update</option>
+            </Select></Field>
+            <label><input type="checkbox" name="plugins" /> Update all plugins</label>
+            <label><input type="checkbox" name="themes" /> Update all themes</label>
+            {update.error && <Alert tone="danger">{update.error.message}</Alert>}
+            <Button type="submit" loading={update.loading}>Update WordPress</Button>
+          </form>}
+        </section>
         {item.hostname && <a href={`https://${item.hostname}/wp-admin/`}>Open WordPress administrator</a>}
         {password ? <div>
           <p>Save this password now. You can retrieve it from HostKit only once.</p>

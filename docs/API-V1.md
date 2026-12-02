@@ -166,9 +166,10 @@ With `deploy`, `GET /sites/{id}/deploy-webhook` returns webhook configuration, `
 ### WordPress
 
 - `POST /sites/{id}/wordpress` (`sites:write`) queues installation. The JSON body requires `title`, `admin_user`, and `admin_email`. Optional `locale` selects a localized build, and `confirm_overwrite: true` allows replacement of a non-empty webroot.
-- `GET /sites/{id}/wordpress` (`read`) returns the installation and job states, saved phase, install version, and administrator username when available.
+- `GET /sites/{id}/wordpress` (`read`) returns the installation and job states, saved installation phase, current recorded version, and administrator username when available. `update_job_id`, `update_phase`, `update_status`, and `update_reason` describe the latest managed update.
 - `GET /sites/{id}/wordpress-versions` (`read`) checks the active install. It returns `installed_version` and includes `available_version` when WordPress.org offers an upgrade. If WordPress.org is unreachable, the installed version is returned with `check_failed: true`. Extension checks return `plugin_updates` and `theme_updates` as counts when available, including zero. A failed extension check sets `extension_check_failed: true`.
-- `POST /sites/{id}/wordpress-resume` (`sites:write`) resumes a failed install that reached provisioning and has exhausted automatic retries.
+- `POST /sites/{id}/wordpress/update` (`sites:write`) queues an update and returns 202. Send `core` as `minor`, `major`, or `none`, optional `plugins` and `themes` booleans, and JSON `confirm: true`. Select at least one update. The update phases are snapshot (0), update (1), health check (2), restore (3), and finished (4). A successful restore after failure records `rolled_back` with a reason and finishes the update job as failed.
+- `POST /sites/{id}/wordpress-resume` (`sites:write`) resumes a failed install that reached provisioning or retries an incomplete rollback after automatic retries are exhausted.
 - `POST /sites/{id}/wordpress-password` (`sites:write`) consumes the encrypted administrator password once after success. It returns 404 when unavailable and rejects `Idempotency-Key`.
 
 [WordPress setup and recovery](WORDPRESS.md)

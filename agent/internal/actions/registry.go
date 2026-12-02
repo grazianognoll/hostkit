@@ -25,6 +25,10 @@ const (
 	ActionSiteLogs             = "site_logs"
 	ActionWordPressCoreVersion = "wordpress_core_version"
 	ActionWordPressPreflight   = "wordpress_preflight"
+	ActionWordPressSnapshot    = "wordpress_snapshot"
+	ActionWordPressUpdate      = "wordpress_update"
+	ActionWordPressHealth      = "wordpress_health"
+	ActionWordPressRestore     = "wordpress_restore"
 	ActionWordPressInstall     = "wordpress_install"
 	ActionCronRun              = "cron_run"
 	ActionSiteStatus           = "site_status"
@@ -105,6 +109,10 @@ func NewRegistry() Registry {
 		ActionCronRun:              scopeFilesystem,
 		ActionWordPressPreflight:   scopeFilesystem,
 		ActionWordPressCoreVersion: scopeFilesystem,
+		ActionWordPressSnapshot:    scopeFilesystem,
+		ActionWordPressUpdate:      scopeFilesystem,
+		ActionWordPressHealth:      scopeFilesystem,
+		ActionWordPressRestore:     scopeFilesystem,
 		ActionWordPressInstall:     scopeFilesystem,
 		ActionSiteStatus:           scopeFilesystem,
 		ActionCPanelCopyWeb:        scopeFilesystem,

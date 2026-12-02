@@ -36,3 +36,27 @@ test("installs WordPress with explicit replacement and claims the password once"
     locale: "fr_FR", confirm_overwrite: true,
   });
 });
+
+test("confirms a managed update and announces rollback", async ({ page, apiMock }) => {
+  const mock = await apiMock("client");
+  await page.goto("/sites/domains");
+  await page.getByRole("tab", { name: "WordPress" }).click();
+  await page.getByLabel("Site title").fill("Test blog");
+  await page.getByLabel("Administrator username").fill("blog-admin");
+  await page.getByLabel("Administrator email").fill("owner@example.test");
+  await page.getByRole("button", { name: "Install WordPress" }).click();
+  await page.getByLabel("Core update").selectOption("major");
+  await page.getByLabel("Update all plugins").check();
+  await page.getByRole("button", { name: "Update WordPress" }).click();
+  const dialog = page.getByRole("dialog", { name: "Update WordPress?" });
+  await expect(dialog).toBeVisible();
+  expect(mock.calls.some(({ path }) => path.endsWith("/wordpress/update"))).toBe(false);
+  expect((await new AxeBuilder({ page }).include('dialog[open]').analyze()).violations).toEqual([]);
+  await dialog.getByRole("button", { name: "Update WordPress" }).click();
+  await expect(page.getByRole("progressbar", { name: "WordPress update progress" })).toBeVisible();
+  await expect(page.getByText("WordPress update rolled back. WordPress health check failed after the update")).toBeVisible();
+  expect(mock.calls.find(({ path }) => path.endsWith("/wordpress/update")).body).toEqual({
+    core: "major", plugins: true, themes: false, confirm: true,
+  });
+  expect((await new AxeBuilder({ page }).include('[role="tabpanel"]').analyze()).violations).toEqual([]);
+});

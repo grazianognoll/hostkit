@@ -1714,7 +1714,7 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 	);
 	`)
 
-	for _, name := range []string{"0026_tenant_drift.sql", "0029_plans.sql", "0030_billing.sql", "0035_stripe.sql", "0036_postgres_cleanup.sql", "0037_drift_recreation.sql", "0038_runtime_budget.sql", "0043_site_environment.sql", "0048_cron.sql", "0044_manual_dns_records.sql", "0054_wordpress.sql"} {
+	for _, name := range []string{"0026_tenant_drift.sql", "0029_plans.sql", "0030_billing.sql", "0035_stripe.sql", "0036_postgres_cleanup.sql", "0037_drift_recreation.sql", "0038_runtime_budget.sql", "0043_site_environment.sql", "0048_cron.sql", "0044_manual_dns_records.sql", "0054_wordpress.sql", "0055_wordpress_updates.sql"} {
 		raw, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)

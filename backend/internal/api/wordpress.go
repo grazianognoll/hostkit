@@ -209,6 +209,23 @@ func (s *Server) resumeWordPress(w http.ResponseWriter, r *http.Request, site re
 		if err != nil {
 			return err
 		}
+		if item.Status == "installed" && item.UpdateStatus == "rollback_failed" && item.UpdateJobID != nil {
+			job, err := s.store.Jobs().ByID(ctx, *item.UpdateJobID)
+			if err != nil {
+				return err
+			}
+			if job.Type != jobs.WordPressUpdateAction || job.TenantID == nil || *job.TenantID != site.TenantID || job.Status != repository.JobDead {
+				return repository.ErrJobChanged
+			}
+			if err := s.store.Jobs().ChangeJob(ctx, job, repository.JobPending, job.Payload); err != nil {
+				return err
+			}
+			if err := s.store.WordPress().ResumeUpdateRollback(ctx, item); err != nil {
+				return err
+			}
+			id = job.ID
+			return s.audit(ctx, &user, "wordpress.update.resume_rollback", fmt.Sprintf("site:%d", site.ID), "queued", "{}")
+		}
 		job, err := s.store.Jobs().ByID(ctx, item.JobID)
 		if err != nil {
 			return err
@@ -229,9 +246,9 @@ func (s *Server) resumeWordPress(w http.ResponseWriter, r *http.Request, site re
 	case errors.Is(err, sql.ErrNoRows):
 		writeJSON(w, 404, map[string]string{"error": "installation not found"})
 	case errors.Is(err, repository.ErrJobChanged):
-		writeJSON(w, 409, map[string]string{"error": "this installation cannot be resumed"})
+		writeJSON(w, 409, map[string]string{"error": "this WordPress operation cannot be resumed"})
 	case err != nil:
-		writeJSON(w, 500, map[string]string{"error": "could not resume WordPress installation"})
+		writeJSON(w, 500, map[string]string{"error": "could not resume WordPress operation"})
 	default:
 		writeJSON(w, 202, map[string]any{"job_id": id, "job_status": repository.JobPending})
 	}

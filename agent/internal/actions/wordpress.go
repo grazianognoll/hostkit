@@ -40,6 +40,9 @@ type wordpressInstallInput struct {
 	DBName           string `json:"db_name"`
 	DBUser           string `json:"username"`
 	DBPassword       string `json:"db_password"`
+	Core             string `json:"core"`
+	Plugins          bool   `json:"plugins"`
+	Themes           bool   `json:"themes"`
 	ConfirmOverwrite bool   `json:"confirm_overwrite"`
 }
 
@@ -105,6 +108,9 @@ func (e *Executor) installWordPress(ctx context.Context, action string, payload 
 	public := sitePublicPath(req.SiteID)
 	if target, err := e.files.Readlink(filepath.Join(base, "current")); err == nil && target != "public" || err != nil && !os.IsNotExist(err) {
 		return "", errors.New("WordPress requires active release zero")
+	}
+	if IsWordPressUpdateAction(action) {
+		return e.manageWordPressUpdate(ctx, action, payload, req, home, public, site, manifest)
 	}
 	if action == ActionWordPressCoreVersion {
 		if !manifest.WordPress {
@@ -357,12 +363,7 @@ func (e *Executor) runWordPressCLI(ctx context.Context, req wordpressInstallInpu
 		serviceName, path = "hostkit-wordpress-version", ".hostkit/wordpress-version.yml"
 	}
 	cleanup := func(ctx context.Context) error {
-		old, err := e.cronContainer(ctx, home, req.Tenant, serviceName, true)
-		if err != nil || old.ID == "" {
-			return err
-		}
-		_, err = e.host.run(ctx, "", nil, nil, "docker", "container", "rm", "--force", "--", old.ID)
-		return err
+		return e.removeWordPressRunner(ctx, req, home, serviceName)
 	}
 	if err := cleanup(ctx); err != nil {
 		return err
@@ -372,6 +373,9 @@ func (e *Executor) runWordPressCLI(ctx context.Context, req wordpressInstallInpu
 		return err
 	}
 	webroot := readOnlySiteBind(app, siteWebRoot)
+	if writable && metadata != nil {
+		webroot.ReadOnly = false
+	}
 	loopImage := e.tenantHasLoopImage(req.Tenant)
 	if loopImage {
 		webroot.Bind.Propagation = "rslave"
@@ -404,14 +408,19 @@ func (e *Executor) runWordPressCLI(ctx context.Context, req wordpressInstallInpu
 	}
 	if metadata != nil {
 		service.Volumes = append(service.Volumes, *metadata)
+		if writable {
+			service.Tmpfs = []string{"/tmp:rw,noexec,nosuid,nodev,mode=1777,size=136m"}
+		}
 	}
-	if writable {
+	if writable && metadata == nil {
 		uploads := readOnlySiteBind(wordpressUploadsPath(req.SiteID), wordpressUploadsTarget)
 		uploads.ReadOnly = false
 		if loopImage {
 			uploads.Bind.Propagation = "rslave"
 		}
 		service.Volumes = append(service.Volumes, uploads)
+	}
+	if writable {
 		fpm := append(siteComposeArgs(req.Tenant, home, req.SiteID), "stop", "--", prefix+"fpm")
 		if _, err := e.host.run(ctx, home, nil, nil, "docker", fpm...); err != nil {
 			return err
@@ -422,7 +431,7 @@ func (e *Executor) runWordPressCLI(ctx context.Context, req wordpressInstallInpu
 	defer func() {
 		recoverCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
 		defer done()
-		if cleanup(recoverCtx) == nil && writable {
+		if cleanup(recoverCtx) == nil && writable && metadata == nil {
 			args := append(siteComposeArgs(req.Tenant, home, req.SiteID), "start", "--", prefix+"fpm")
 			_, _ = e.host.run(recoverCtx, home, nil, nil, "docker", args...)
 		}
@@ -431,9 +440,13 @@ func (e *Executor) runWordPressCLI(ctx context.Context, req wordpressInstallInpu
 	service.Logging = composeLogging{Driver: "none"}
 	defer e.files.Remove(path)
 	run := func(timeout time.Duration, input io.Reader, output io.Writer, args ...string) error {
-		service.Entrypoint = []string{"php", "-d", "extension=mysqli", "/usr/local/lib/wp-cli.phar",
-			"--path=" + siteWebRoot, "--skip-plugins", "--skip-themes", "--skip-packages",
-			"--url=https://" + req.Hostname}
+		service.Entrypoint = []string{"php", "-d", "extension=mysqli"}
+		if writable && metadata != nil {
+			service.Entrypoint = append(service.Entrypoint, "-d", "extension=zip")
+		}
+		service.Entrypoint = append(service.Entrypoint, "/usr/local/lib/wp-cli.phar",
+			"--path="+siteWebRoot, "--skip-plugins", "--skip-themes", "--skip-packages",
+			"--url=https://"+req.Hostname)
 		if metadata != nil {
 			service.Entrypoint = append(service.Entrypoint, "--require=/run/hostkit/metadata.php")
 		}

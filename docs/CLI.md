@@ -100,9 +100,13 @@ Use a customer key with `read` for retrieval and `notifications:write` for updat
 hostkit wordpress install 42 "My blog" site-admin operator@example.com --locale fr_FR --yes
 hostkit wordpress status 42
 hostkit wordpress versions 42
+hostkit wordpress update 42 --yes
+hostkit wordpress update 42 --major --plugins --themes --wait --yes
 hostkit wordpress password 42 --yes
 hostkit wordpress resume 42 --yes
 ```
+
+The update command defaults to minor core releases. `--major` allows a major core upgrade, and `--plugins` and `--themes` add WordPress.org extension updates. Use `wordpress status` for the outcome and rollback reason. After correcting a failed automatic restore, use `wordpress resume` to retry that restore.
 
 The `versions` command reports available core, plugin, and theme updates from WordPress.org. Pass `--confirm-overwrite` when intentionally replacing a non-empty webroot. Use `password` only when ready to save the credential, since it consumes the saved result. [WordPress setup and recovery](WORDPRESS.md)
 

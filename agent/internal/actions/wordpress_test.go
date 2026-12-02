@@ -74,7 +74,7 @@ func TestWordPressPreflightAndPublishResume(t *testing.T) {
 	}
 	foreignSite := req
 	foreignSite.SiteID++
-	for _, action := range []string{ActionWordPressPreflight, ActionWordPressCoreVersion} {
+	for _, action := range []string{ActionWordPressPreflight, ActionWordPressCoreVersion, ActionWordPressSnapshot, ActionWordPressUpdate, ActionWordPressHealth, ActionWordPressRestore} {
 		if _, err := execute(action, "t0000000000000002", req); !errors.Is(err, ErrScope) {
 			t.Fatalf("wrong signed tenant was accepted by %s: %v", action, err)
 		}
@@ -87,6 +87,12 @@ func TestWordPressPreflightAndPublishResume(t *testing.T) {
 	if _, err := execute(ActionWordPressInstall, isolationTenant, foreignDB); !errors.Is(err, ErrScope) {
 		t.Fatalf("foreign database was accepted: %v", err)
 	}
+	for _, action := range []string{ActionWordPressSnapshot, ActionWordPressUpdate, ActionWordPressHealth, ActionWordPressRestore} {
+		if _, err := execute(action, isolationTenant, foreignDB); !errors.Is(err, ErrScope) {
+			t.Fatalf("%s accepted a foreign database: %v", action, err)
+		}
+	}
+
 	for _, edit := range []func(*wordpressInstallInput){
 		func(r *wordpressInstallInput) { r.AdminUser = "--require=file.php" },
 		func(r *wordpressInstallInput) { r.AdminEmail = "Name <admin@example.test>" },
