@@ -129,3 +129,7 @@ func (s *Store) CPanelImports() repository.CPanelImports {
 func (s *Store) APIKeys() repository.APIKeyRepository {
 	return repository.SQLAPIKeys{DB: s.db, Postgres: true}
 }
+
+func (s *Store) APIIdempotency() repository.APIIdempotencyRepository {
+	return repository.SQLAPIIdempotency{DB: s.db}
+}

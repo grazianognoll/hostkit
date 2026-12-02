@@ -158,3 +158,32 @@ func jobUpdated(result sql.Result, err error) error {
 	}
 	return err
 }
+
+const tenantJobColumns = "id,type,status,created_at,updated_at,started_at,finished_at,CASE WHEN type IN ('backup_run','backup_restore') THEN error ELSE NULL END"
+
+func scanTenantJob(row interface{ Scan(...any) error }) (Job, error) {
+	var job Job
+	err := row.Scan(&job.ID, &job.Type, &job.Status, &job.CreatedAt, &job.UpdatedAt, &job.StartedAt, &job.FinishedAt, &job.Error)
+	return job, err
+}
+
+func (r SQLJobs) TenantJob(ctx context.Context, tenantID, id int64) (Job, error) {
+	return scanTenantJob(r.DB.QueryRowContext(ctx, "SELECT "+tenantJobColumns+" FROM jobs WHERE tenant_id=$1 AND id=$2", tenantID, id))
+}
+
+func (r SQLJobs) ListTenantBefore(ctx context.Context, tenantID, before int64, limit int) ([]Job, error) {
+	rows, err := r.DB.QueryContext(ctx, "SELECT "+tenantJobColumns+" FROM jobs WHERE tenant_id=$1 AND id < $2 ORDER BY id DESC LIMIT $3", tenantID, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var jobs []Job
+	for rows.Next() {
+		job, err := scanTenantJob(rows)
+		if err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, job)
+	}
+	return jobs, rows.Err()
+}

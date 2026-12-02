@@ -12,7 +12,7 @@ services:
       traefik.enable: "true"
       hostkit.edge: hostkit-edge
       traefik.docker.network: hostkit-panel-ingress
-      traefik.http.routers.hostkit-panel-api.rule: "Host(`${HOSTKIT_PANEL_HOST:?Set HOSTKIT_PANEL_HOST}`) && PathPrefix(`/api/`)"
+      traefik.http.routers.hostkit-panel-api.rule: "Host(`${HOSTKIT_PANEL_HOST:?Set HOSTKIT_PANEL_HOST}`) && (PathPrefix(`/api/`) || Path(`/llms.txt`))"
       traefik.http.routers.hostkit-panel-api.priority: "10001"
       traefik.http.routers.hostkit-panel-api.entrypoints: websecure
       traefik.http.routers.hostkit-panel-api.tls.certresolver: hostkit

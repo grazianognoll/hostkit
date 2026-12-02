@@ -5,6 +5,7 @@ HostKit is a multi-tenant hosting panel with a Go API, a Next.js frontend, and a
 ## Features
 
 - Tenant provisioning, service suspension, scoped admin and client tools, and default-required admin MFA.
+- Versioned customer API with OpenAPI discovery, replay-safe mutations, quota previews and bounded job waits. [Customer API v1](docs/API-V1.md)
 - Tenant-scoped API keys for automation with expiration, IP restrictions, rate limits, and audit attribution. [API keys](docs/API-KEYS.md)
 - SFTP chroots and hard filesystem limits in systemd and Compose-only deployments, and static, PHP and Node.js hosting with tenant-wide runtime budgets and per-service caps.
 - Recurring DNS ownership verification, website lifecycle and redirects, and Traefik routing and ACME on a configured edge. [Website hosting](docs/WEBSITES.md)

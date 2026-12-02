@@ -92,6 +92,10 @@ type Server struct {
 	authRequestLimiter *auth.APIRateLimiter
 	webauthn           *webauthnlib.WebAuthn
 
+	v1WaitMu    sync.Mutex
+	v1WaitCount int
+	v1Waiters   map[int64]int
+
 	challengeMu            sync.Mutex
 	registrationChallenges map[string]pendingPasskeyLogin
 	loginChallenges        map[string]pendingPasskeyLogin
@@ -341,12 +345,14 @@ func (s *Server) routes() *routeMux {
 	register("/api/admin/api-keys", s.withBrowserOrigin(admin(s.handleAPIKeys), GET), sessionOnly)
 	register("/api/admin/api-keys/{key}", s.withBrowserOrigin(admin(s.handleRevokeAPIKey), DELETE), sessionOnly)
 	register("/api/admin/tenants/{tenant}/api-keys/revoke-all", s.withBrowserOrigin(admin(s.handleRevokeAllAPIKeys), POST), sessionOnly)
+	s.registerV1(mux)
 	return mux
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := s.routes()
 	handler := s.auditMutations(s.withAPIKey(mux))
+	handler = s.v1HTTP(mux, handler)
 	if s.operations != nil {
 		handler = s.operations.instrument(mux, handler)
 	}
@@ -883,10 +889,10 @@ func (s *Server) handleMeSites(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			if limit := min(256, limits.Get("max_sites")); len(existing) >= limit {
-				return mailRequestError{http.StatusForbidden, fmt.Sprintf("site limit reached (%d)", limit)}
+				return withQuota(http.StatusForbidden, fmt.Sprintf("site limit reached (%d)", limit), int64(limit), int64(len(existing)))
 			}
 			if !limits.FitsSiteServices(repository.SiteServiceCount(existing) + repository.RuntimeServices(req.Runtime)) {
-				return mailRequestError{http.StatusForbidden, "tenant runtime budget cannot accommodate another site service"}
+				return withQuota(http.StatusForbidden, "tenant runtime budget cannot accommodate another site service", int64(limits.SiteServiceCapacity()), int64(repository.SiteServiceCount(existing)))
 			}
 			tenant, err := s.store.Tenants().ByID(ctx, tenantID)
 			if err != nil {
@@ -898,15 +904,23 @@ func (s *Server) handleMeSites(w http.ResponseWriter, r *http.Request) {
 					return mailRequestError{http.StatusServiceUnavailable, "tenant disk usage unavailable"}
 				}
 				if usage.DiskBytes >= usage.DiskLimitBytes {
-					return mailRequestError{http.StatusForbidden, "tenant disk limit reached"}
+					return withQuota(http.StatusForbidden, "tenant disk limit reached", usage.DiskLimitBytes, usage.DiskBytes)
 				}
 			}
-			item, err = s.store.Sites().Create(ctx, repository.Site{
+			item = repository.Site{
 				TenantID: tenantID, Name: name, Runtime: req.Runtime, RuntimeVersion: req.Version, Path: strings.TrimSpace(req.Path),
-			})
+			}
+			if isV1DryRun(ctx) {
+				return nil
+			}
+			item, err = s.store.Sites().Create(ctx, item)
 			return err
 		})
 		if writeQuotaError(w, err, "create site failed") {
+			return
+		}
+		if isV1DryRun(r.Context()) {
+			writeJSON(w, 200, item)
 			return
 		}
 		_ = s.audit(r.Context(), &p.User, "me.sites.create", fmt.Sprintf("site:%d", item.ID), "success", "{}")
@@ -991,12 +1005,24 @@ func (s *Server) handleMeSiteDomains(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			if limit := limits.Get("max_domains"); len(domains) >= limit {
-				return mailRequestError{http.StatusForbidden, fmt.Sprintf("domain limit reached (%d)", limit)}
+				return withQuota(http.StatusForbidden, fmt.Sprintf("domain limit reached (%d)", limit), int64(limit), int64(len(domains)))
 			}
-			item, err = s.store.Domains().Create(ctx, repository.Domain{
-				SiteID: siteID, Hostname: hostname, DNSStatus: "unchecked", Active: true, VerificationToken: newDomainToken(),
-				ClaimExpiresAt: time.Now().Add(domainClaimTTL).Unix(),
-			})
+			item = repository.Domain{SiteID: siteID, Hostname: hostname, DNSStatus: "unchecked", Active: true}
+			if isV1DryRun(ctx) {
+				siteDomains, err := s.store.Domains().ListBySiteID(ctx, siteID)
+				if err != nil {
+					return err
+				}
+				for _, domain := range siteDomains {
+					if strings.EqualFold(domain.Hostname, hostname) {
+						return repository.ErrDomainClaimConflict
+					}
+				}
+				return nil
+			}
+			item.VerificationToken = newDomainToken()
+			item.ClaimExpiresAt = time.Now().Add(domainClaimTTL).Unix()
+			item, err = s.store.Domains().Create(ctx, item)
 			return err
 		})
 		if errors.Is(err, repository.ErrDomainClaimConflict) {
@@ -1004,6 +1030,10 @@ func (s *Server) handleMeSiteDomains(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if writeQuotaError(w, err, "create domain failed") {
+			return
+		}
+		if isV1DryRun(r.Context()) {
+			writeJSON(w, 200, map[string]any{"item": item})
 			return
 		}
 		_ = s.audit(r.Context(), &p.User, "me.domains.create", fmt.Sprintf("domain:%d", item.ID), "success", "{}")

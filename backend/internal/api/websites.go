@@ -105,7 +105,7 @@ func (s *Server) handleMeSiteSubpath(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 				if !limits.FitsSiteServices(repository.SiteServiceCount(sites) + delta) {
-					return mailRequestError{http.StatusForbidden, "tenant runtime budget cannot accommodate the new runtime"}
+					return withQuota(http.StatusForbidden, "tenant runtime budget cannot accommodate the new runtime", int64(limits.SiteServiceCapacity()), int64(repository.SiteServiceCount(sites)))
 				}
 			}
 			return s.store.Sites().UpdateRuntime(ctx, *user.TenantID, id, input.Runtime, input.Version)
@@ -369,7 +369,7 @@ func (s *Server) checkSiteRuntimeBudget(ctx context.Context, tenantID int64, sit
 		return err
 	}
 	if !limits.FitsSiteServices(repository.SiteServiceCount(sites)) {
-		return mailRequestError{http.StatusForbidden, "configured sites exceed the tenant runtime budget"}
+		return withQuota(http.StatusForbidden, "configured sites exceed the tenant runtime budget", int64(limits.SiteServiceCapacity()), int64(repository.SiteServiceCount(sites)))
 	}
 	return nil
 }

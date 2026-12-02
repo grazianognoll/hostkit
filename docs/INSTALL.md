@@ -100,7 +100,7 @@ unset HOSTKIT_ADMIN_PASSWORD
 docker compose up -d --wait backend frontend traefik docker-api
 ```
 
-Open `https://<panel-host>`, sign in as `admin`, enroll a TOTP authenticator, then sign in again with a current code. Generate recovery codes and put them in protected operator storage. The overlay forces secure cookies and MFA and sets WebAuthn's origin and relying-party ID to match the configured hostname. Traefik routes `/api/*` and the frontend at the same HTTPS origin.
+Open `https://<panel-host>`, sign in as `admin`, enroll a TOTP authenticator, then sign in again with a current code. Generate recovery codes and put them in protected operator storage. The overlay forces secure cookies and MFA and sets WebAuthn's origin and relying-party ID to match the configured hostname. Traefik serves the frontend and routes `/api/*` and `/llms.txt` to the Go API on the same HTTPS origin. [Customer API v1](API-V1.md)
 
 Allow incoming TCP 80 and 443 for Traefik and 22 for SFTP, scoped where customers and administrators permit. The selected mail backend uses its separate documented ports and firewall. Keep API, agent, Docker socket proxy, metrics and DB ports off public interfaces. Restrict traffic from the shared tenant Docker bridge to management listeners with host firewall rules, and apply forwarded-traffic controls for any intentionally published database port. Verify those restrictions from a tenant network. [Website edge and firewall considerations](WEBSITES.md)
 

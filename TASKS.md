@@ -41,3 +41,5 @@
 - [x] Stripe Checkout, Customer Portal, subscription lifecycle and billing enforcement.
 - [ ] Stripe metered usage and HostKit-generated invoices.
 - [ ] Tenant automation credentials, team roles and richer client self-service. [Feature roadmap](ROADMAP_FEATURES.md)
+
+- [x] Versioned customer automation API, OpenAPI discovery, idempotency, confirmation, dry-run and job waiting. See [Customer API v1](docs/API-V1.md).

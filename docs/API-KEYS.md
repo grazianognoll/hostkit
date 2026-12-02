@@ -10,10 +10,12 @@ API keys let scripts, agents, and integrations use selected HostKit API operatio
 4. Send the key in the Authorization header. Use a session cookie only for browser sessions and leave it out of bearer requests.
 
 ```sh
-printf 'Authorization: Bearer %s\n' "$HOSTKIT_API_KEY" | curl --header @- https://panel.example/api/me/sites
+printf 'Authorization: Bearer %s\n' "$HOSTKIT_API_KEY" | curl --header @- https://panel.example/api/v1/sites
 ```
 
 The credential format is `hk_live_<prefix>_<secret>`. The prefix is 10 random lower-case base32 characters and identifies the key in inventories and audit entries. The secret is 32 random bytes encoded as unpadded base64url. Treat the full key as a password. Keep it in a secret manager and use your integration's secret injection mechanism.
+
+The [customer API v1](API-V1.md) accepts customer bearer keys and rejects session authentication. Use `/api/v1/openapi.json` for the exact v1 route and scope contract, and `/llms.txt` for agent recipes.
 
 ## Scopes
 

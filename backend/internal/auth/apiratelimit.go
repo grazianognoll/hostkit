@@ -30,15 +30,21 @@ func NewAPIRateLimiter(maxBurst int, tokensPerSecond float64) *APIRateLimiter {
 
 // Allow checks if a request for the given key is allowed. Returns true if allowed.
 func (l *APIRateLimiter) Allow(key string, now time.Time) bool {
-	return l.allow(key, now, l.max, l.rate)
+	ok, _ := l.allow(key, now, l.max, l.rate)
+	return ok
 }
 
 // AllowPerMinute uses the configured request budget as both burst and refill.
 func (l *APIRateLimiter) AllowPerMinute(key string, now time.Time, perMinute int) bool {
+	ok, _ := l.TakePerMinute(key, now, perMinute)
+	return ok
+}
+
+func (l *APIRateLimiter) TakePerMinute(key string, now time.Time, perMinute int) (bool, int) {
 	return l.allow(key, now, float64(perMinute), float64(perMinute)/60)
 }
 
-func (l *APIRateLimiter) allow(key string, now time.Time, burst, rate float64) bool {
+func (l *APIRateLimiter) allow(key string, now time.Time, burst, rate float64) (bool, int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -50,7 +56,7 @@ func (l *APIRateLimiter) allow(key string, now time.Time, burst, rate float64) b
 	b, ok := l.buckets[key]
 	if !ok {
 		if len(l.buckets) >= maxLoginBuckets {
-			return false
+			return false, 0
 		}
 		b = &apiBucket{Tokens: burst, LastFill: now}
 		l.buckets[key] = b
@@ -63,10 +69,10 @@ func (l *APIRateLimiter) allow(key string, now time.Time, burst, rate float64) b
 	}
 
 	if b.Tokens < 1 {
-		return false
+		return false, 0
 	}
 	b.Tokens--
-	return true
+	return true, int(b.Tokens)
 }
 
 // Cleanup removes stale buckets older than the given duration.

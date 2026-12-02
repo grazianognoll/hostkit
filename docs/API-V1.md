@@ -1,0 +1,80 @@
+# HostKit customer API v1
+
+Use the panel's HTTPS origin and the `/api/v1/` base path. Discover the contract at `/api/v1/openapi.json` and agent recipes at `/llms.txt`. These documents and the error catalogue at `/api/v1/errors` are public and cacheable.
+
+Create a **customer API key** in the panel with the scopes listed for the intended operations. Send it as an Authorization bearer credential and omit cookies. Browser sessions, administrator keys, SSH key management, password changes and key management are outside this API. Legacy `/api/me/*` endpoints retain their own contracts.
+
+## Requests and responses
+
+- Send JSON objects on writes with `Content-Type: application/json`. Use strings for resource IDs, snake_case field names, and RFC 3339 timestamps.
+- Successful responses contain `data` and `request_id`. Each top-level resource has an `id` and `object`. Lists return `has_more` and `next_cursor` and order items by descending ID. Request `limit=1` through `limit=200` (default 50), then pass the opaque cursor as `cursor` on the same collection with the same filters. A cursor identifies a position in the current listing, which can change as resources are added or removed.
+- Supply `X-Request-ID` to correlate requests. Accepted IDs contain 1–100 letters, digits, periods, underscores or hyphens. Every response includes this header. Each retry or replay can have its own request ID.
+- `X-RateLimit-Limit` and `X-RateLimit-Remaining` describe the current key's token bucket. `X-RateLimit-Reset` is a Unix timestamp for replenishment. The headers contain zero when no key budget was applied, including on public discovery routes. Tenant rate limits and operation-specific cooldowns can also return 429. Honor `Retry-After` and `error.retry_after_seconds`.
+- Errors have `error.code`, `message`, `hint`, `param` (nullable), `docs_url`, and `retryable`. Missing scopes return 403 with `required_scope`. Quota errors include `limit` and `current` when those values are available. Missing or foreign resource IDs return the same 404. Only a caller that proves possession of a key receives its expiry or revocation state.
+
+## Safe writes and retries
+
+Use a fresh `Idempotency-Key` header of 1–255 printable ASCII characters for each intended write. The API reserves a key for 24 hours per tenant and API credential, comparing the method, path, normalized query parameters and exact body bytes. Retry with the original credential and identical request. A completed replay returns the stored status and body with the current request ID and `Idempotent-Replay: true`. Private values omitted on replay are indicated by `data.secret_redacted: true`. Request bodies and credentials are excluded from the replay store. The store uses keyed digests for keys and request fingerprints and saves a redacted response.
+
+A different request using the same key returns 422 `idempotency_key_reuse`. An identical request still in progress returns 409 `idempotency_in_progress`. If the API process stops between performing the operation and saving the response, the reservation continues to block re-execution until it expires. Check jobs and the target resource before starting a new operation. Replays reflect the original response. Use job links for current state.
+
+Destructive operations require the JSON boolean `"confirm": true` or `?confirm=true`. Read the operation description before confirming. Restore also requires an explicit `mode`. Backup exports create a new directory in the tenant home, site replacement changes live files, and database import stages into the specified destination database. See [backup modes](BACKUP.md) before selecting a destination.
+
+Use `?dry_run=true` when creating a site, site domain, database or mailbox to get a validated preview under current limits. Successful previews return `dry_run: true` and `valid: true`. They reserve no resources, issue no DNS challenges and enqueue no jobs. Rate limiting and request auditing still apply. A future create request checks current state again.
+
+## Jobs
+
+A queued operation responds with 202 and a `data.job` object containing the job ID, status, and `self` and `wait` links. Use `read` scope to fetch a job or its wait link. Status is `pending`, `running`, `succeeded`, `failed` or `canceled`. Wait returns 200 and `done: false` if its deadline passes before a terminal result. The default wait is 30 seconds, with a 60-second maximum.
+
+Add `?wait=30s` to a mutation to wait inline for a queued job using that mutation's scope. The API returns 200 with the operation's terminal job status or 202 at timeout. Check the job status even when HTTP returns 200. Each API process admits up to four simultaneous waits per key and 128 total. At capacity, a wait URL returns 429 and a queued mutation returns 202 with `job.wait_limited: true`. Backup jobs can include snapshot identifiers and restore destinations where available. Job results omit raw provider errors.
+
+The usage response includes measured disk and container counts when available, plus plan CPU and memory budgets. Current and remaining CPU or memory are null because the panel does not collect those measurements.
+
+## Examples
+
+Set `PANEL` to the panel's HTTPS origin. Load `HOSTKIT_API_KEY` through your secret manager. This shell function passes the credential to curl on stdin.
+
+```sh
+hk() {
+  printf 'Authorization: Bearer %s\n' "$HOSTKIT_API_KEY" | curl -sS -H @- "$@"
+}
+
+hk "$PANEL/api/v1/usage"
+
+hk -H 'Content-Type: application/json' -H 'Idempotency-Key: create-docs-site-1' \
+  -d '{"name":"docs","runtime":"static"}' "$PANEL/api/v1/sites"
+```
+
+Use the returned site ID. Upload files through the existing [SFTP workflow](WEBSITES.md), attach a hostname, and publish the TXT verification token at `_hostkit-challenge.<hostname>`.
+
+```sh
+hk -H 'Content-Type: application/json' -H 'Idempotency-Key: docs-domain-1' \
+  -d '{"hostname":"docs.example.com"}' "$PANEL/api/v1/sites/$SITE_ID/domains"
+
+hk -X POST -H 'Idempotency-Key: verify-docs-domain-1' \
+  "$PANEL/api/v1/domains/$DOMAIN_ID/check"
+hk "$PANEL/api/v1/domains/$DOMAIN_ID/dns-status"
+
+hk -X POST -H 'Idempotency-Key: deploy-docs-site-1' \
+  "$PANEL/api/v1/sites/$SITE_ID/deploy?wait=30s"
+```
+
+For a database, create it via `POST /databases` with a name, engine and optional `size_limit_mb`. Create a user via `POST /database-users` with the same engine and a supplied password. Submit `database_id`, `user_id` and `privilege` to `POST /database-grants` after both jobs succeed. The returned database and user names include the tenant prefix.
+
+For mail, verify a hostname, provision it with `POST /mail-domains`, and call `POST /mail-domains/{id}/dns` with `publish: false` for DNS expectations or `publish: true` for a configured publishing provider. Create a mailbox with `POST /mailboxes`, passing `mailcow_domain_id`, `local_part`, and a supplied password. Use the existing mail provider and ownership setup. [Mail setup](EMAIL.md)
+
+```sh
+hk -X POST -H 'Idempotency-Key: backup-before-upgrade-1' "$PANEL/api/v1/backups/runs"
+hk "$PANEL/api/v1/backups/assets"
+hk "$PANEL/api/v1/backups/snapshots?target=local"
+
+hk -H 'Content-Type: application/json' -H 'Idempotency-Key: restore-docs-export-1' \
+  -d "{\"kind\":\"web\",\"resource_id\":\"$SITE_ID\",\"target\":\"local\",\"snapshot\":\"$SNAPSHOT_ID\",\"mode\":\"export\",\"confirm\":true}" \
+  "$PANEL/api/v1/backups/restores"
+```
+
+## Operator setup
+
+Apply the SQLite or PostgreSQL migrations with the normal upgrade procedure. Use the existing [API-key configuration](API-KEYS.md#environment), with a stable pepper shared by all API instances so digests and cursors remain valid across instances and restarts. Key budgets and wait slots are local to each process. The database coordinates replay reservations across processes.
+
+Route both `/api/*` and `/llms.txt` to the Go API. The systemd production and Compose-only Traefik overlays include both. If the panel uses Next.js as its proxy, set `HOSTKIT_API_UPSTREAM` at build time and runtime. Keep external proxy response deadlines long enough for the operation and its requested wait. Next.js allows up to 100 seconds for its upstream rewrites. API key scopes, feature toggles, mail, DNS, backup, and agent configuration remain prerequisites for the corresponding operations.

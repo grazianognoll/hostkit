@@ -129,14 +129,14 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 				return err
 			}
 			if count >= limits["max_mailboxes"] {
-				return mailRequestError{http.StatusConflict, "tenant mailbox count limit reached"}
+				return withQuota(http.StatusConflict, "tenant mailbox count limit reached", limits["max_mailboxes"], count)
 			}
 			existing, err := boxes.ListByDomainID(ctx, domain.ID)
 			if err != nil {
 				return err
 			}
-			if len(existing) >= min(domain.MaxMailboxes, limits.Get("mailcow_mailboxes")) {
-				return mailRequestError{http.StatusConflict, "mailbox count limit reached"}
+			if limit := min(domain.MaxMailboxes, limits.Get("mailcow_mailboxes")); len(existing) >= limit {
+				return withQuota(http.StatusConflict, "mailbox count limit reached", int64(limit), int64(len(existing)))
 			}
 			for _, box := range existing {
 				if box.LocalPart == req.LocalPart {
@@ -160,6 +160,9 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 			if req.DisplayName != "" {
 				item.DisplayName = req.DisplayName
 			}
+		}
+		if isV1DryRun(ctx) {
+			return nil
 		}
 		address := item.LocalPart + "@" + domain.DomainName
 		if r.Method == http.MethodPatch && req.Password != "" {
@@ -204,11 +207,18 @@ func (s *Server) handleMeMailcowMailboxes(w http.ResponseWriter, r *http.Request
 		return err
 	})
 	if err != nil {
+		if writeV1QuotaViolation(w, err) {
+			return
+		}
 		var failure mailRequestError
 		if !errors.As(err, &failure) {
 			failure = mailRequestError{http.StatusInternalServerError, "could not queue mailbox action"}
 		}
 		writeJSON(w, failure.code, map[string]string{"error": failure.message})
+		return
+	}
+	if isV1DryRun(r.Context()) {
+		writeJSON(w, 200, map[string]any{"mailbox": item})
 		return
 	}
 	_ = s.audit(r.Context(), &user, "me.mailcow.mailbox."+auditAction, fmt.Sprintf("mailcow_mailbox:%d", item.ID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))

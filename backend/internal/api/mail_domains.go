@@ -148,9 +148,10 @@ func (s *Server) mailboxQuota(ctx context.Context, domain repository.MailcowDoma
 	if err != nil {
 		return 0, err
 	}
-	remaining := min(domain.QuotaMB, limits.Get("mailcow_quota_mb"))
+	limit := min(domain.QuotaMB, limits.Get("mailcow_quota_mb"))
+	remaining := limit
 	if remaining <= 0 {
-		return 0, nil
+		return 0, withQuota(http.StatusConflict, "mailbox quota unavailable", int64(limit), 0)
 	}
 	quotas := repository.PlanMailboxQuotas(boxes, remaining, limits.Get("mailcow_mailbox_quota_mb"))
 	for id, quota := range quotas {
@@ -159,7 +160,7 @@ func (s *Server) mailboxQuota(ctx context.Context, domain repository.MailcowDoma
 		}
 		remaining -= quota
 		if remaining <= 0 {
-			return 0, nil
+			return 0, withQuota(http.StatusConflict, "mailbox quota unavailable", int64(limit), int64(limit-remaining))
 		}
 	}
 	return clampMailLimit(requested, min(remaining, limits.Get("mailcow_mailbox_quota_mb"))), nil

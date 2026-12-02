@@ -98,7 +98,11 @@ func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 		now := time.Now().UTC()
 		auditUser := user
 		auditUser.TenantID = key.TenantID
-		info := &requestAudit{id: newRequestID(), ip: ip, user: &auditUser, tenant: key.TenantID,
+		requestID := newRequestID()
+		if isV1(r) {
+			requestID = w.Header().Get("X-Request-ID")
+		}
+		info := &requestAudit{id: requestID, ip: ip, user: &auditUser, tenant: key.TenantID,
 			apiKey: &repository.AuditAPIKey{ID: key.ID, Prefix: key.Prefix}}
 		w.Header().Set("X-Request-ID", info.id)
 		ctx = context.WithValue(ctx, requestAuditKey{}, info)
@@ -111,6 +115,11 @@ func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 		}
 		if status := key.Status(now); status != "active" {
 			reject(status)
+			if isV1(r) {
+				w.Header().Set("WWW-Authenticate", "Bearer")
+				keyError(w, 401, "key_"+status, "API key is "+status)
+				return
+			}
 			invalid()
 			return
 		}
@@ -156,7 +165,14 @@ func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 		}
 
 		rate := max(1, min(key.RateLimit, s.cfg.APIKeys.MaxRate))
-		if !s.keyLimiter.AllowPerMinute(strconv.FormatInt(key.ID, 10), now, rate) {
+		allowed, remaining := s.keyLimiter.TakePerMinute(strconv.FormatInt(key.ID, 10), now, rate)
+		if isV1(r) {
+			out.Header().Set("X-RateLimit-Limit", strconv.Itoa(rate))
+			out.Header().Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
+			resetSeconds := (60*(rate-remaining) + rate - 1) / rate
+			out.Header().Set("X-RateLimit-Reset", strconv.FormatInt(now.Unix()+int64(resetSeconds), 10))
+		}
+		if !allowed {
 			out.Header().Set("Retry-After", strconv.Itoa((60+rate-1)/rate))
 			keyError(out, 429, "rate_limited", "API key rate limit exceeded")
 			return
@@ -175,6 +191,14 @@ func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 			return
 		}
 		if !slices.Contains(key.Scopes, scope) || !s.keyScopeEntitled(ctx, user, scope) {
+			if isV1(r) {
+				code := "scope_forbidden"
+				if slices.Contains(key.Scopes, scope) {
+					code = "feature_not_enabled"
+				}
+				writeJSON(out, 403, map[string]string{"code": code, "required_scope": scope})
+				return
+			}
 			keyError(out, 403, "scope_forbidden", "API key lacks the required scope")
 			return
 		}
