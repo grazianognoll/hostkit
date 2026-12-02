@@ -241,3 +241,29 @@ func TestCronCLICommands(t *testing.T) {
 		}
 	}
 }
+
+func TestWordPressCLICommands(t *testing.T) {
+	for _, tc := range []struct {
+		args               []string
+		method, path, body string
+		idempotent         bool
+	}{
+		{[]string{"wordpress", "install", "7", "Summer's blog", "site-admin", "owner@example.test", "--locale", "fr_FR", "--confirm-overwrite", "--yes"},
+			"POST", "/api/v1/sites/7/wordpress", `{"admin_email":"owner@example.test","admin_user":"site-admin","confirm_overwrite":true,"locale":"fr_FR","title":"Summer's blog"}`, true},
+		{[]string{"wordpress", "status", "7"}, "GET", "/api/v1/sites/7/wordpress", "", false},
+		{[]string{"wordpress", "resume", "7", "--yes"}, "POST", "/api/v1/sites/7/wordpress-resume", "", true},
+		{[]string{"wordpress", "password", "7", "--yes"}, "POST", "/api/v1/sites/7/wordpress-password", "", false},
+	} {
+		cmd, args, opts, err := parse(tc.args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		op, err := cmd.operation(args, opts, func(bool) (string, error) {
+			t.Fatal("WordPress commands should not read stdin")
+			return "", nil
+		})
+		if err != nil || op.method != tc.method || op.path != tc.path || string(op.body) != tc.body || op.idempotent != tc.idempotent {
+			t.Fatalf("unexpected operation for %v: %+v (%v)", tc.args, op, err)
+		}
+	}
+}

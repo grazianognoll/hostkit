@@ -202,3 +202,7 @@ func (s *Store) Notifications() repository.NotificationRepository {
 	return repository.SQLNotifications{DB: s.db}
 }
 func (s *Store) Cron() repository.CronRepository { return repository.SQLCron{DB: s.db} }
+
+func (s *Store) WordPress() repository.WordPressRepository {
+	return repository.SQLWordPress{DB: s.db}
+}

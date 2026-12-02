@@ -7,6 +7,7 @@ import (
 )
 
 const v1Base = "/api/v1"
+const wordpressPasswordPath = "/sites/{id}/wordpress-password"
 
 // Request fields use a compact name:type vocabulary shared by the adapter and
 // OpenAPI. A leading ! marks a required field.
@@ -71,6 +72,10 @@ func (s *Server) v1Routes() []v1Route {
 		{method: POST, path: "/sites/{id}/rollback", scope: deploy, object: "deployment", description: "Activate a retained release, replacing the live release.", mcpDestructive: true, handler: s.handleSiteDeployment, async: true, fields: "release:integer"},
 		{method: PUT, path: "/sites/{id}/deployment-settings", scope: sites, object: "deployment_settings", description: "Configure build preset, directories and release retention.", handler: s.handleSiteDeployment, fields: "!retain_releases:integer build_preset:string working_dir:string output_dir:string"},
 		{method: POST, path: "/sites/deploy", scope: deploy, object: "deployment", description: "Queue deployment of the tenant site stack.", handler: s.handleMeDeploySites, async: true},
+		{method: GET, path: "/sites/{id}/wordpress", scope: read, object: "wordpress", description: "Read WordPress installation status and checkpoint.", legacyPath: "/api/me/sites/{id}/wordpress", handler: s.handleMeSiteSubpath},
+		{method: POST, path: "/sites/{id}/wordpress", scope: sites, object: "wordpress", description: "Install WordPress on an active PHP site with a verified domain. Explicitly opt in to replacing a non-empty webroot.", legacyPath: "/api/me/sites/{id}/wordpress", handler: s.handleMeSiteSubpath, async: true, mcpDestructive: true, fields: "!title:string !admin_user:string !admin_email:string locale:string confirm_overwrite:boolean"},
+		{method: POST, path: "/sites/{id}/wordpress-resume", scope: sites, object: "wordpress", description: "Resume a WordPress install from its saved checkpoint after fixing a host problem.", legacyPath: "/api/me/sites/{id}/wordpress-resume", handler: s.handleMeSiteSubpath, async: true, mcpDestructive: true},
+		{method: POST, path: wordpressPasswordPath, scope: sites, object: "wordpress_password", description: "Consume the generated WordPress administrator password once after installation.", legacyPath: "/api/me/sites/{id}/wordpress-password", handler: s.handleMeSiteSubpath},
 		{method: GET, path: "/sites/{id}/php", scope: read, object: "site_php", description: "Read saved PHP version and per-site overrides.", legacyPath: "/api/me/sites/{id}/php", handler: s.handleMeSiteSubpath},
 		{method: PATCH, path: "/sites/{id}/php", scope: sites, object: "site_php", description: "Update PHP version and overrides. A null setting restores its default. Returns an apply job.", legacyPath: "/api/me/sites/{id}/php", handler: s.handleMeSiteSubpath, async: true, fields: "runtime_version:string settings:php_settings"},
 		{method: GET, path: "/sites/{id}/logs", scope: read, object: "site_logs", description: "Read bounded container logs including web access and error streams. Filter by stream, tail, since and until (RFC3339), and literal grep.", legacyPath: "/api/me/sites/{id}/logs", handler: s.handleMeSiteSubpath},

@@ -6,10 +6,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -20,6 +22,7 @@ const siteWebRoot = "/srv/site"
 const siteEdgeNetwork = "hostkit-edge"
 
 type siteDeployment struct {
+	WordPress           bool                     `json:"wordpress,omitempty"`
 	PHPSettings         map[string]string        `json:"php_settings,omitempty"`
 	ID                  int64                    `json:"id"`
 	Runtime             string                   `json:"runtime"`
@@ -32,6 +35,7 @@ type siteDeployment struct {
 }
 
 type siteManifest struct {
+	WordPress   bool                   `yaml:"x-hostkit-wordpress,omitempty"`
 	PHPSettings map[string]string      `yaml:"x-hostkit-php-settings,omitempty"`
 	Services    map[string]siteService `yaml:"services"`
 	Networks    map[string]siteNetwork `yaml:"networks"`
@@ -62,7 +66,7 @@ type siteHealthcheck struct {
 	Interval    string   `yaml:"interval"`
 	Timeout     string   `yaml:"timeout"`
 	Retries     int      `yaml:"retries"`
-	StartPeriod string   `yaml:"start_period"`
+	StartPeriod string   `yaml:"start_period,omitempty"`
 }
 
 type siteBind struct {
@@ -111,6 +115,19 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 		Restart:        "unless-stopped",
 		Networks:       []string{prefix + "-edge"}, Volumes: []siteBind{bind},
 	}
+	if site.WordPress {
+		// WordPress is initialized with an HTTPS URL and secure cookies.
+		forceHTTPS := true
+		site.Routing = maps.Clone(site.Routing)
+		if site.Routing == nil {
+			site.Routing = make(map[string]domainRouting)
+		}
+		for _, host := range hostnames {
+			routing := site.Routing[host]
+			routing.ForceHTTPS = &forceHTTPS
+			site.Routing[host] = routing
+		}
+	}
 	if len(hostnames) > 0 {
 		web.Labels = map[string]string{
 			"hostkit.edge":           siteEdgeNetwork,
@@ -125,7 +142,8 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 		return siteManifest{}, nil, fmt.Errorf("routing without verified domains")
 	}
 	manifest := siteManifest{
-		Services: make(map[string]siteService, 2),
+		WordPress: site.WordPress,
+		Services:  make(map[string]siteService, 2),
 		Networks: map[string]siteNetwork{
 			prefix + "-edge": {Name: siteNetworkName(tenant, site.ID, "edge"), External: true},
 		},
@@ -157,6 +175,10 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 		config[siteEnvPath(site.ID)] = env
 	}
 	index, phpHandler := "index.html", siteStaticHandler
+	fallback := "=404"
+	if site.WordPress && site.Runtime != "php" {
+		return siteManifest{}, nil, fmt.Errorf("WordPress requires PHP")
+	}
 	switch site.Runtime {
 	case "static":
 		if site.Version != "" {
@@ -204,9 +226,20 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 			Test:     []string{"CMD", "php", "-n", "-r", `exit(@stream_socket_client("unix:///run/hostkit-fpm/site.sock") === false ? 1 : 0);`},
 			Interval: "2s", Timeout: "2s", Retries: 10,
 		}
+		if site.WordPress {
+			uploads := readOnlySiteBind(wordpressUploadsPath(site.ID), wordpressUploadsTarget)
+			web.Volumes = append(web.Volumes, uploads)
+			uploads.ReadOnly = false
+			fpm.Volumes = append(fpm.Volumes, uploads)
+		}
 		manifest.Services[fpmName] = fpm
 		web.DependsOn = []string{fpmName}
 		index, phpHandler = "index.php index.html", fmt.Sprintf(sitePHPHandler, post, timeout+5)
+		if site.WordPress {
+			fallback = "/index.php?$args"
+			phpHandler = wordpressNginxRules + phpHandler
+			phpHandler = strings.Replace(phpHandler, "fastcgi_param HTTP_PROXY", "fastcgi_param HTTPS on;\n            fastcgi_param HTTP_PROXY", 1)
+		}
 	case "node":
 		if site.Version != "22" {
 			return siteManifest{}, nil, fmt.Errorf("unsupported Node version")
@@ -252,7 +285,7 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 	}
 	if site.Runtime != "node" {
 		maps, handler := nginxSiteRedirects(hostnames, site.Routing)
-		nginxConfig := fmt.Sprintf(siteNginxConfig, maps, index, handler, phpHandler)
+		nginxConfig := fmt.Sprintf(siteNginxConfig, maps, index, handler, fallback, phpHandler)
 		web.Entrypoint = []string{"nginx", "-g", "daemon off;", "-c", mountConfig(&web, "nginx.conf", nginxConfig)}
 	}
 	if site.Runtime == "static" {
@@ -373,6 +406,11 @@ func (e *Executor) siteComposeFiles(policy []byte, req containerInput) ([]string
 		if err := e.prepareSiteRoot(site.ID, req.UID); err != nil {
 			return nil, err
 		}
+		if site.WordPress {
+			if err := e.prepareWordPressUploads(site.ID, req.UID); err != nil {
+				return nil, err
+			}
+		}
 		if site.Runtime == "php" {
 			if err := e.prepareSiteSocket(site.ID, req.UID); err != nil {
 				return nil, err
@@ -395,6 +433,17 @@ func (e *Executor) siteComposeFiles(policy []byte, req containerInput) ([]string
 		public, err := activeSitePublic(e.files, site.ID)
 		if err != nil {
 			return nil, err
+		}
+		if site.WordPress {
+			if public != sitePublicPath(site.ID) {
+				return nil, fmt.Errorf("WordPress requires active release zero")
+			}
+			for _, rel := range []string{"wp-content", "wp-content/uploads"} {
+				info, err := e.files.Lstat(filepath.Join(public, rel))
+				if err != nil || !info.IsDir() {
+					return nil, fmt.Errorf("invalid WordPress uploads mount target")
+				}
+			}
 		}
 		bindSitePublic(&rendered[i].manifest, public)
 		if site.Runtime == "php" && (len(site.PHPSettings) > 0 || req.validatePHP) {

@@ -121,6 +121,13 @@ func (s *Server) handleMeSiteSubpath(w http.ResponseWriter, r *http.Request) {
 			if site.ID != id {
 				continue
 			}
+			if input.Runtime != "php" {
+				if _, err := s.store.WordPress().BySite(ctx, site.TenantID, site.ID); err == nil {
+					return withQuota(http.StatusConflict, "WordPress requires the PHP runtime", 0, 0)
+				} else if !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+			}
 			delta := repository.RuntimeServices(input.Runtime) - repository.RuntimeServices(site.Runtime)
 			if delta > 0 {
 				limits, err := s.loadPlanLimits(ctx, *user.TenantID)
@@ -309,6 +316,19 @@ func (s *Server) handleSiteOperation(w http.ResponseWriter, r *http.Request, par
 		return
 	}
 
+	if len(parts) == 2 {
+		switch {
+		case parts[1] == "wordpress" && (r.Method == http.MethodGet || r.Method == http.MethodPost):
+			s.siteWordPress(w, r, site, false)
+			return
+		case parts[1] == "wordpress-resume" && r.Method == http.MethodPost:
+			s.resumeWordPress(w, r, site)
+			return
+		case parts[1] == "wordpress-password" && r.Method == http.MethodPost:
+			s.siteWordPress(w, r, site, true)
+			return
+		}
+	}
 	if len(parts) == 2 && parts[1] == "status" && r.Method == http.MethodGet {
 		s.handleSiteStatus(w, r, site)
 		return

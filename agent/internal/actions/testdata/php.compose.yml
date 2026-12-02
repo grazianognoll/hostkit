@@ -65,7 +65,6 @@ services:
             interval: 2s
             timeout: 2s
             retries: 10
-            start_period: ""
     site-42-web:
         image: nginxinc/nginx-unprivileged:1.28-alpine
         cpus: 0.5

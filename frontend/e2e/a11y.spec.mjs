@@ -23,6 +23,8 @@ for (const { url, heading, role, tabs } of routes) {
             await expect(page.getByRole("region", { name: "Environment variables" })).toBeVisible();
           } else if (tab === "PHP") {
             await expect(page.getByLabel("PHP version")).toBeVisible();
+          } else if (tab === "WordPress") {
+            await expect(page.getByRole("button", { name: "Install WordPress" })).toBeVisible();
           } else if (tab === "Logs") {
             await expect(page.getByRole("region", { name: "Site logs" })).toBeVisible();
           } else if (tab === "Cron jobs") {

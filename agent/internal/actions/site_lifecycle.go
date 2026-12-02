@@ -477,6 +477,7 @@ func (site *siteDeployment) useDeployedRuntime(manifest siteManifest) error {
 		for version, image := range sitePHPImages {
 			if fpm.Image == image || fpm.Image == extendedPHPImage(version) {
 				site.PHPSettings = manifest.PHPSettings
+				site.WordPress = manifest.WordPress
 				site.Runtime, site.Version = "php", version
 				return nil
 			}

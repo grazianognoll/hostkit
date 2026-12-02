@@ -34,13 +34,22 @@ http {
         index %s;%s
         disable_symlinks on;
         location ~ (^|/)\. { return 404; }
-        location / { try_files $uri $uri/ =404; }
+        location / { try_files $uri $uri/ %s; }
         %s
     }
 }
 `
 
 const siteStaticHandler = `location ~* \.ph(?:p[0-9]*|ar|tml|ps)(?:$|/) { return 404; }`
+
+const wordpressNginxRules = `
+        location = /wp-config.php { return 404; }
+        location ^~ /wp-content/uploads/ {
+            location ~ (^|/)\. { return 404; }
+            location ~* \.ph(?:p[0-9]*|ar|tml|ps)(?:$|/) { return 404; }
+            try_files $uri =404;
+        }
+`
 
 const sitePHPHandler = `
         location ~* \.php$ {

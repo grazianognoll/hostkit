@@ -178,6 +178,9 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		if action == ActionSiteFiles {
 			return scoped.siteFiles(ctx, tenant, payload)
 		}
+		if action == ActionWordPressInstall || action == ActionWordPressPreflight {
+			return scoped.installWordPress(ctx, action, payload)
+		}
 		if action == ActionCronRun {
 			ctx, done, err := e.cronRuns.start(ctx, tenant)
 			if err != nil {

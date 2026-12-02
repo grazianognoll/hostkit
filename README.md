@@ -48,3 +48,5 @@ Use the [Debian/Ubuntu installation guide](docs/INSTALL.md) to set up the root s
 For a Docker-only installation with a dedicated SFTP service, use the [Compose-only install](docs/INSTALL.md#compose-only-install). Generate standalone configuration with `scripts/gen-env.sh --standalone`, set `HOSTKIT_ACME_EMAIL` in `.env`, and start the stack with `make compose-standalone`. Run `make doctor` to confirm SFTP health and whether loop limits or measurement are active.
 
 For a Raspberry Pi 4 with 8 GB RAM and a 64-bit OS, enable `HOSTKIT_PROFILE=pi` in `.env` to use the smaller database settings. [Raspberry Pi installation](docs/INSTALL.md#raspberry-pi--low-memory)
+
+[Install WordPress on a published PHP site](docs/WORDPRESS.md)

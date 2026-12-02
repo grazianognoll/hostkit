@@ -163,13 +163,13 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Action == actions.ActionSetTenantSuspension || req.Action == actions.ActionTenantDeletionSuspend || req.Action == actions.ActionTenantErase {
+	if req.Action == actions.ActionSetTenantSuspension || req.Action == actions.ActionTenantDeletionSuspend || req.Action == actions.ActionTenantErase || req.Action == actions.ActionWordPressInstall {
 		var input struct {
 			JobID int64 `json:"job_id"`
 		}
 		if json.Unmarshal(req.Payload, &input) != nil || input.JobID <= 0 || input.JobID != req.JobID {
 			s.metrics.rejections.WithLabelValues("scope").Inc()
-			s.writeSigned(w, r, http.StatusBadRequest, map[string]string{"error": "invalid suspension job ID"})
+			s.writeSigned(w, r, http.StatusBadRequest, map[string]string{"error": "invalid scoped job ID"})
 			return
 		}
 	}
@@ -184,7 +184,7 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 			s.metrics.rejections.WithLabelValues("scope").Inc()
 		}
 		switch req.Action {
-		case actions.ActionCronRun, actions.ActionSiteDeploy, actions.ActionSiteStop, actions.ActionSiteDelete, actions.ActionBackupRun, actions.ActionBackupRestore, actions.ActionSetDiskQuota, actions.ActionSetContainerLimits, actions.ActionDeployTenantStack, actions.ActionSetTenantSuspension, actions.ActionCreateLinuxUser, actions.ActionDeleteLinuxUser, actions.ActionRotateSFTPPassword, actions.ActionSetSFTPPasswordAuth, actions.ActionSyncAuthorizedKeys:
+		case actions.ActionWordPressPreflight, actions.ActionWordPressInstall, actions.ActionCronRun, actions.ActionSiteDeploy, actions.ActionSiteStop, actions.ActionSiteDelete, actions.ActionBackupRun, actions.ActionBackupRestore, actions.ActionSetDiskQuota, actions.ActionSetContainerLimits, actions.ActionDeployTenantStack, actions.ActionSetTenantSuspension, actions.ActionCreateLinuxUser, actions.ActionDeleteLinuxUser, actions.ActionRotateSFTPPassword, actions.ActionSetSFTPPasswordAuth, actions.ActionSyncAuthorizedKeys:
 			slog.Warn("tenant host action failed", "action", req.Action, "job_id", req.JobID, "error", err)
 		}
 		detail := map[string]string{"error": err.Error()}

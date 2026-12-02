@@ -3400,9 +3400,13 @@ func (s *Server) enqueueAgentJob(ctx context.Context, user repository.User, tena
 	if value, ok := ctx.Value(idempotencyKeyContext{}).(string); ok {
 		key = &value
 	}
+	jobType := "agent_action"
+	if payload.Action == jobs.WordPressInstallAction {
+		jobType = jobs.WordPressInstallAction
+	}
 	return s.store.Jobs().Create(ctx, repository.Job{
 		IdempotencyKey: key,
-		Type:           "agent_action",
+		Type:           jobType,
 		Attempts:       0,
 		MaxAttempts:    attempts,
 		ActorID:        user.ID,

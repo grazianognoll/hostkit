@@ -23,6 +23,8 @@ const (
 	ActionSiteStop             = "site_stop"
 	ActionSiteDelete           = "site_delete"
 	ActionSiteLogs             = "site_logs"
+	ActionWordPressPreflight   = "wordpress_preflight"
+	ActionWordPressInstall     = "wordpress_install"
 	ActionCronRun              = "cron_run"
 	ActionSiteStatus           = "site_status"
 
@@ -100,6 +102,8 @@ func NewRegistry() Registry {
 		ActionSiteFiles:            scopeFilesystem,
 		ActionSiteLogs:             scopeFilesystem,
 		ActionCronRun:              scopeFilesystem,
+		ActionWordPressPreflight:   scopeFilesystem,
+		ActionWordPressInstall:     scopeFilesystem,
 		ActionSiteStatus:           scopeFilesystem,
 		ActionCPanelCopyWeb:        scopeFilesystem,
 		ActionCPanelImportMySQL:    scopeFilesystem,

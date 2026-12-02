@@ -189,6 +189,9 @@ func v1Operation(route v1Route) v1Schema {
 	if route.path == "/admin/tenants/deletion" {
 		operation["x-mcp-excluded"] = "Use the ID-based tool after reviewing the targeted customer."
 	}
+	if route.path == wordpressPasswordPath {
+		operation["x-mcp-excluded"] = "One-time administrator password is available through the panel, API and CLI."
+	}
 	if route.artifact {
 		operation["x-mcp-excluded"] = "Binary streaming upload is available through the CLI and API."
 	}
@@ -207,12 +210,12 @@ func v1Operation(route v1Route) v1Schema {
 	}
 	if route.method == PUT && route.path == "/sites/{id}/deploy-webhook" {
 		properties["secret"] = v1StringSchema()
-	} else if route.object != "tenant_deletion" && route.path != siteFilesPath {
+	} else if route.object != "tenant_deletion" && route.path != siteFilesPath && route.path != wordpressPasswordPath {
 		params = append(params, v1Param("Idempotency-Key", "header", false, v1Schema{"type": "string", "pattern": v1IdempotencyKey.String()}, "Replay an identical mutation for 24 hours."))
 	}
 	if route.object == "tenant_deletion" {
 		responses["202"] = v1JSONResponse("Deletion queued.", envelope)
-	} else if route.object != "cron_job" {
+	} else if route.object != "cron_job" && route.path != wordpressPasswordPath {
 		params = append(params, v1Param("wait", "query", false, v1StringSchema(), "Wait for a queued job with a positive Go duration up to 60s."))
 	}
 	if route.dryRun {
@@ -329,6 +332,8 @@ var v1ResourceFields = map[string]string{
 	"deployment_settings":      "retain_releases:integer build_preset:string working_dir:string output_dir:string",
 	"release":                  "number:integer source:string git_url:string git_ref:string git_commit:string trigger_kind:string artifact_sha256:string status:string created_at:timestamp activated_at:timestamp size_bytes:integer pruned:boolean",
 	"cron_job":                 "tenant_id:id site_id:nullable_id schedule:string command:string timezone:string timeout_seconds:integer enabled:boolean next_at:timestamp requested_at:timestamp last_run_at:timestamp last_status:string last_exit_code:nullable_integer last_output:string created_at:timestamp updated_at:timestamp",
+	"wordpress":                "site_id:id job_id:id database_id:id database_user_id:id version:string admin_user:string hostname:string status:string phase:integer job_status:string error:string created_at:timestamp updated_at:timestamp",
+	"wordpress_password":       "password:string",
 	"site_php":                 "runtime_version:string settings:php_settings",
 	"site_logs":                "text:string",
 	"site_environment":         "entries:objects",

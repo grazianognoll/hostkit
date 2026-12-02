@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -64,20 +66,23 @@ func (s *Server) sitePHP(w http.ResponseWriter, r *http.Request, site repository
 				settings[key] = *value
 			}
 		}
-		limits, err := repository.TenantResourceLimits(ctx, s.store, site.TenantID)
+		install, err := s.store.WordPress().BySite(ctx, site.TenantID, site.ID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		memory, pids, err := repository.PHPBudget(ctx, s.store, site.TenantID)
 		if err != nil {
 			return err
 		}
-		sites, err := s.store.Sites().ListByTenantID(ctx, site.TenantID)
-		if err != nil {
-			return err
-		}
-		capacity := min(max(limits.RuntimeSlots, repository.SiteServiceCount(sites)), limits.TotalCPU*100, limits.TotalMemory/16, limits.TotalPIDs/16)
-		if capacity < 2 {
+		if memory == 0 {
 			invalid = fmt.Errorf("tenant runtime budget cannot accommodate PHP")
 			return invalid
 		}
-		invalid = repository.ValidatePHP(settings, min(limits.MemoryMB, limits.TotalMemory/capacity), min(limits.PIDs, limits.TotalPIDs/capacity))
+		if install.JobID != 0 && install.Phase > 0 {
+			invalid = jobs.WordPressPHPSettings(settings, memory, pids)
+		} else {
+			invalid = repository.ValidatePHP(settings, memory, pids)
+		}
 		if invalid != nil {
 			return invalid
 		}

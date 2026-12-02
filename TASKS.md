@@ -9,7 +9,9 @@
 - [x] Tenant provisioning and suspension, SFTP policy, site runtimes and routing, disk quotas and per-tenant aggregate container limits.
 - [x] Administrator customer deletion with preview, checkpoints, cron cancellation, notification cleanup, backup retention or purge, and audited tombstones. [Customer deletion](docs/TENANT-DELETION.md)
 - [x] Release 0 [site file manager](docs/FILES.md) with bounded JSON transfers, webroot browsing, and file editing.
-- [ ] Streamed file transfers, archive creation and extraction, and [managed WordPress installation, updates, and staging](docs/WORDPRESS.md).
+- [ ] Streamed file transfers, archive creation and extraction.
+- [x] [One-click WordPress installation](docs/WORDPRESS.md) with managed MySQL, PHP settings, job resume, and one-time credentials.
+- [ ] Managed WordPress updates with rollback, staging clone, and push to live.
 - [x] Managed MySQL and PostgreSQL, quota enforcement, and opt-in remote MySQL.
 - [x] Optional Roundcube for Docker Mailserver, Mailcow SOGo links, and webmail diagnostics.
 - [x] Mailcow and Docker Mailserver lifecycle, managed aliases and manual or Cloudflare DNS.

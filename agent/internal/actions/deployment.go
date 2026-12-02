@@ -52,6 +52,17 @@ func (e *Executor) deployment(ctx context.Context, action string, payload json.R
 	if err != nil {
 		return "", fmt.Errorf("deployment home unavailable")
 	}
+	if exists, err := e.siteManifestExists(req.SiteID); err != nil {
+		return "", err
+	} else if exists {
+		manifest, err := e.readSiteManifest(req.SiteID)
+		if err != nil {
+			return "", err
+		}
+		if manifest.WordPress {
+			return "", fmt.Errorf("release deployments are unavailable for managed WordPress sites")
+		}
+	}
 	if err := e.prepareSiteRoot(req.SiteID, req.UID); err != nil {
 		return "", fmt.Errorf("deployment site unavailable")
 	}

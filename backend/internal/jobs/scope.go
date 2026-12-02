@@ -130,6 +130,11 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 							return repository.Tenant{}, "", err
 						}
 						deployment.Version = version
+						install, err := w.store.WordPress().BySite(ctx, tenant.ID, site.ID)
+						if err != nil && !errors.Is(err, sql.ErrNoRows) {
+							return repository.Tenant{}, "", err
+						}
+						deployment.WordPress = install.Phase >= WordPressPublished
 						if err := json.Unmarshal([]byte(settings), &deployment.PHPSettings); err != nil {
 							return repository.Tenant{}, "", err
 						}
@@ -392,6 +397,7 @@ func (w *Worker) scopeMySQLJob(ctx context.Context, tenant repository.Tenant, pa
 }
 
 type siteDeployment struct {
+	WordPress           bool                                `json:"wordpress,omitempty"`
 	PHPSettings         map[string]string                   `json:"php_settings,omitempty"`
 	ID                  int64                               `json:"id"`
 	Runtime             string                              `json:"runtime"`
