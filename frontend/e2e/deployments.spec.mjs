@@ -5,8 +5,8 @@ test("queues a Git release, checks logs and rolls back", async ({ page, apiMock 
   const mock = await apiMock("client");
   await page.goto("/sites/domains");
   await page.getByRole("tab", { name: "Deployments" }).click();
-  await page.getByRole("textbox", { name: "Repository URL" }).fill("https://git.example.com/team/site.git");
-  await page.getByRole("textbox", { name: "Branch, tag, or commit" }).fill("production");
+  await page.getByRole("region", { name: "Deploy from Git" }).getByRole("textbox", { name: "Repository URL" }).fill("https://git.example.com/team/site.git");
+  await page.getByRole("region", { name: "Deploy from Git" }).getByRole("textbox", { name: "Branch, tag, or commit" }).fill("production");
   await page.getByLabel("Build preset").selectOption("npm");
   await page.getByRole("button", { name: "Deploy from Git" }).click();
   await expect(page.getByRole("region", { name: "Deployment logs" })).toContainText("Release activated.");
