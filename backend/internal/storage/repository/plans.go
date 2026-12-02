@@ -19,6 +19,7 @@ type limitDefinition struct {
 
 var limitDefinitions = []limitDefinition{
 	{"max_sites", 10, 0, 256},
+	{"max_cron_jobs", 10, 0, 1000},
 	{"max_domains", 20, 0, 100000},
 	{"max_databases", 5, 0, 100000},
 	{"max_database_users", 10, 0, 100000},

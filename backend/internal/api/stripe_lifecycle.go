@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/emanuele/hostkit/backend/internal/notify"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	stripe "github.com/stripe/stripe-go/v87"
 )
@@ -56,6 +57,12 @@ func (s *Server) applyStripeSubscription(ctx context.Context, state repository.S
 			if err := s.recordStripeChange(ctx, state.TenantID, 0, "system", "billing.plan.assigned", now, map[string]int64{"plan_id": plan.ID}); err != nil {
 				return err
 			}
+		}
+	}
+	if state.GraceUntil > 0 && state.GraceUntil != previous.GraceUntil {
+		if err := s.cfg.Notifications.EnqueueTenant(ctx, fmt.Sprintf("%s:%d", state.SubscriptionID, state.GraceUntil), notify.BillingGrace, state.TenantID,
+			notify.Params{Date: time.Unix(state.GraceUntil, 0).UTC().Format("2006-01-02 15:04 UTC")}); err != nil {
+			return err
 		}
 	}
 	if state != previous {

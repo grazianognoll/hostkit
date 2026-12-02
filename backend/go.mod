@@ -3,6 +3,7 @@ module github.com/emanuele/hostkit/backend
 go 1.26.0
 
 require (
+	github.com/robfig/cron/v3 v3.0.1
 	github.com/felixge/httpsnoop v1.0.4
 	github.com/go-webauthn/webauthn v0.15.0
 	github.com/lib/pq v1.12.3

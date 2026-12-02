@@ -28,6 +28,7 @@ Use numeric resource IDs from the API. `deploy SITE` deploys existing site conte
 | Mail | `mail domain HOSTNAME`, `mail mailbox DOMAIN LOCAL_PART`, `mail alias SOURCE DESTINATION` |
 | Domains | `domains add SITE HOSTNAME`, `domains verify DOMAIN` |
 | Backups | `backups run`, `backups list`, `backups list --target local`, `backups restore KIND RESOURCE TARGET SNAPSHOT MODE --yes` |
+| Cron | `cron list`, `cron show ID`, `cron create SCHEDULE`, `cron update ID`, `cron run ID`, `cron delete ID --yes` |
 | Jobs | `jobs wait JOB --timeout 60s` |
 | Raw API | `api METHOD PATH [--data JSON|@FILE|-]` |
 
@@ -36,6 +37,22 @@ Pipe database, mailbox and environment values on stdin. `env set` replaces an ex
 The raw API command accepts v1-relative paths beginning with `/`, full `/api/v1/…` paths, and `/llms.txt`. For a request body containing secrets, use `--data -` for stdin or `--data @FILE` with a private file. Raw mutations and destructive commands need `--yes` in scripts. On destructive raw routes also supply the API's own `confirm` query or JSON argument. Writes receive a fresh idempotency key where supported. Before rerunning an interrupted write, check the resource or job first. A new invocation gets a new replay key.
 
 Human mode shows tables or log text. Pass `--json` for compact API envelopes on stdout and JSON errors on stderr. Log follow mode emits one JSON object per response. One-time credentials in API results require secure handling.
+
+## Cron jobs
+
+`cron create` reads one command line from stdin. Use a private file or a secret manager for commands containing sensitive values. `cron update` reads a new command only when given `--command-stdin`.
+
+```sh
+printf '%s\n' 'php tasks/cleanup.php' | hostkit cron create '*/15 * * * *' --site 42 --timezone UTC --timeout-seconds 90
+hostkit cron update 12 --schedule '@daily' --enabled true
+hostkit cron run 12
+hostkit cron show 12 --json
+hostkit cron delete 12 --yes
+```
+
+Omit `--site` on create for a tenant-wide job, or pass `--tenant-wide` on update to clear the binding. `cron list` uses `read` and supports `--limit` and `--cursor`. Other cron subcommands use `sites:write`. A run request queues execution. Use `cron show` to read its latest status and output. [Cron jobs](CRON.md)
+
+## Exit status
 
 | Exit | Meaning |
 | --- | --- |
@@ -58,3 +75,12 @@ hostkit api POST /sites/42/files --data '{"operation":"list","path":"."}' --yes
 ```
 
 Supply bodies with file content through `--data -` or `--data @path` to keep them out of command arguments. The generic CLI limits file and stdin JSON to 1 MiB. [File operations and limits](FILES.md)
+
+## Notification preferences
+
+```sh
+hostkit notifications get
+hostkit notifications set --quota=false --certificate=true
+```
+
+Use a customer key with `read` for retrieval and `notifications:write` for updates. Supply at least one flag to `set`. [Customer notifications](NOTIFICATIONS.md)

@@ -36,6 +36,9 @@ func (p Plan) RestoreSteps() int {
 	if p.RestoreMail {
 		steps += len(p.Mailboxes) + 2*len(p.MailDomains())
 	}
+	if p.RestoreCron {
+		steps++
+	}
 	return steps + len(p.TLSCandidates())
 }
 

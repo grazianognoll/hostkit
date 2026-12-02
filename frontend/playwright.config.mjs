@@ -1,6 +1,8 @@
 import { defineConfig } from "@playwright/test";
 
-const baseURL = "http://127.0.0.1:3111";
+const port = Number(process.env.HOSTKIT_E2E_PORT ?? 3111);
+if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("Invalid HOSTKIT_E2E_PORT");
+const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -14,7 +16,7 @@ export default defineConfig({
     { name: "mobile", use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } },
   ],
   webServer: {
-    command: "npm start -- --port 3111 --hostname 127.0.0.1",
+    command: `npm start -- --port ${port} --hostname 127.0.0.1`,
     url: baseURL,
     reuseExistingServer: false,
   },

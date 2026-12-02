@@ -23,6 +23,8 @@ for (const { url, heading, role, tabs } of routes) {
             await expect(page.getByRole("region", { name: "Environment variables" })).toBeVisible();
           } else if (tab === "Logs") {
             await expect(page.getByRole("region", { name: "Site logs" })).toBeVisible();
+          } else if (tab === "Cron jobs") {
+            await expect(page.getByRole("region", { name: "Cron jobs" })).toBeVisible();
           } else {
             await expect(page.getByRole("region", { name: "Deployments" })).toBeVisible();
             await page.getByRole("button", { name: "View logs for deployment 8" }).click();
