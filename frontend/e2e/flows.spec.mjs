@@ -1,0 +1,167 @@
+import { expect } from "@playwright/test";
+import { credentials, test } from "./mock-api.mjs";
+
+async function signIn(page, { username, password }) {
+  await page.waitForLoadState("networkidle");
+  await page.getByLabel("Username").fill(username);
+  await page.getByLabel(/^Password\b/).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+}
+
+test("customer sign-in preserves a safe next path and query", async ({ page, apiMock }) => {
+  await apiMock(null);
+  const next = "/mail/domains/dns?domain_id=1";
+  await page.goto("/login?next=" + encodeURIComponent(next));
+  await signIn(page, credentials.client);
+  await expect(page).toHaveURL(next);
+  await expect(page.getByRole("heading", { name: "Mail DNS", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy current value" })).toBeVisible();
+});
+
+test("customer sign-in rejects an off-site next URL", async ({ page, apiMock }) => {
+  await apiMock(null);
+  await page.goto("/login?next=" + encodeURIComponent("https://outside.example.test/path"));
+  await signIn(page, credentials.client);
+  await expect(page).toHaveURL("/");
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+});
+
+test("admin sign-in prompts for an authenticator code before opening the dashboard", async ({ page, apiMock }) => {
+  const api = await apiMock(null);
+  await page.goto("/login");
+  const code = page.getByLabel(/^Authenticator code\b/);
+  await expect(code).toHaveCount(0);
+  await signIn(page, credentials.admin);
+  await expect(code).toBeFocused();
+  await expect(page).toHaveURL("/login");
+  await code.fill(credentials.admin.totp_code);
+  await code.press("Enter");
+  await expect(page).toHaveURL("/admin/dashboard");
+  await expect(page.getByRole("heading", { name: "Admin dashboard", exact: true })).toBeVisible();
+  expect(api.calls.filter(({ path }) => path === "/api/auth/login").map(({ hasTotp }) => hasTotp))
+    .toEqual([false, true]);
+});
+
+test("a customer cannot load an admin page", async ({ page, apiMock }) => {
+  await apiMock("client");
+  await page.goto("/admin/tenants/1");
+  await expect(page.getByRole("heading", { name: "You don’t have access" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Go to overview" })).toHaveAttribute("href", "/");
+});
+
+test("a missing session redirects to sign-in with the original destination", async ({ page, apiMock }) => {
+  await apiMock(null);
+  const next = "/mail/domains/dns?domain_id=1";
+  await page.goto(next);
+  await expect(page).toHaveURL("/login?next=" + encodeURIComponent(next));
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+});
+
+test("color theme persists after reload", async ({ page, apiMock }) => {
+  await apiMock("client");
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+  const picker = page.getByLabel("Color theme");
+  const html = page.locator("html");
+  for (const theme of ["dark", "light"]) {
+    await picker.selectOption(theme);
+    await expect(html).toHaveAttribute("data-theme", theme);
+    await page.reload();
+    await expect(picker).toHaveValue(theme);
+    await expect(html).toHaveAttribute("data-theme", theme);
+  }
+});
+
+test("mobile drawer traps focus in both directions and returns it on Escape", async ({ page, apiMock, isMobile }) => {
+  test.skip(!isMobile, "The drawer is available at mobile widths.");
+  await apiMock("client");
+  await page.goto("/");
+  const trigger = page.getByRole("button", { name: "Open navigation" });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Navigation" });
+  const close = dialog.getByRole("button", { name: "Close dialog" });
+  const last = dialog.getByRole("link").last();
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(last).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
+const deletions = [
+  { url: "/sites/domains", name: "fixture-site", trigger: "Delete site", confirm: "Delete site",
+    path: "/api/me/sites/1", query: "", success: "Site deleted" },
+  { url: "/databases", name: "t0000000000000001_store", trigger: "Drop", confirm: "Drop database",
+    path: "/api/me/databases", query: "?database_id=1", success: "Database dropped" },
+];
+
+for (const { url, name, trigger, confirm, path, query, success } of deletions) {
+  test(`${confirm} requires the exact name and announces success`, async ({ page, apiMock }) => {
+    const api = await apiMock("client");
+    await page.goto(url);
+    let opener;
+    if (url === "/sites/domains") {
+      await page.getByRole("tab", { name: "Settings" }).click();
+      opener = page.getByRole("button", { name: trigger, exact: true });
+    } else {
+      opener = page.getByRole("row").filter({ hasText: name }).getByRole("button", { name: trigger, exact: true });
+    }
+    const dialog = page.getByRole("dialog", { name: confirm + "?" });
+    const input = dialog.getByLabel("Confirm the name");
+    const submit = dialog.getByRole("button", { name: confirm, exact: true });
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    await expect(submit).toBeDisabled();
+    await input.fill(name.toUpperCase());
+    await expect(submit).toBeDisabled();
+    await input.fill(name + " ");
+    await expect(submit).toBeDisabled();
+    await input.fill(name);
+    await expect(submit).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(opener).toBeFocused();
+    const deletes = () => api.calls.filter(({ method }) => method === "DELETE");
+    expect(deletes()).toEqual([]);
+
+    await page.keyboard.press("Enter");
+    await expect(submit).toBeDisabled();
+    await input.fill(name);
+    await input.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(page.locator('[aria-live="polite"]').filter({ hasText: success })).toBeVisible();
+    expect(deletes()).toEqual([expect.objectContaining({ path, query })]);
+  });
+}
+
+async function tabTo(page, target) {
+  for (let step = 0; step < 30; step++) {
+    await page.keyboard.press("Tab");
+    if (await target.evaluate((element) => element === document.activeElement)) return;
+  }
+  await expect(target).toBeFocused();
+}
+
+test("keyboard alone can submit sign-in and reach the primary navigation", async ({ page, apiMock, isMobile }) => {
+  await apiMock(null);
+  await page.goto("/login");
+  await page.waitForLoadState("networkidle");
+  await tabTo(page, page.getByLabel("Username"));
+  await page.keyboard.type(credentials.client.username);
+  await tabTo(page, page.getByLabel(/^Password\b/));
+  await page.keyboard.type(credentials.client.password);
+  await tabTo(page, page.getByRole("button", { name: "Sign in", exact: true }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+  if (isMobile) {
+    await tabTo(page, page.getByRole("button", { name: "Open navigation" }));
+    await page.keyboard.press("Enter");
+  }
+  const nav = page.getByRole("navigation", { name: "Primary" });
+  await tabTo(page, nav.getByRole("link", { name: "Overview" }));
+  await expect(nav.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+});
