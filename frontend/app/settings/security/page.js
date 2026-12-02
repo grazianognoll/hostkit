@@ -1,73 +1,58 @@
 "use client";
 
-import { Table } from "../../../components/ui/data";
-import { useState, useEffect } from "react";
+import Link from "next/link";
 import { AppShell } from "../../../components/layout/app-shell";
-import { TableEmpty, TableLoading } from "../../../components/ui/table-status";
+import { Query, Rows, Section } from "../../../components/customer-ui";
+import { Button } from "../../../components/ui/button";
+import { EmptyState, KeyValue } from "../../../components/ui/data";
+import { StatusPill } from "../../../components/ui/feedback";
+import { RecoveryCodes } from "../../../components/ui/recovery-codes";
+import { useApi } from "../../../hooks/use-api";
 
-const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
+const checks = {
+  mfa_enabled: ["Two-factor authentication", "/mfa/totp", "Set up an authenticator"],
+  recovery_codes: ["Recovery codes", "#recovery", "Review recovery codes"],
+  sftp_key_only: ["SSH key-only access", "/settings/access", "Review file access"],
+  ssh_keys_configured: ["SSH keys", "/settings/access", "Add an SSH key"],
+  multiple_mfa_methods: ["Backup sign-in method", "#sign-in-methods", "Review sign-in methods"],
+  account_active: ["Active account", "/settings/profile", "Review account status"],
+};
 
-export default function SecurityScorePage() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  useEffect(() => { load(); }, []);
-
-  async function load() {
-    setLoading(true);
-    try {
-      const res = await fetch(`${API}/api/me/security-score`, { credentials: "include" });
-      if (!res.ok) { setError("Failed to load security score"); return; }
-      setData(await res.json());
-    } catch (err) { setError(`Network error: ${err.message}`); }
-    finally { setLoading(false); }
-  }
-
-  if (loading) return <AppShell title="Security Score"><p className="status-text">Loading...</p></AppShell>;
-  if (error) return <AppShell title="Security Score"><p className="status-text">{error}</p></AppShell>;
-  if (!data) return null;
-
-  const gradeColor = (data.grade === "A" || data.grade === "B") ? "" : "ui-badge--danger";
-
-  return (
-    <AppShell title="Security Audit" subtitle="Detailed security posture for your account">
-      <div className="ui-card" style={{ textAlign: "center", padding: "2rem 1rem" }}>
-        <div style={{ fontSize: "3rem", fontWeight: "bold" }}>{data.score}<span style={{ fontSize: "1.2rem", opacity: 0.5 }}>/100</span></div>
-        <span className={`ui-badge ${gradeColor}`} style={{ fontSize: "1.5rem" }}>Grade {data.grade}</span>
-      </div>
-
-      <div className="ui-card" style={{ marginTop: "1rem" }}>
-        <h2>Security Checks</h2>
-        <Table label="Security checks">
-          <thead><tr><th>Check</th><th>Status</th><th>Detail</th><th>Points</th></tr></thead>
-          <tbody>
-            {(!data.checks || data.checks.length === 0) ? <TableEmpty cols={4} message="No checks available" /> :
-             data.checks.map((c) => (
-              <tr key={c.name}>
-                <td>{c.name.replace(/_/g, " ")}</td>
-                <td><span className={`ui-badge ${c.pass ? "" : "ui-badge--danger"}`}>{c.pass ? "PASS" : "FAIL"}</span></td>
-                <td>{c.detail}</td>
-                <td>{c.pass ? c.weight : 0}/{c.weight}</td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      </div>
-
-      <div className="ui-card" style={{ marginTop: "1rem" }}>
-        <h2>How to improve</h2>
-        <ul style={{ padding: "0 1.5rem" }}>
-          {data.checks && data.checks.filter((c) => !c.pass).map((c) => (
-            <li key={c.name} className="status-text" style={{ marginBottom: "0.5rem" }}>
-              <strong>{c.name.replace(/_/g, " ")}</strong> (+{c.weight} pts) — {c.detail}
-            </li>
-          ))}
-          {data.checks && data.checks.every((c) => c.pass) && (
-            <li className="status-text">All checks passing — excellent security posture!</li>
-          )}
-        </ul>
-      </div>
-    </AppShell>
-  );
+export default function SecurityPage() {
+  const request = useApi("/api/me/security-score");
+  const profileRequest = useApi("/api/me/profile");
+  const data = request.data;
+  const profile = profileRequest.data;
+  function refresh() { request.refresh(); profileRequest.refresh(); }
+  return <AppShell title="Security" subtitle="Review what protects your account and how to improve it.">
+    <Section title="Security score">
+      <Query request={request}>{data && <>
+        <p><strong>{data.score}/100</strong> · Grade {data.grade}</p>
+        {data.checks?.length ? <Rows label="Security checks" columns={["Check", "Status", "Points", "How to fix"]}
+          rows={data.checks.map((check) => {
+            const [label, href, link] = checks[check.name] || [check.name, "/settings/profile", "Review your profile"];
+            const unavailable = check.detail === "not applicable (admin)";
+            return [check.name, label, <StatusPill status={unavailable ? "not applicable" : check.pass ? "ok" : "needs attention"} />,
+              `${check.pass ? check.weight : 0}/${check.weight}`, check.pass || unavailable ? "—" : <Link href={href}>{link}</Link>];
+          })} /> : <EmptyState title="No checks available" text="Security checks will appear once they’re available for this account."
+            action={<Button onClick={refresh}>Refresh checks</Button>} />}
+      </>}</Query>
+    </Section>
+    <Section id="sign-in-methods" title="Sign-in methods">
+      <Query request={profileRequest}>{profile && <>
+        <KeyValue items={[
+          ["Authenticator app", <StatusPill status={profile.totp_enabled ? "enabled" : "not set up"} />],
+          ["Passkey", <StatusPill status={profile.passkey_enabled ? "enabled" : "not set up"} />],
+        ]} />
+        <div className="ui-actions"><Link href="/mfa/totp">Set up an authenticator</Link><Link href="/mfa/passkey">Add a passkey</Link></div>
+      </>}</Query>
+    </Section>
+    <Section id="recovery" title="Account recovery">
+      <Query request={profileRequest}>{profile && <>
+        <p>{profile.recovery_codes_remaining ?? 0} unused codes remaining.</p>
+        {!profile.impersonating && (profile.totp_enabled || profile.passkey_enabled)
+          ? <RecoveryCodes onSaved={refresh} /> : <p>Set up a sign-in method to generate recovery codes for your own account.</p>}
+      </>}</Query>
+    </Section>
+  </AppShell>;
 }

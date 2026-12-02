@@ -1,121 +1,93 @@
 "use client";
 
-import { Table } from "../../../components/ui/data";
 import Link from "next/link";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
-import { TableEmpty, TableLoading } from "../../../components/ui/table-status";
-import { useCsrf } from "../../../hooks/use-csrf";
-import { useJobStatus } from "../../../hooks/use-job-status";
+import { CustomerStatus, Identifier, Query, Rows, Section, Updated, useCustomerOperation } from "../../../components/customer-ui";
+import { Button } from "../../../components/ui/button";
+import { EmptyState } from "../../../components/ui/data";
+import { Dialog, useConfirm } from "../../../components/ui/dialog";
+import { Field, Select } from "../../../components/ui/field";
+import { Input } from "../../../components/ui/input";
+import { PasswordInput } from "../../../components/ui/password-input";
+import { useApi } from "../../../hooks/use-api";
+import { hostnameError } from "../../../lib/customer-validation.mjs";
+import { formatMiB } from "../../../lib/format.mjs";
 
-const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
-
+const endpoint = "/api/me/mailcow/domains";
 export default function MailDomainsPage() {
-  const csrfToken = useCsrf();
-  const job = useJobStatus({ scope: "me" });
-  const [domains, setDomains] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [domainName, setDomainName] = useState("");
-  const [dnsProvider, setDNSProvider] = useState("manual");
-  const [dnsToken, setDNSToken] = useState("");
-  const [status, setStatus] = useState("");
+  const request = useApi(endpoint, { interval: 5000 });
+  const operation = useCustomerOperation(request.refresh);
+  const confirm = useConfirm();
+  const [adding, setAdding] = useState(false);
+  const [failed, setFailed] = useState({});
+  const domains = request.data?.domains || [];
 
-  useEffect(() => { loadDomains(); }, []);
-  useEffect(() => { if (job.jobStatus === "succeeded") loadDomains(); }, [job.jobStatus]);
-
-  async function loadDomains() {
-    setLoading(true);
-    try {
-      const res = await fetch(`${API}/api/me/mailcow/domains`, { credentials: "include" });
-      if (!res.ok) {
-        if (res.status === 403) setStatus("Mail server is not enabled for this tenant");
-        else if (res.status === 401) setStatus("Session expired — please log in again");
-        return;
-      }
-      const data = await res.json();
-      setDomains(data.domains || []);
-      setStatus("");
-    } catch (err) { setStatus(`Network error: ${err.message}`); }
-    finally { setLoading(false); }
+  function trackDomain(name) {
+    return {
+      onQueued: () => setFailed((current) => ({ ...current, [name]: false })),
+      onFinished: (status) => {
+        if (["dead", "failed"].includes(status)) setFailed((current) => ({ ...current, [name]: true }));
+      },
+    };
   }
 
-  async function handleAdd(e) {
-    e.preventDefault(); setStatus("");
-    try {
-      const res = await fetch(`${API}/api/me/mailcow/domains`, {
-        method: "POST", credentials: "include",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({ domain_name: domainName, dns_provider: dnsProvider, dns_token: dnsProvider === "cloudflare" ? dnsToken : "" }),
-      });
-      const data = await res.json();
-      if (!res.ok) { setStatus(`Error: ${data.error}`); return; }
-      job.trackJob(data.job_id);
-      setDomainName(""); setDNSToken(""); loadDomains();
-    } catch (err) { setStatus(`Error: ${err.message}`); }
+  function provision(body) {
+    return operation.run(endpoint, {
+      body, message: "Mail domain is ready", ...trackDomain(body.domain_name.toLowerCase()),
+    });
   }
 
-  async function handleDelete(id) {
-    if (!window.confirm("Remove this mail domain from the mail server? Delete its mailboxes first.")) return;
-    try {
-      const res = await fetch(`${API}/api/me/mailcow/domains?domain_id=${id}`, {
-        method: "DELETE", credentials: "include",
-        headers: { "X-CSRF-Token": csrfToken },
-      });
-      const data = await res.json();
-      if (!res.ok) { setStatus(`Error: ${data.error}`); return; }
-      job.trackJob(data.job_id);
-      loadDomains();
-    } catch (err) { setStatus(`Error: ${err.message}`); }
+  async function remove(domain) {
+    if (!await confirm({ title: "Delete mail domain?", body: "This removes the domain from mail hosting. Delete its mailboxes before continuing.",
+      confirmLabel: "Delete mail domain", typeToConfirm: domain.DomainName, danger: true })) return;
+    await operation.run(`${endpoint}?domain_id=${domain.ID}`, { method: "DELETE", message: "Mail domain deleted" });
   }
 
-  return (
-    <AppShell title="Mail Domains" subtitle="Manage domains">
-      <div className="grid-2">
-        <div className="ui-card">
-          <h2>Add Mail Domain</h2>
-          <p>Verify the hostname in <Link href="/sites/domains">Sites &amp; Domains</Link> first.</p>
-          <form onSubmit={handleAdd}>
-            <label>Domain Name<input className="ui-input" value={domainName} onChange={(e) => setDomainName(e.target.value)} placeholder="example.com" required /></label>
-            <label>DNS provider
-              <select className="ui-input" value={dnsProvider} onChange={(event) => { setDNSProvider(event.target.value); setDNSToken(""); }}>
-                <option value="manual">Manual</option>
-                <option value="cloudflare">Cloudflare</option>
-              </select>
-            </label>
-            {dnsProvider === "cloudflare" && (
-              <label>Cloudflare API token (optional)<input className="ui-input" type="password" autoComplete="off" value={dnsToken} onChange={(event) => setDNSToken(event.target.value)} /></label>
-            )}
-            <button type="submit" className="ui-button">Add Domain</button>
-          </form>
-          {status && <p className="status-text">{status}</p>}
-          {job.jobLabel() && <p className="status-text">{job.jobLabel()}</p>}
-        </div>
-        <div className="ui-card">
-          <h2>Mail Domains</h2>
-          <button className="ui-button" onClick={loadDomains}>Refresh</button>
-          <Table label="Mail domains">
-            <thead><tr><th>Domain</th><th>Mailboxes</th><th>Quota</th><th>Status</th><th>Actions</th></tr></thead>
-            <tbody>
-              {loading ? <TableLoading cols={5} /> :
-               (domains || []).length === 0 ? <TableEmpty cols={5} message="No mail domains yet" /> :
-               domains.map((d) => (
-                <tr key={d.ID || d.id}>
-                  <td>{d.DomainName || d.domain_name}</td>
-                  <td>max {d.MaxMailboxes || d.max_mailboxes}</td>
-                  <td>{d.QuotaMB || d.quota_mb} MiB</td>
-                  <td>{d.MailcowActive ? "Active" : "Pending"}</td>
-                  <td>{d.MailcowActive && (
-                    <>
-                      <Link className="ui-button" href={`/mail/domains/dns?domain_id=${d.ID}`}>DNS records</Link>{" "}
-                      <button className="ui-button ui-button--danger" onClick={() => handleDelete(d.ID)}>Remove</button>
-                    </>
-                  )}</td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        </div>
-      </div>
-    </AppShell>
-  );
+  return <AppShell title="Mail domains" subtitle="Choose which domains can receive mail on this host."
+    actions={request.data && domains.length > 0 && <Button onClick={() => setAdding(true)}>Add mail domain</Button>}>
+    {operation.feedback}
+    <Section title="Your mail domains">
+      <Query request={request} mail>{domains.length ? <>
+        <Rows label="Mail domains" columns={["Domain", "Mailbox limit", "Storage limit", "Status", "Actions"]}
+          rows={domains.map((domain) => [domain.ID, <Identifier value={domain.DomainName} />, domain.MaxMailboxes,
+            formatMiB(domain.QuotaMB), <CustomerStatus status={domain.MailcowActive ? "active" : failed[domain.DomainName] ? "failed" : "provisioning"} />,
+            <div className="ui-actions">
+              <Link href={`/mail/domains/dns?domain_id=${domain.ID}`}>DNS records</Link>
+              {!domain.MailcowActive && failed[domain.DomainName] && <Button size="sm" variant="secondary" loading={operation.busy}
+                onClick={() => provision({ domain_name: domain.DomainName, dns_provider: domain.DNSProvider, dns_token: "" })}>Retry setup</Button>}
+              {domain.MailcowActive && <Button variant="danger" size="sm" loading={operation.busy} onClick={() => remove(domain)}>Delete</Button>}
+            </div>])} />
+        <Updated request={request} />
+      </> : <EmptyState title="No mail domains yet" text="Add a verified domain before creating mailboxes."
+        action={<Button onClick={() => setAdding(true)}>Add mail domain</Button>} />}</Query>
+    </Section>
+    {adding && <AddDomain onClose={() => setAdding(false)} operation={operation} provision={provision} />}
+  </AppShell>;
+}
+
+function AddDomain({ onClose, operation, provision }) {
+  const [name, setName] = useState("");
+  const [provider, setProvider] = useState("manual");
+  const [token, setToken] = useState("");
+  const issue = hostnameError(name);
+  return <Dialog open title="Add mail domain" onClose={onClose}>
+    <form className="customer-form" onSubmit={async (event) => {
+      event.preventDefault();
+      if (!issue && await provision({ domain_name: name, dns_provider: provider, dns_token: provider === "cloudflare" ? token : "" })) onClose();
+    }}>
+      <p>Verify the hostname in <Link href="/sites/domains">Sites and domains</Link> first.</p>
+      <Field label="Domain name" hint="For example, example.com." error={name && issue} required>
+        <Input data-initial-focus value={name} onChange={(event) => setName(event.target.value)} />
+      </Field>
+      <Field label="DNS provider"><Select value={provider} onChange={(event) => { setProvider(event.target.value); setToken(""); }}>
+        <option value="manual">Manual</option><option value="cloudflare">Cloudflare</option>
+      </Select></Field>
+      {provider === "cloudflare" && <Field label="Cloudflare API token" hint="Optional. Leave blank to use the hosting provider’s token.">
+        <PasswordInput value={token} autoComplete="off" onChange={(event) => setToken(event.target.value)} />
+      </Field>}
+      {operation.errorFeedback}
+      <Button type="submit" loading={operation.busy} disabled={Boolean(issue)} disabledReason={issue}>Add mail domain</Button>
+    </form>
+  </Dialog>;
 }

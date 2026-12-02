@@ -1,62 +1,34 @@
 "use client";
 
-import { Table } from "../../../components/ui/data";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
-import { TableEmpty, TableLoading } from "../../../components/ui/table-status";
-
-const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
+import { Query, Rows, Section } from "../../../components/customer-ui";
+import { Button } from "../../../components/ui/button";
+import { EmptyState } from "../../../components/ui/data";
+import { StatusPill } from "../../../components/ui/feedback";
+import { useApi } from "../../../hooks/use-api";
+import { activityLabel } from "../../../lib/customer-activity.mjs";
+import { formatDate } from "../../../lib/format.mjs";
 
 export default function AuditLogPage() {
-  const [logs, setLogs] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => { loadLogs(); }, []);
-
-  async function loadLogs() {
-    setLoading(true); setError("");
-    try {
-      const res = await fetch(`${API}/api/me/audit-logs`, { credentials: "include" });
-      if (!res.ok) {
-        if (res.status === 401) { setError("Not logged in"); return; }
-        setError("Failed to load audit logs");
-        return;
-      }
-      const data = await res.json();
-      setLogs(data.audit_logs || []);
-    } catch (err) { setError(`Network error: ${err.message}`); }
-    finally { setLoading(false); }
-  }
-
-  return (
-    <AppShell title="Activity Log" subtitle="Recent actions on your account">
-      <div className="ui-card">
-        <button className="ui-button" onClick={loadLogs}>Refresh</button>
-        {error && <p className="status-text">{error}</p>}
-        <Table label="Activity log" style={{ marginTop: "0.75rem" }}>
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>Action</th>
-              <th>Target</th>
-              <th>Result</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? <TableLoading cols={4} /> :
-             logs.length === 0 ? <TableEmpty cols={4} message="No activity yet" /> :
-             logs.map((entry) => (
-              <tr key={entry.ID || entry.id}>
-                <td>{new Date(entry.CreatedAt || entry.created_at).toLocaleString()}</td>
-                <td>{entry.Action || entry.action}</td>
-                <td>{entry.Target || entry.target}</td>
-                <td><span className={`ui-badge ${(entry.Result || entry.result) === "success" ? "" : "ui-badge--danger"}`}>{entry.Result || entry.result}</span></td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      </div>
-    </AppShell>
-  );
+  const request = useApi("/api/me/audit-logs?limit=200");
+  const [limit, setLimit] = useState(25);
+  const logs = request.data?.audit_logs || [];
+  return <AppShell title="Activity" subtitle="Review recent actions on your account."
+    actions={<Button variant="secondary" loading={request.refreshing} onClick={request.refresh}>Refresh activity</Button>}>
+    <Section title="Recent activity">
+      <Query request={request}>{logs.length ? <>
+        <Rows label="Recent activity" columns={["Time", "Action", "Target", "Result"]}
+          rows={logs.slice(0, limit).map((entry) => {
+            const time = entry.CreatedAt || entry.created_at;
+            const target = (entry.Target || entry.target || "").split("?")[0];
+            return [entry.ID || entry.id, <time dateTime={time} title={formatDate(time) + " (local time)"}>{formatDate(time, { relative: true })}</time>,
+              activityLabel(entry.Action || entry.action, target), target || "—", <StatusPill status={entry.Result || entry.result} />];
+          })} />
+        <p role="status" className="ui-hint">Showing {Math.min(limit, logs.length)} of {logs.length} recent entries</p>
+        {logs.length > limit && <div><Button variant="secondary" onClick={() => setLimit(limit + 25)}>Load more</Button></div>}
+      </> : <EmptyState title="No activity yet" text="Recent actions will appear here as you use HostKit."
+        action={<Button onClick={request.refresh}>Refresh activity</Button>} />}</Query>
+    </Section>
+  </AppShell>;
 }

@@ -1,172 +1,127 @@
 "use client";
 
-import { Table } from "../../../components/ui/data";
-import { useState, useEffect } from "react";
+import Link from "next/link";
+import { useState } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
-import { TableEmpty, TableLoading } from "../../../components/ui/table-status";
-import { useCsrf } from "../../../hooks/use-csrf";
-import { useJobStatus } from "../../../hooks/use-job-status";
+import { CustomerStatus, Identifier, Query, Rows, Section, Updated, useCustomerOperation } from "../../../components/customer-ui";
+import { Button } from "../../../components/ui/button";
+import { EmptyState } from "../../../components/ui/data";
+import { Dialog, useConfirm } from "../../../components/ui/dialog";
+import { Field, Select } from "../../../components/ui/field";
+import { Input } from "../../../components/ui/input";
+import { PasswordInput } from "../../../components/ui/password-input";
+import { useApi } from "../../../hooks/use-api";
+import { mailboxNameError, passwordError } from "../../../lib/customer-validation.mjs";
+import { formatBytes, formatMiB } from "../../../lib/format.mjs";
 
-const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
+const endpoint = "/api/me/mailcow/mailboxes";
+export default function MailboxesPage() {
+  const request = useApi(endpoint, { interval: 5000 });
+  const domainRequest = useApi("/api/me/mailcow/domains", { interval: 5000 });
+  const operation = useCustomerOperation(request.refresh);
+  const confirm = useConfirm();
+  const [editing, setEditing] = useState(null);
+  const [creationStates, setCreationStates] = useState({});
+  const domains = domainRequest.data?.domains || [];
+  const active = domains.filter((domain) => domain.MailcowActive);
+  const mailboxes = request.data?.mailboxes || [];
+  const action = active.length
+    ? <Button onClick={() => setEditing({})}>Create mailbox</Button>
+    : <Link className="ui-button ui-button--secondary" href="/mail/domains">Manage mail domains</Link>;
 
-export default function MailMailboxesPage() {
-  const csrfToken = useCsrf();
-  const job = useJobStatus({ scope: "me" });
-  const [mailboxes, setMailboxes] = useState([]);
-  const [mbLoading, setMbLoading] = useState(false);
-  const [domains, setDomains] = useState([]);
-  const [selectedDomain, setSelectedDomain] = useState("");
-  const [localPart, setLocalPart] = useState("");
-  const [displayName, setDisplayName] = useState("");
+  function trackCreation() {
+    let id;
+    return {
+      onQueued: ({ mailbox }) => {
+        id = mailbox?.ID;
+        if (id) setCreationStates((current) => ({ ...current, [id]: "provisioning" }));
+      },
+      onFinished: (status) => {
+        if (id) setCreationStates((current) => ({ ...current, [id]:
+          status === "succeeded" ? undefined : status === "dead" ? "failed" : status,
+        }));
+      },
+    };
+  }
+
+  async function remove(mailbox, address) {
+    if (!await confirm({ title: "Delete mailbox?", body: `This removes ${address} and its stored messages. Mail sent to it may no longer be delivered.`,
+      confirmLabel: "Delete mailbox", danger: true })) return;
+    await operation.run(`${endpoint}?mailbox_id=${mailbox.ID}`, { method: "DELETE", message: "Mailbox deleted" });
+  }
+
+  return <AppShell title="Mailboxes" subtitle="Create email accounts and manage their storage and passwords."
+    actions={request.data && mailboxes.length > 0 && action}>
+    {operation.feedback}
+    <Section title="Your mailboxes">
+      {!request.error && domainRequest.error && <Query request={domainRequest} mail />}
+      <Query request={request} mail>{mailboxes.length ? <>
+        <Rows label="Mailboxes" columns={["Address", "Display name", "Storage", "Status", "Actions"]}
+          rows={mailboxes.map((mailbox) => {
+            const domain = domains.find((item) => item.ID === mailbox.MailcowDomainID);
+            const address = domain ? `${mailbox.LocalPart}@${domain.DomainName}` : mailbox.LocalPart;
+            return [mailbox.ID, <Identifier value={address} />, mailbox.DisplayName || "—",
+              <MailboxUsage id={mailbox.ID} quota={mailbox.QuotaMB} />,
+              <><CustomerStatus status={creationStates[mailbox.ID] || (mailbox.Active ? "active" : "inactive")} />{mailbox.CredentialsResetRequired && <p>Password reset required</p>}</>,
+              <div className="ui-actions">
+                {mailbox.CredentialsResetRequired && <Button size="sm" variant="secondary" onClick={() => setEditing(mailbox)}>Reset password</Button>}
+                <Button size="sm" variant="danger" loading={operation.busy} onClick={() => remove(mailbox, address)}>Delete</Button>
+              </div>];
+          })} />
+        <Updated request={request} />
+      </> : <EmptyState title="No mailboxes yet" text={active.length ? "Create an email address for a person, team, or service." : "An active mail domain is required before you can create a mailbox."} action={action} />}</Query>
+    </Section>
+    {editing && <MailboxForm mailbox={editing} domains={active} operation={operation} trackCreation={trackCreation} onClose={() => setEditing(null)} />}
+  </AppShell>;
+}
+
+function MailboxUsage({ id, quota }) {
+  const [visible, setVisible] = useState(false);
+  const request = useApi(visible ? `/api/me/mailcow/usage?mailbox_id=${id}` : null);
+  return <div className="customer-stack">
+    <span>{formatMiB(quota)} limit</span>
+    {!visible && <div><Button size="sm" variant="secondary" onClick={() => setVisible(true)}>View usage</Button></div>}
+    {visible && <Query request={request}><span role="status">{formatBytes(request.data?.bytes)} used</span></Query>}
+  </div>;
+}
+
+function MailboxForm({ mailbox, domains, operation, trackCreation, onClose }) {
+  const reset = Boolean(mailbox.ID);
+  const [domain, setDomain] = useState("");
+  const [name, setName] = useState("");
   const [password, setPassword] = useState("");
-  const [resetMailbox, setResetMailbox] = useState(null);
-  const [usage, setUsage] = useState({});
-  const [quotaMb, setQuotaMb] = useState("256");
-  const [status, setStatus] = useState("");
-
-  useEffect(() => { loadMailboxes(); loadDomains(); }, []);
-  useEffect(() => { if (job.jobStatus === "succeeded") loadMailboxes(); }, [job.jobStatus]);
-
-  async function loadMailboxes() {
-    setMbLoading(true);
-    try {
-      const res = await fetch(`${API}/api/me/mailcow/mailboxes`, { credentials: "include" });
-      if (!res.ok) {
-        if (res.status === 403) setStatus("Mail server is not enabled for this tenant");
-        else if (res.status === 401) setStatus("Session expired — please log in again");
-        return;
-      }
-      const data = await res.json();
-      setMailboxes(data.mailboxes || []);
-      setStatus("");
-    } catch (err) { setStatus(`Network error: ${err.message}`); }
-    finally { setMbLoading(false); }
-  }
-
-  async function loadDomains() {
-    try {
-      const res = await fetch(`${API}/api/me/mailcow/domains`, { credentials: "include" });
-      if (!res.ok) return;
-      const data = await res.json();
-      setDomains(data.domains || []);
-    } catch { /* domain dropdown load failure is non-critical */ }
-  }
-
-  async function handleCreate(e) {
-    e.preventDefault(); setStatus("");
-    try {
-      const res = await fetch(`${API}/api/me/mailcow/mailboxes`, {
-        method: "POST", credentials: "include",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({
-          mailcow_domain_id: parseInt(selectedDomain, 10),
-          local_part: localPart, display_name: displayName,
-          password, quota_mb: parseInt(quotaMb, 10) || 256,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) { setStatus(`Error: ${data.error}`); return; }
-      job.trackJob(data.job_id);
-      setLocalPart(""); setDisplayName(""); setPassword("");
-      loadMailboxes();
-    } catch (err) { setStatus(`Error: ${err.message}`); }
-  }
-
-  async function handleDelete(id) {
-    try {
-      const res = await fetch(`${API}/api/me/mailcow/mailboxes?mailbox_id=${id}`, {
-        method: "DELETE", credentials: "include",
-        headers: { "X-CSRF-Token": csrfToken },
-      });
-      const data = await res.json();
-      if (!res.ok) { setStatus(`Error: ${data.error}`); return; }
-      job.trackJob(data.job_id);
-      loadMailboxes();
-    } catch (err) { setStatus(`Error: ${err.message}`); }
-  }
-
-  async function handleReset(event, mailboxID) {
-    event.preventDefault();
-    const password = new FormData(event.currentTarget).get("password");
-    try {
-      const res = await fetch(`${API}/api/me/mailcow/mailboxes`, {
-        method: "PATCH", credentials: "include",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({ mailbox_id: mailboxID, password }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Mailbox password reset failed");
-      job.trackJob(data.job_id);
-      setResetMailbox(null);
-    } catch (err) { setStatus(err.message); }
-  }
-
-  async function loadUsage(id) {
-    setUsage((current) => ({ ...current, [id]: "Loading…" }));
-    try {
-      const res = await fetch(`${API}/api/me/mailcow/usage?mailbox_id=${id}`, { credentials: "include" });
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error || "Usage unavailable");
-      setUsage((current) => ({ ...current, [id]: `${(result.bytes / 1048576).toFixed(1)} MiB used` }));
-    } catch (err) {
-      setUsage((current) => ({ ...current, [id]: err.message }));
-    }
-  }
-
-  return (
-    <AppShell title="Mailboxes" subtitle="Manage mailboxes">
-      <div className="grid-2">
-        <div className="ui-card">
-          <h2>Create Mailbox</h2>
-          <form onSubmit={handleCreate}>
-            <label>Mail Domain
-              <select className="ui-input" value={selectedDomain} onChange={(e) => setSelectedDomain(e.target.value)} required>
-                <option value="">Select domain...</option>
-                {domains.filter((domain) => domain.MailcowActive).map((d) => <option key={d.ID || d.id} value={d.ID || d.id}>{d.DomainName || d.domain_name}</option>)}
-              </select>
-            </label>
-            <label>Local Part<input className="ui-input" value={localPart} onChange={(e) => setLocalPart(e.target.value)} placeholder="admin" required /></label>
-            <label>Display Name<input className="ui-input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Admin User" /></label>
-            <label>Password<input className="ui-input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} /></label>
-            <label>Quota (MiB)<input className="ui-input" type="number" value={quotaMb} onChange={(e) => setQuotaMb(e.target.value)} /></label>
-            <button type="submit" className="ui-button">Create Mailbox</button>
-          </form>
-          {status && <p className="status-text">{status}</p>}
-          {job.jobLabel() && <p className="status-text">{job.jobLabel()}</p>}
-        </div>
-        <div className="ui-card">
-          <h2>Mailboxes</h2>
-          <button className="ui-button" onClick={loadMailboxes}>Refresh</button>
-          <Table label="Mailboxes">
-            <thead><tr><th>Address</th><th>Name</th><th>Quota</th><th>Status</th><th>Actions</th></tr></thead>
-            <tbody>
-              {mbLoading ? <TableLoading cols={5} /> :
-               (mailboxes || []).length === 0 ? <TableEmpty cols={5} message="No mailboxes yet" /> :
-               mailboxes.map((m) => (
-                <tr key={m.ID || m.id}>
-                  <td>{m.LocalPart}@{domains.find((domain) => domain.ID === m.MailcowDomainID)?.DomainName || "…"}</td>
-                  <td>{m.DisplayName || m.display_name || "—"}</td>
-                  <td>{m.QuotaMB || m.quota_mb} MiB{" "}
-                    <button className="ui-button" onClick={() => loadUsage(m.ID || m.id)}>Check usage</button>
-                    {usage[m.ID || m.id] && <p role="status">{usage[m.ID || m.id]}</p>}
-                  </td>
-                  <td><span className={`ui-badge ${(m.Active ?? m.active) ? "" : "ui-badge--danger"}`}>{(m.Active ?? m.active) ? "Active" : "Inactive"}</span></td>
-                  <td>
-                    {m.CredentialsResetRequired && <>
-                      <p>Password reset required</p>
-                      {resetMailbox === m.ID ? <form onSubmit={(event) => handleReset(event, m.ID)}>
-                        <label>New password<input className="ui-input" name="password" type="password" autoComplete="new-password" minLength={8} required /></label>
-                        <button className="ui-button" disabled={!csrfToken}>Save password</button>
-                      </form> : <button className="ui-button" disabled={!csrfToken} onClick={() => setResetMailbox(m.ID)}>Reset password</button>}
-                    </>}
-                    <button className="ui-button ui-button--danger" onClick={() => handleDelete(m.ID || m.id)}>Delete</button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        </div>
-      </div>
-    </AppShell>
-  );
+  const nameIssue = reset ? "" : mailboxNameError(name);
+  const passwordIssue = passwordError(password, 8, { max: 1024 });
+  const reason = (!reset && !domain && "Choose a mail domain.") || nameIssue || passwordIssue;
+  return <Dialog open title={reset ? "Reset mailbox password" : "Create mailbox"} onClose={onClose}>
+    <form className="customer-form" onSubmit={async (event) => {
+      event.preventDefault();
+      if (reason) return;
+      const fields = new FormData(event.currentTarget);
+      const body = reset ? { mailbox_id: mailbox.ID, password } : {
+        mailcow_domain_id: Number(domain), local_part: name, display_name: fields.get("displayName"),
+        password, quota_mb: Number(fields.get("quota")) || 256,
+      };
+      if (await operation.run(endpoint, {
+        method: reset ? "PATCH" : "POST", body, message: reset ? "Mailbox password updated" : "Mailbox is ready",
+        ...(!reset && trackCreation()),
+      })) onClose();
+    }}>
+      {!reset && <>
+        <Field label="Mail domain" required><Select data-initial-focus value={domain} onChange={(event) => setDomain(event.target.value)}>
+          <option value="">Select a domain</option>{domains.map((item) => <option key={item.ID} value={item.ID}>{item.DomainName}</option>)}
+        </Select></Field>
+        <Field label="Mailbox name" hint="The part before @, such as support or sales.eu." error={name && nameIssue} required>
+          <Input value={name} onChange={(event) => setName(event.target.value)} />
+        </Field>
+        <Field label="Display name"><Input name="displayName" /></Field>
+        <Field label="Storage quota (MiB)"><Input type="number" min="1" step="1" name="quota" defaultValue="256" /></Field>
+      </>}
+      <Field label="Password" hint="Use at least eight characters." error={password && passwordIssue} required>
+        <PasswordInput value={password} autoComplete="new-password" onChange={(event) => setPassword(event.target.value)} onGenerate={setPassword} copy={Boolean(password)} />
+      </Field>
+      {operation.errorFeedback}
+      <Button type="submit" loading={operation.busy} disabled={Boolean(reason)} disabledReason={reason}>{reset ? "Save password" : "Create mailbox"}</Button>
+    </form>
+  </Dialog>;
 }

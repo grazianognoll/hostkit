@@ -1,159 +1,94 @@
 "use client";
 
-import { Table } from "../../../components/ui/data";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
+import { Identifier, Query, Rows, Section, useCustomerOperation } from "../../../components/customer-ui";
 import { Button } from "../../../components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../../components/ui/card";
+import { EmptyState } from "../../../components/ui/data";
+import { Dialog, useConfirm } from "../../../components/ui/dialog";
+import { Field } from "../../../components/ui/field";
 import { Input } from "../../../components/ui/input";
-import { Switch } from "../../../components/ui/switch";
+import { PasswordInput } from "../../../components/ui/password-input";
 import { Textarea } from "../../../components/ui/textarea";
-import { TableEmpty, TableLoading } from "../../../components/ui/table-status";
-import { useCsrf } from "../../../hooks/use-csrf";
-import { useJobStatus } from "../../../hooks/use-job-status";
+import { useApi } from "../../../hooks/use-api";
+import { passwordError, sshKeyError } from "../../../lib/customer-validation.mjs";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
+const endpoint = "/api/me/ssh-keys";
 
-export default function AccessSettingsPage() {
-  const csrfToken = useCsrf();
-  const job = useJobStatus();
+export default function AccessPage() {
+  const keysRequest = useApi(endpoint);
+  const securityRequest = useApi("/api/me/security-score");
+  const keys = keysRequest.data?.items || [];
+  const mode = securityRequest.data?.checks?.find((check) => check.name === "sftp_key_only");
   const [password, setPassword] = useState("");
-  const [passwordAuthEnabled, setPasswordAuthEnabled] = useState(true);
-  const [keys, setKeys] = useState([]);
-  const [keysLoading, setKeysLoading] = useState(false);
-  const [newKeyLabel, setNewKeyLabel] = useState("");
-  const [newKeyBody, setNewKeyBody] = useState("");
-  const [status, setStatus] = useState("");
+  const [adding, setAdding] = useState(false);
+  const confirm = useConfirm();
+  const operation = useCustomerOperation(() => { keysRequest.refresh(); securityRequest.refresh(); });
+  const issue = passwordError(password, 12, { trim: true, singleLine: true });
 
-  useEffect(() => { loadKeys(); }, []);
-
-  async function loadKeys() {
-    setKeysLoading(true);
-    try {
-      const response = await fetch(`${API_BASE}/api/me/ssh-keys`, { credentials: "include" });
-      const payload = await response.json();
-      if (!response.ok) {
-        setStatus(`Load keys failed: ${payload.error || "unknown error"}`);
-        return;
-      }
-      setKeys(payload.items || []);
-      setStatus("");
-    } catch (err) {
-      setStatus(`Network error: ${err.message}`);
-    } finally {
-      setKeysLoading(false);
-    }
+  async function changeMode(enabled) {
+    if (!enabled && !await confirm({ title: "Disable password access?", body: "SFTP clients that sign in with a password will lose access. Verify you can connect with an SSH key first.",
+      confirmLabel: "Disable password access", danger: true })) return;
+    await operation.run("/api/me/sftp/password-auth-toggle", { body: { enabled }, message: enabled ? "Password access enabled" : "Password access disabled" });
   }
 
-  async function rotateSFTPPassword() {
-    setStatus("");
-    const response = await fetch(`${API_BASE}/api/me/sftp/password`, {
-      method: "POST", credentials: "include",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-      body: JSON.stringify({ new_password: password })
-    });
-    const payload = await response.json();
-    if (!response.ok) { setStatus(`Rotate password failed: ${payload.error}`); return; }
-    job.trackJob(payload.job_id);
-    setPassword("");
+  async function deleteKey(key) {
+    const label = key.label || key.Label || "this key";
+    if (!await confirm({ title: "Delete SSH key?", body: `Anyone using ${label} will lose access through that key. Removing the last key can re-enable password access.`,
+      confirmLabel: "Delete key", danger: true })) return;
+    await operation.run(`${endpoint}/${key.id || key.ID}`, { method: "DELETE", message: "SSH key deleted" });
   }
 
-  async function togglePasswordAuth() {
-    setStatus("");
-    const response = await fetch(`${API_BASE}/api/me/sftp/password-auth-toggle`, {
-      method: "POST", credentials: "include",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-      body: JSON.stringify({ enabled: passwordAuthEnabled })
-    });
-    const payload = await response.json();
-    if (!response.ok) { setStatus(`Toggle failed: ${payload.error}`); return; }
-    job.trackJob(payload.job_id);
-  }
-
-  async function addKey() {
-    setStatus("");
-    const response = await fetch(`${API_BASE}/api/me/ssh-keys`, {
-      method: "POST", credentials: "include",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-      body: JSON.stringify({ label: newKeyLabel, key_body: newKeyBody })
-    });
-    const payload = await response.json();
-    if (!response.ok) { setStatus(`Add key failed: ${payload.error}`); return; }
-    job.trackJob(payload.job_id);
-    setNewKeyLabel(""); setNewKeyBody("");
-    await loadKeys();
-  }
-
-  async function deleteKey(id) {
-    setStatus("");
-    const response = await fetch(`${API_BASE}/api/me/ssh-keys/${id}`, {
-      method: "DELETE", credentials: "include",
-      headers: { "X-CSRF-Token": csrfToken }
-    });
-    const payload = await response.json();
-    if (!response.ok) { setStatus(`Delete key failed: ${payload.error}`); return; }
-    job.trackJob(payload.job_id);
-    await loadKeys();
-  }
-
-  return (
-    <AppShell title="Access Settings" subtitle="Manage SFTP authentication mode and SSH keys.">
-      <div className="grid-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>SFTP Security</CardTitle>
-            <CardDescription>Rotate password and toggle password auth safely.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <label>
-              New SFTP Password
-              <Input type="password" placeholder="At least 12 characters" value={password} onChange={(e) => setPassword(e.target.value)} />
-            </label>
-            <Button onClick={rotateSFTPPassword}>Rotate Password</Button>
-            <div style={{ marginTop: "1rem", display: "flex", alignItems: "center", gap: "0.6rem" }}>
-              <Switch checked={passwordAuthEnabled} onChange={setPasswordAuthEnabled} />
-              <span>Password Authentication</span>
-            </div>
-            <Button onClick={togglePasswordAuth} variant="secondary" style={{ marginTop: "0.8rem" }}>Save Auth Mode</Button>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>SSH Keys</CardTitle>
-            <CardDescription>Add or remove keys; changes queue sync jobs automatically.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button onClick={loadKeys} variant="secondary">Refresh Keys</Button>
-            <label>Label <Input value={newKeyLabel} onChange={(e) => setNewKeyLabel(e.target.value)} /></label>
-            <label>Public Key <Textarea value={newKeyBody} onChange={(e) => setNewKeyBody(e.target.value)} /></label>
-            <Button onClick={addKey}>Add Key</Button>
-          </CardContent>
-        </Card>
+  return <AppShell title="File access" subtitle="Manage the password and SSH keys used to connect over SFTP.">
+    {operation.feedback}
+    <Section title="SFTP password access">
+      <Query request={securityRequest}>{mode && <p>{mode.pass ? "SSH keys only" : mode.detail === "password auth still enabled" ? "Password access is enabled" : "Password access has not been configured."}</p>}</Query>
+      <div className="ui-actions">
+        <Button variant="secondary" loading={operation.busy} onClick={() => changeMode(true)}>Enable password access</Button>
+        <Button variant="danger" loading={operation.busy} disabled={!keys.length} disabledReason="Add an SSH key before disabling password access."
+          onClick={() => changeMode(false)}>Disable password access</Button>
       </div>
+      <form onSubmit={async (event) => {
+        event.preventDefault();
+        if (!issue && await operation.run("/api/me/sftp/password", { body: { new_password: password }, message: "SFTP password updated" })) setPassword("");
+      }}>
+        <Field label="New SFTP password" required hint="Use at least 12 characters. Setting a new password enables password access." error={password && issue}>
+          <PasswordInput value={password} autoComplete="new-password" onChange={(event) => setPassword(event.target.value)} onGenerate={setPassword} copy={Boolean(password)} />
+        </Field>
+        <Button type="submit" loading={operation.busy} disabled={Boolean(issue)} disabledReason={issue}>Set password</Button>
+      </form>
+    </Section>
+    <Section title="SSH keys" description="Add a public key for each device or person that needs file access.">
+      <Query request={keysRequest}>{keys.length ? <>
+        <div><Button onClick={() => setAdding(true)}>Add SSH key</Button></div>
+        <Rows label="SSH keys" columns={["Label", "Fingerprint", "Actions"]} rows={keys.map((key) => [
+          key.id || key.ID, key.label || key.Label, <Identifier value={key.fingerprint || key.Fingerprint} label="Copy fingerprint" />,
+          <Button variant="danger" size="sm" loading={operation.busy} onClick={() => deleteKey(key)}>Delete key</Button>,
+        ])} />
+      </> : <EmptyState title="No SSH keys yet" text="Add a public key to connect to your files using a key pair."
+        action={<Button onClick={() => setAdding(true)}>Add SSH key</Button>} />}</Query>
+    </Section>
+    {adding && <AddKey onClose={() => setAdding(false)} operation={operation} />}
+  </AppShell>;
+}
 
-      <Card style={{ marginTop: "1rem" }}>
-        <CardHeader><CardTitle>Current Keys</CardTitle></CardHeader>
-        <CardContent>
-          <Table label="SSH keys">
-            <thead><tr><th>ID</th><th>Label</th><th>Fingerprint</th><th /></tr></thead>
-            <tbody>
-              {keysLoading ? <TableLoading cols={4} /> :
-               keys.length === 0 ? <TableEmpty cols={4} message="No SSH keys yet" /> :
-               keys.map((item) => (
-                <tr key={item.id || item.ID}>
-                  <td>{item.id || item.ID}</td>
-                  <td>{item.label || item.Label}</td>
-                  <td>{item.fingerprint || item.Fingerprint}</td>
-                  <td><Button variant="danger" onClick={() => deleteKey(item.id || item.ID)}>Delete</Button></td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-          {status && <p className="status-text" style={{ marginTop: "0.8rem" }}>{status}</p>}
-          {job.jobLabel() && <p className="status-text" style={{ marginTop: "0.5rem" }}>{job.jobLabel()}</p>}
-        </CardContent>
-      </Card>
-    </AppShell>
-  );
+function AddKey({ onClose, operation }) {
+  const [label, setLabel] = useState("");
+  const [key, setKey] = useState("");
+  const issue = sshKeyError(key);
+  return <Dialog open onClose={onClose} title="Add SSH key">
+    <form className="customer-form" onSubmit={async (event) => {
+      event.preventDefault();
+      if (!issue && await operation.run(endpoint, { body: { label, key_body: key }, message: "SSH key added" })) onClose();
+    }}>
+      <Field label="Label" hint="Optional. Give this key a name that identifies its device or owner.">
+        <Input data-initial-focus value={label} onChange={(event) => setLabel(event.target.value)} />
+      </Field>
+      <Field label="Public key" hint="Paste the contents of your .pub file." error={key && issue} required>
+        <Textarea value={key} onChange={(event) => setKey(event.target.value)} />
+      </Field>
+      {operation.errorFeedback}
+      <Button type="submit" loading={operation.busy} disabled={Boolean(issue)} disabledReason={issue}>Add SSH key</Button>
+    </form>
+  </Dialog>;
 }
