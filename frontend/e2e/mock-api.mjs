@@ -18,11 +18,15 @@ export const credentials = {
   admin: { username: accounts.admin.profile.username, password, totp_code: "123456" },
 };
 
-export async function mockApi(page, role) {
+export async function mockApi(page, role, { webmail = true } = {}) {
   const unmocked = [];
   const calls = [];
   const violations = [];
   const data = structuredClone({ ...customer, ...admin });
+  if (!webmail) {
+    for (const domain of data["GET /api/me/mailcow/domains"].domains) delete domain.webmail_url;
+    delete data["GET /api/admin/dashboard"].health.mail.webmail_url;
+  }
   const deletions = [];
   const files = new Map([["index.html", "aGVsbG8K"]]);
   const keys = structuredClone(keyFixture.items);
@@ -222,8 +226,8 @@ export async function mockApi(page, role) {
 export const test = base.extend({
   apiMock: async ({ page }, use) => {
     const mocks = [];
-    await use(async (role) => {
-      const mock = await mockApi(page, role);
+    await use(async (role, options) => {
+      const mock = await mockApi(page, role, options);
       mocks.push(mock);
       return mock;
     });

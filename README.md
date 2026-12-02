@@ -16,7 +16,7 @@ HostKit is a multi-tenant hosting panel with a Go API, a Next.js frontend, and a
 - Site environment secrets, restart and bounded logs in the panel and API, plus verified-zone record editing through the API. [Customer DNS records](docs/DNS-API.md)
 - Credential revocation on password reset, recent sign-in for factor changes, and guarded tenant job webhooks. [Security upgrade](docs/RUNBOOK.md#credential-and-webhook-security-upgrade)
 - Managed MySQL and PostgreSQL databases, users, grants, usage, size limit enforcement, and agent-mediated PostgreSQL quota cleanup. [Databases](docs/DATABASES.md)
-- Mailcow or Docker Mailserver domains, mailboxes, aliases, quotas and DNS publishing with Cloudflare or a manual DNS workflow. [Mail](docs/EMAIL.md)
+- Mailcow or Docker Mailserver domains, mailboxes, aliases, quotas and DNS publishing with Cloudflare or a manual DNS workflow. Optional Roundcube webmail for Docker Mailserver and a link to Mailcow SOGo. [Mail](docs/EMAIL.md)
 - Admin cPanel backup upload, SSH or WHM API pull, resumable draft website import, optional MySQL, mail, and TLS restore, and opt-in Cloudflare DNS cutover. [cPanel migration](docs/MIGRATION-CPANEL.md)
 - Tenant restic snapshots and restores for managed webroots, database dumps and Maildir. [Backup and key escrow](docs/BACKUP.md)
 - Numbered site releases from archives or Git, deploy credentials, push webhooks and rollback. Git fetches require an opted-in systemd agent. [Site deployments](docs/DEPLOYS.md)

@@ -19,7 +19,7 @@
   "GET /api/me/databases/cleanup": {"window":null},
   "GET /api/me/database-users": {"prefix":"t0000000000000001_","mysql_remote_enabled":true,"users":[{"ID":1,"Username":"t0000000000000001_reader","Engine":"mysql","Status":"active"}]},
   "GET /api/me/database-grants": {"grants":[{"ID":1,"DatabaseID":1,"UserID":1,"Privilege":"SELECT","Status":"active"}]},
-  "GET /api/me/mailcow/domains": {"domains":[{"ID":1,"DomainName":"fixture.example.test","DNSProvider":"manual","MailcowActive":true,"MaxMailboxes":10,"QuotaMB":1024}]},
+  "GET /api/me/mailcow/domains": {"domains":[{"ID":1,"DomainName":"fixture.example.test","webmail_url":"https://webmail.example.test","DNSProvider":"manual","MailcowActive":true,"MaxMailboxes":10,"QuotaMB":1024}]},
   "GET /api/me/mailcow/mailboxes": {"mailboxes":[{"ID":1,"MailcowDomainID":1,"LocalPart":"hello","DisplayName":"Support","QuotaMB":256,"Active":true}]},
   "GET /api/me/mailcow/usage": {"bytes":2048},
   "POST /api/me/mailcow/dns": {"records":[{"type":"MX","name":"fixture.example.test","content":"mail.example.test","priority":10,"actual":["mail.example.test"],"status":"ok"}],"publish_errors":[]},

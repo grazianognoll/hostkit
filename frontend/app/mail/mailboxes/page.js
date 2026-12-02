@@ -64,6 +64,7 @@ export default function MailboxesPage() {
               <MailboxUsage id={mailbox.ID} quota={mailbox.QuotaMB} />,
               <><CustomerStatus status={creationStates[mailbox.ID] || (mailbox.Active ? "active" : "inactive")} />{mailbox.CredentialsResetRequired && <p>Password reset required</p>}</>,
               <div className="ui-actions">
+                {domain?.webmail_url && <a href={domain.webmail_url}>Webmail</a>}
                 {mailbox.CredentialsResetRequired && <Button size="sm" variant="secondary" onClick={() => setEditing(mailbox)}>Reset password</Button>}
                 <Button size="sm" variant="danger" loading={operation.busy} onClick={() => remove(mailbox, address)}>Delete</Button>
               </div>];
