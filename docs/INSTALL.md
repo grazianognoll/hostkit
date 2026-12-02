@@ -169,7 +169,7 @@ docker compose build backend agent frontend sftp mysql
 
 The helper also selects loop, mail and public panel overlays as configured. If using public panel TLS, include its overlay when building the frontend so the public API origin is compiled in. For a direct build check from another arm64 Docker host, use `docker buildx build --platform linux/arm64 -f deploy/agent-standalone.Dockerfile .`. For the separate Docker Mailserver project, unset `COMPOSE_FILE` and keep `DOCKER_DEFAULT_PLATFORM=linux/arm64` before following the mail guide.
 
-The audited image manifests include Linux arm64 and amd64 for `postgres:16`, `mysql:8.4`, `traefik:v3.6`, `haproxy:3.2-alpine`, `docker:cli`, `restic/restic:0.20.0`, `golang:1.25` and its Trixie variant, `node:22` and its Bookworm Slim variant, Debian Trixie Slim (including the SFTP digest), and Docker Mailserver 17.0.0. The nginx, PHP and Node images in the shipped tenant templates also publish both architectures. Use native arm64 images for any additional workloads.
+The audited image manifests include Linux arm64 and amd64 for `postgres:16`, `mysql:8.4`, `traefik:v3.6`, `haproxy:3.2-alpine`, `docker:cli`, `restic/restic:0.20.0`, `golang:1.26` and its Trixie variant, `node:22` and its Bookworm Slim variant, Debian Trixie Slim (including the SFTP digest), and Docker Mailserver 17.0.0. The nginx, PHP and Node images in the shipped tenant templates also publish both architectures. Use native arm64 images for any additional workloads.
 
 Loop devices are usually available on 64-bit Raspberry Pi OS. Hard tenant disk limits require `SYS_ADMIN`, `/dev/loop-control`, mapped loop devices and shared mount propagation as described below. After boot, run `make doctor` to check the active quota mode and SFTP health.
 
