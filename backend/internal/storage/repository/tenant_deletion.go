@@ -157,6 +157,7 @@ func (r SQLDeletion) CPanelImports(ctx context.Context, id int64) ([]string, err
 }
 
 var deletionResources = []deletionResource{
+	{"WordPress staging links", "wordpress_staging", "tenant_id=$1", "staging_site_id"},
 	{"cPanel pulls", "cpanel_pulls", "import_id IN (SELECT id FROM cpanel_imports WHERE tenant_id=$1) OR job_id IN (SELECT id FROM jobs WHERE tenant_id=$1)", "job_id"},
 	{"cPanel imports and cutovers", "cpanel_imports", "tenant_id=$1", "id"},
 	{"deployments", "site_deployments", "site_id IN (SELECT id FROM sites WHERE tenant_id=$1)", "job_id"},

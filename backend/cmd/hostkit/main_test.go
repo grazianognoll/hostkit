@@ -260,6 +260,10 @@ func TestWordPressCLICommands(t *testing.T) {
 		{[]string{"wordpress", "update", "7", "--major", "--plugins", "--themes", "--yes"}, "POST", "/api/v1/sites/7/wordpress/update",
 			`{"confirm":true,"core":"major","plugins":true,"themes":true}`, true},
 		{[]string{"wordpress", "resume", "7", "--yes"}, "POST", "/api/v1/sites/7/wordpress-resume", "", true},
+		{[]string{"wordpress", "staging", "create", "7", "stage.example.test", "--basic-auth", "--yes"}, "POST", "/api/v1/sites/7/wordpress/staging", `{"basic_auth":true,"confirm":true,"hostname":"stage.example.test"}`, true},
+		{[]string{"wordpress", "staging", "push", "7", "database", "Live site", "--yes"}, "POST", "/api/v1/sites/7/wordpress/staging/push", `{"confirm":true,"name":"Live site","scope":"database"}`, true},
+		{[]string{"wordpress", "staging", "delete", "7", "--yes"}, "POST", "/api/v1/sites/7/wordpress/staging/delete", `{"confirm":true}`, true},
+		{[]string{"wordpress", "staging", "password", "7", "--yes"}, "POST", "/api/v1/sites/7/wordpress/staging/password", `{"confirm":true}`, false},
 		{[]string{"wordpress", "password", "7", "--yes"}, "POST", "/api/v1/sites/7/wordpress-password", "", false},
 	} {
 		cmd, args, opts, err := parse(tc.args)

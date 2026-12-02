@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"golang.org/x/net/publicsuffix"
 )
@@ -154,16 +155,35 @@ func (s *Server) checkDomain(ctx context.Context, domain repository.Domain) (rep
 	status := domain.VerificationStatus
 	checkOwnership := status == "verified" || ((status == "pending" || status == "failed") && stamp < domain.ClaimExpiresAt)
 	match, pointing := s.domainDNS.check(ctx, domain.Hostname, domain.VerificationToken, checkOwnership)
-	if checkOwnership && !match {
-		apex, err := publicsuffix.EffectiveTLDPlusOne(domain.Hostname)
-		if err == nil && apex != domain.Hostname {
-			apexToken, err := repo.VerifiedApexToken(ctx, domain.SiteID, apex)
-			if err != nil {
-				return domain, err
+	site, err := s.store.Sites().ByID(ctx, domain.SiteID)
+	if err != nil {
+		return domain, err
+	}
+	link, err := s.store.WordPress().Staging(ctx, site.TenantID, site.ID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return domain, err
+	}
+	if link.SiteID == site.ID && link.DomainID == domain.ID {
+		match = false
+		proof, err := jobs.StagingProof(ctx, s.store, link, domain.Hostname)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return domain, err
+		}
+		if checkOwnership && err == nil {
+			if proof.VerificationToken != "" {
+				match, _ = s.domainDNS.check(ctx, proof.Hostname, proof.VerificationToken, true)
 			}
-			if apexToken != "" {
-				match, _ = s.domainDNS.check(ctx, apex, apexToken, true)
+			if !match {
+				match, err = s.checkDomainApex(ctx, proof)
+				if err != nil {
+					return domain, err
+				}
 			}
+		}
+	} else if checkOwnership && !match {
+		match, err = s.checkDomainApex(ctx, domain)
+		if err != nil {
+			return domain, err
 		}
 	}
 	switch {
@@ -198,6 +218,19 @@ func (s *Server) RunDomainChecks(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func (s *Server) checkDomainApex(ctx context.Context, domain repository.Domain) (bool, error) {
+	apex, err := publicsuffix.EffectiveTLDPlusOne(domain.Hostname)
+	if err != nil || apex == domain.Hostname {
+		return false, nil
+	}
+	token, err := s.store.Domains().VerifiedApexToken(ctx, domain.SiteID, apex)
+	if err != nil || token == "" {
+		return false, err
+	}
+	match, _ := s.domainDNS.check(ctx, apex, token, true)
+	return match, nil
 }
 
 func (s *Server) recheckDueDomains(ctx context.Context) {

@@ -43,6 +43,21 @@ func (s *Server) queueWordPressUpdate(w http.ResponseWriter, r *http.Request, si
 		if current.TenantID != site.TenantID || current.Runtime != "php" || current.DeploymentStatus != "active" {
 			return databaseRequestError{"WordPress updates require an active PHP site", 409}
 		}
+		link, err := s.store.WordPress().Staging(ctx, site.TenantID, site.ID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err == nil {
+			job, err := s.store.Jobs().ByID(ctx, link.JobID)
+			if err != nil {
+				return err
+			}
+			if job.Status == repository.JobPending || job.Status == repository.JobRunning ||
+				jobs.StagingPushUnfinished(link) ||
+				link.SiteID == site.ID && (!link.Ready || link.Operation == "delete") {
+				return databaseRequestError{"A staging operation or rollback is in progress", 409}
+			}
+		}
 		item, err := s.store.WordPress().BySite(ctx, site.TenantID, site.ID)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && item.Status != "installed" {
 			return databaseRequestError{"WordPress must be installed before updating", 409}

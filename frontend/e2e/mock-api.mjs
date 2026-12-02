@@ -40,6 +40,9 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
   let wordpressPolls = 0;
   let wordpressUpdatePolls = 0;
   let wordpressPasswordClaimed = false;
+  let staging;
+  let stagingPolls = 0;
+  let stagingPasswordClaimed = false;
   const files = new Map([["index.html", "aGVsbG8K"]]);
   const keys = structuredClone(keyFixture.items);
   const origin = `http://127.0.0.1:${Number(process.env.HOSTKIT_E2E_PORT ?? 3111)}`;
@@ -90,7 +93,7 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
       "GET /api/admin/tenants/1/billing/outbox",
     ].includes(key);
     const keyRequest = /^\/api\/(?:me|admin)\/api-keys(?:\/\d+|\/revoke-all)?$/.test(url.pathname);
-    const wordpressRequest = /^\/api\/me\/sites\/1\/wordpress(?:-password|-versions|\/update)?$/.test(url.pathname);
+    const wordpressRequest = /^\/api\/me\/sites\/1\/wordpress(?:-password|-versions|\/update|\/staging(?:\/(?:push|delete|password|resume))?)?$/.test(url.pathname);
     const phpMutation = key === "PATCH /api/me/sites/1/php";
     const envMutation = method !== "GET" && /^\/api\/me\/sites\/1\/env(?:\/[A-Z0-9_]+)?$/.test(url.pathname);
     const tenantDeletionRequest = url.pathname === "/api/admin/tenants/1/deletion";
@@ -184,6 +187,34 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
       return send(mutation[0], safe(job));
     }
     if (wordpressRequest) {
+      if (url.pathname.includes("/wordpress/staging")) {
+        if (method === "GET") {
+          if (staging?.job_status === "running" && ++stagingPolls > 1) {
+            staging = staging.operation === "delete" ? undefined : {
+              ...staging, phase: staging.operation === "create" ? 7 : 4, ready: true, job_status: "succeeded",
+            };
+          }
+          return send(200, staging ?? { ready: false });
+        }
+        const input = request.postDataJSON();
+        call.body = input;
+        if (!input.confirm) return send(400, { error: "Confirmation required" });
+        if (url.pathname.endsWith("/password")) {
+          if (stagingPasswordClaimed) return send(404, { error: "Staging clone or password is unavailable" });
+          stagingPasswordClaimed = true;
+          return send(200, { username: "staging", password: "fixture-staging-password" });
+        }
+        const suffix = url.pathname.split("/").at(-1);
+        const operation = suffix === "staging" ? "create" : suffix;
+        const job_id = operation === "create" ? 21 : operation === "push" ? 22 : 23;
+        stagingPolls = 0;
+        staging = { ...staging, job_id, operation, phase: 1, job_status: "running",
+          live_site_id: 1, staging_site_id: 3 };
+        if (operation === "create") {
+          Object.assign(staging, { hostname: input.hostname, basic_auth: input.basic_auth, ready: false });
+        }
+        return send(202, { job_id, job_status: "pending" });
+      }
       if (key === "GET /api/me/sites/1/wordpress") {
         if (!wordpress) return send(200, { status: "not_installed" });
         if (++wordpressPolls > 1) {

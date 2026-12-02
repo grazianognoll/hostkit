@@ -51,7 +51,7 @@
 - An automated database rename or swap after a staged restore, and a general managed database credential-rotation workflow.
 - Automatic recovery of quota-blocked databases and remaining unmanaged drift, managed multi-node failover, and shared rate-limit or WebAuthn challenge state. Agent registration and assignment exist.
 - Customer self-service deletion.
-- Tenant team roles, searchable archival access logs, and WordPress staging clone and push to live. [WordPress installation, update checks, and managed updates with automatic rollback](docs/WORDPRESS.md) are available.
+- Tenant team roles and searchable archival access logs. [WordPress installation, managed updates, and staging with automatic push rollback](docs/WORDPRESS.md) are available.
 - Streamed file transfers, recursive file operations, ZIP creation and ZIP or tar.gz extraction. [File manager](docs/FILES.md)
 
 - Git deployments in container host mode, internet-enabled package builds, remote artifact URLs, and raw masked build process logs. The systemd Git path, repository-bound credentials, push webhooks, and panel deployment controls are implemented. Production Git and webhook acceptance still requires a quota-enabled Linux test host. [Deployment limits](docs/DEPLOYS.md)

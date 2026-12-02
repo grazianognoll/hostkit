@@ -55,7 +55,7 @@ func TestMCPRegistryCoverage(t *testing.T) {
 		if covered[op] == (catalog.Excluded[op] != "") {
 			t.Errorf("%s needs exactly one tool or exclusion", op)
 		}
-		if !covered[op] && route.scope != keyIdentityScope && route.scope != adminIdentityScope && !route.artifact && route.path != "/admin/tenants/deletion" && route.path != wordpressPasswordPath {
+		if !covered[op] && route.scope != keyIdentityScope && route.scope != adminIdentityScope && !route.artifact && route.path != "/admin/tenants/deletion" && !wordpressPasswordRoute(route.path) {
 			t.Errorf("unexpected exclusion for %s", op)
 		}
 	}
@@ -104,6 +104,8 @@ func TestMCPHTTP(t *testing.T) {
 		{"cross-tenant read", readKey, "", POST, mcpCall("get_site", fmt.Sprintf(`{"id":"%d"}`, f.foreignSite)), 200, "not_found", "foreign"},
 		{"WordPress update confirmation", writeKey, "", POST, mcpCall("update_wordpress", fmt.Sprintf(`{"id":"%d","core":"minor"}`, owned.ID)), 200, "confirmation_required", ""},
 		{"WordPress update scope", writeKey, "", POST, mcpCall("update_wordpress", fmt.Sprintf(`{"id":"%d","core":"minor","confirm":true,"wait_seconds":0}`, f.foreignSite)), 200, "not_found", "invalid_arguments"},
+		{"WordPress staging push confirmation", writeKey, "", POST, mcpCall("push_wordpress_staging", fmt.Sprintf(`{"id":"%d","name":"mcp-owned","scope":"both"}`, owned.ID)), 200, "confirmation_required", ""},
+		{"WordPress staging delete scope", writeKey, "", POST, mcpCall("delete_wordpress_staging", fmt.Sprintf(`{"id":"%d","confirm":true,"wait_seconds":0}`, f.foreignSite)), 200, "not_found", ""},
 		{"cross-tenant delete", writeKey, "", POST, mcpCall("delete_site", fmt.Sprintf(`{"id":"%d","confirm":true,"wait_seconds":0}`, f.foreignSite)), 200, "not_found", "foreign"},
 		{"scope call enforcement", writeKey, "", POST, mcpCall("list_sites", `{}`), 200, "scope_forbidden", "mcp-owned"},
 		{"create site", writeKey, "", POST, mcpCall("create_site", `{"name":"mcp-created","runtime":"static"}`), 200, "mcp-created", "isError\":true"},

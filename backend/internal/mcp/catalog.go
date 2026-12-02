@@ -73,6 +73,11 @@ type Catalog struct {
 }
 
 var toolNames = map[string]string{
+	"get_sites_id_wordpress_staging":                 "get_wordpress_staging",
+	"post_sites_id_wordpress_staging":                "create_wordpress_staging",
+	"post_sites_id_wordpress_staging_push":           "push_wordpress_staging",
+	"post_sites_id_wordpress_staging_delete":         "delete_wordpress_staging",
+	"post_sites_id_wordpress_staging_resume":         "resume_wordpress_staging",
 	"get_billing_invoices":                           "list_invoices",
 	"get_admin_billing_coupons":                      "list_coupons",
 	"post_admin_billing_coupons":                     "create_coupon",

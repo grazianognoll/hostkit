@@ -67,6 +67,11 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 					return repository.Tenant{}, "", fmt.Errorf("site does not belong to job tenant")
 				}
 				activeSite = site.DeploymentStatus == "active"
+				if payload.Action == "site_delete" && job.Type != WordPressStagingAction {
+					if _, err := w.store.WordPress().Staging(ctx, tenant.ID, site.ID); !errors.Is(err, sql.ErrNoRows) {
+						return repository.Tenant{}, "", errors.New("remove the WordPress staging link before deleting this site")
+					}
+				}
 			}
 			// Only the site ID is accepted from the job. Every tenant, runtime,
 			// route and resource setting below comes from the database.
@@ -139,6 +144,14 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 							return repository.Tenant{}, "", err
 						}
 					}
+					link, err := w.store.WordPress().Staging(ctx, tenant.ID, site.ID)
+					if err != nil && !errors.Is(err, sql.ErrNoRows) {
+						return repository.Tenant{}, "", err
+					}
+					if link.SiteID == site.ID {
+						deployment.Staging = true
+						deployment.StagingAuthHash = link.AuthHash
+					}
 					for _, domain := range domains {
 						if domain.SiteID != site.ID {
 							return repository.Tenant{}, "", fmt.Errorf("domain does not belong to site")
@@ -150,6 +163,16 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 							deployment.WithdrawRoutes = true
 						}
 						if domain.Active && domain.Verified && domain.VerificationStatus == "verified" {
+							if deployment.Staging {
+								_, proofErr := StagingProof(ctx, w.store, link, domain.Hostname)
+								if proofErr != nil && !errors.Is(proofErr, sql.ErrNoRows) {
+									return repository.Tenant{}, "", proofErr
+								}
+								if !link.Ready || link.Operation == "delete" || domain.ID != link.DomainID || proofErr != nil {
+									deployment.WithdrawRoutes = true
+									continue
+								}
+							}
 							deployment.Domains = append(deployment.Domains, domain.Hostname)
 							deployment.Routing[domain.Hostname] = domain.Settings
 						}
@@ -397,6 +420,8 @@ func (w *Worker) scopeMySQLJob(ctx context.Context, tenant repository.Tenant, pa
 }
 
 type siteDeployment struct {
+	Staging             bool                                `json:"staging,omitempty"`
+	StagingAuthHash     string                              `json:"staging_auth_hash,omitempty"`
 	WordPress           bool                                `json:"wordpress,omitempty"`
 	PHPSettings         map[string]string                   `json:"php_settings,omitempty"`
 	ID                  int64                               `json:"id"`

@@ -156,6 +156,10 @@ func NewRegistry() Registry {
 		ActionMailcowEditMailbox:    scopeMail,
 		ActionMailcowDeleteMailbox:  scopeMail,
 		ActionMailcowSyncAliases:    scopeMail,
+
+		ActionWordPressStagingTransfer: scopeFilesystem,
+		ActionWordPressStagingHealth:   scopeFilesystem,
+		ActionWordPressStagingDelete:   scopeFilesystem,
 	}}
 }
 

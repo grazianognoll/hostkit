@@ -139,7 +139,7 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 					return "", nil
 				case ActionSiteStatus:
 					return "[]", nil
-				case ActionUpdateDomainRouting, ActionSiteStop, ActionSiteDelete:
+				case ActionUpdateDomainRouting, ActionSiteStop, ActionSiteDelete, ActionWordPressStagingDelete:
 					return "no site on this host", nil
 				}
 			}
@@ -177,6 +177,9 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		}
 		if action == ActionSiteFiles {
 			return scoped.siteFiles(ctx, tenant, payload)
+		}
+		if IsWordPressStagingAction(action) {
+			return scoped.stagingWordPress(ctx, action, payload)
 		}
 		if action == ActionWordPressInstall || action == ActionWordPressPreflight || action == ActionWordPressCoreVersion || IsWordPressUpdateAction(action) {
 			return scoped.installWordPress(ctx, action, payload)

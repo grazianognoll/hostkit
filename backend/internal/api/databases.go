@@ -93,6 +93,15 @@ func (s *Server) handleDatabaseResource(w http.ResponseWriter, r *http.Request, 
 	var job repository.Job
 	var item any
 	err = s.store.WithDatabaseTransaction(ctx, tenant.ID, func(ctx context.Context) error {
+		if r.Method == http.MethodDelete {
+			used, err := s.store.WordPress().StagingUsesDatabase(ctx, tenant.ID, kind, id)
+			if err != nil {
+				return err
+			}
+			if used {
+				return databaseRequestError{"Remove the WordPress staging link before deleting its database resources", 409}
+			}
+		}
 		target := jobs.DatabaseTarget{Kind: kind, ID: id}
 		var action string
 		var err error

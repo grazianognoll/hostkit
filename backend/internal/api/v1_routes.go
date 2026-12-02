@@ -7,6 +7,12 @@ import (
 )
 
 const v1Base = "/api/v1"
+const wordpressStagingPasswordPath = "/sites/{id}/wordpress/staging/password"
+
+func wordpressPasswordRoute(path string) bool {
+	return path == wordpressPasswordPath || path == wordpressStagingPasswordPath
+}
+
 const wordpressPasswordPath = "/sites/{id}/wordpress-password"
 
 // Request fields use a compact name:type vocabulary shared by the adapter and
@@ -90,6 +96,12 @@ func (s *Server) v1Routes() []v1Route {
 		{method: POST, path: "/sites/{id}/wordpress", scope: sites, object: "wordpress", description: "Install WordPress on an active PHP site with a verified domain. Explicitly opt in to replacing a non-empty webroot.", legacyPath: "/api/me/sites/{id}/wordpress", handler: s.handleMeSiteSubpath, async: true, mcpDestructive: true, fields: "!title:string !admin_user:string !admin_email:string locale:string confirm_overwrite:boolean"},
 		{method: POST, path: "/sites/{id}/wordpress/update", scope: sites, object: "wordpress", description: "Snapshot and update managed WordPress, then automatically restore the snapshot if the update or health check fails.", legacyPath: "/api/me/sites/{id}/wordpress/update", handler: s.handleMeSiteSubpath, async: true, mcpDestructive: true, fields: "!core:string plugins:boolean themes:boolean !confirm:boolean"},
 		{method: POST, path: "/sites/{id}/wordpress-resume", scope: sites, object: "wordpress", description: "Resume a WordPress installation or an incomplete update rollback after fixing a host problem.", legacyPath: "/api/me/sites/{id}/wordpress-resume", handler: s.handleMeSiteSubpath, async: true, mcpDestructive: true},
+		{method: GET, path: "/sites/{id}/wordpress/staging", scope: read, object: "wordpress_staging", description: "Read the staging link and its current job checkpoint.", legacyPath: "/api/me/sites/{id}/wordpress/staging", handler: s.handleMeSiteSubpath},
+		{method: POST, path: "/sites/{id}/wordpress/staging", scope: sites, object: "wordpress_staging", description: "Clone managed WordPress to a subdomain of a verified tenant domain.", legacyPath: "/api/me/sites/{id}/wordpress/staging", handler: s.handleMeSiteSubpath, async: true, mcpDestructive: true, fields: "!hostname:string basic_auth:boolean !confirm:boolean"},
+		{method: POST, path: "/sites/{id}/wordpress/staging/push", scope: sites, object: "wordpress_staging", description: "Snapshot live and push files, database or both from staging, with automatic restore on failure.", legacyPath: "/api/me/sites/{id}/wordpress/staging/push", handler: s.handleMeSiteSubpath, async: true, mcpDestructive: true, fields: "!scope:string !name:string !confirm:boolean"},
+		{method: POST, path: "/sites/{id}/wordpress/staging/delete", scope: sites, object: "wordpress_staging", description: "Delete the staging clone and its managed database.", legacyPath: "/api/me/sites/{id}/wordpress/staging/delete", handler: s.handleMeSiteSubpath, async: true, mcpDestructive: true, fields: "!confirm:boolean"},
+		{method: POST, path: "/sites/{id}/wordpress/staging/resume", scope: sites, object: "wordpress_staging", description: "Resume a staging operation from its last checkpoint.", legacyPath: "/api/me/sites/{id}/wordpress/staging/resume", handler: s.handleMeSiteSubpath, async: true, mcpDestructive: true, fields: "!confirm:boolean"},
+		{method: POST, path: wordpressStagingPasswordPath, scope: sites, object: "wordpress_staging_password", description: "Consume the optional staging HTTP basic authentication password once.", legacyPath: "/api/me/sites/{id}/wordpress/staging/password", handler: s.handleMeSiteSubpath, fields: "!confirm:boolean"},
 		{method: POST, path: wordpressPasswordPath, scope: sites, object: "wordpress_password", description: "Consume the generated WordPress administrator password once after installation.", legacyPath: "/api/me/sites/{id}/wordpress-password", handler: s.handleMeSiteSubpath},
 		{method: GET, path: "/sites/{id}/php", scope: read, object: "site_php", description: "Read saved PHP version and per-site overrides.", legacyPath: "/api/me/sites/{id}/php", handler: s.handleMeSiteSubpath},
 		{method: PATCH, path: "/sites/{id}/php", scope: sites, object: "site_php", description: "Update PHP version and overrides. A null setting restores its default. Returns an apply job.", legacyPath: "/api/me/sites/{id}/php", handler: s.handleMeSiteSubpath, async: true, fields: "runtime_version:string settings:php_settings"},

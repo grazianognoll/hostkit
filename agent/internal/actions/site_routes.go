@@ -199,3 +199,27 @@ func nginxSiteRedirects(hosts []string, settings map[string]domainRouting) (stri
 func nodeRedirectPortLabel(service string) string {
 	return "traefik.http.services." + service + "-redirects.loadbalancer.server.port"
 }
+
+var stagingBcrypt = regexp.MustCompile(`^\$2[aby]\$1[0-2]\$[./A-Za-z0-9]{53}$`)
+
+func applyStagingRoutes(labels map[string]string, router, hash string) error {
+	if hash != "" && !stagingBcrypt.MatchString(hash) {
+		return errors.New("invalid staging authentication hash")
+	}
+	name := router + "-staging"
+	labels["traefik.http.middlewares."+name+".headers.customresponseheaders.X-Robots-Tag"] = "noindex"
+	for key, value := range labels {
+		if !strings.HasPrefix(key, "traefik.http.routers."+router+"-") || !strings.HasSuffix(key, ".middlewares") {
+			continue
+		}
+		middleware := name + "," + value
+		if hash != "" && labels[strings.TrimSuffix(key, "middlewares")+"entrypoints"] == "websecure" {
+			auth := name + "-auth"
+			labels["traefik.http.middlewares."+auth+".basicauth.users"] = "staging:" + strings.ReplaceAll(hash, "$", "$$")
+			labels["traefik.http.middlewares."+auth+".basicauth.removeheader"] = "true"
+			middleware = name + "," + auth + "," + value
+		}
+		labels[key] = middleware
+	}
+	return nil
+}

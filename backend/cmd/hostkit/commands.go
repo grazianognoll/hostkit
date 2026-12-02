@@ -18,6 +18,12 @@ type command struct {
 }
 
 var commands = []command{
+	{"wordpress staging create", "POST", "/sites/{1}/wordpress/staging", "hostname", "basic-auth wait", true},
+	{"wordpress staging push", "POST", "/sites/{1}/wordpress/staging/push", "scope name", "wait", true},
+	{"wordpress staging delete", "POST", "/sites/{1}/wordpress/staging/delete", "", "wait", true},
+	{"wordpress staging resume", "POST", "/sites/{1}/wordpress/staging/resume", "", "wait", true},
+	{"wordpress staging status", "GET", "/sites/{1}/wordpress/staging", "", "", false},
+	{"wordpress staging password", "POST", "/sites/{1}/wordpress/staging/password", "", "", true},
 	{"billing invoices", "GET", "/billing/invoices", "", "offset", false},
 	{"admin coupons list", "GET", "/admin/billing/coupons", "", "starting-after", false},
 	{"admin coupons create", "POST", "/admin/billing/coupons", "duration", "name percent-off amount-off currency months max-redemptions expires-at plan-ids", false},
@@ -70,7 +76,7 @@ var commands = []command{
 	{"completion", "", "", "bash|zsh", "", false},
 }
 
-var switches = []string{"admin", "json", "yes", "wait", "f", "public", "create", "key-stdin", "purge-backups", "command-stdin", "tenant-wide", "confirm-overwrite", "major", "plugins", "themes"}
+var switches = []string{"basic-auth", "admin", "json", "yes", "wait", "f", "public", "create", "key-stdin", "purge-backups", "command-stdin", "tenant-wide", "confirm-overwrite", "major", "plugins", "themes"}
 var fileRoute = regexp.MustCompile(`^/api/v1/sites/[1-9][0-9]{0,18}/files$`)
 var resourceID = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
@@ -167,7 +173,7 @@ func genericOperation(args []string) (operation, error) {
 	op.path = path
 	endpoint, _, _ := strings.Cut(path, "?")
 	op.idempotent = op.destructive && !fileRoute.MatchString(endpoint) &&
-		!strings.HasSuffix(endpoint, "/wordpress-password") &&
+		!strings.HasSuffix(endpoint, "/wordpress-password") && !strings.HasSuffix(endpoint, "/wordpress/staging/password") &&
 		!(op.method == "PUT" && strings.HasSuffix(endpoint, "/deploy-webhook"))
 	return op, nil
 }
@@ -217,6 +223,11 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		}
 	}
 	switch c.name {
+	case "wordpress staging create":
+		values["basic_auth"] = options["basic-auth"] != ""
+		values["confirm"] = true
+	case "wordpress staging push", "wordpress staging delete", "wordpress staging resume", "wordpress staging password":
+		values["confirm"] = true
 	case "wordpress update":
 		core := "minor"
 		if options["major"] != "" {
@@ -427,7 +438,7 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		op.path += "?" + query.Encode()
 	}
 	op.path = "/api/v1" + op.path
-	op.idempotent = op.method != "GET" && c.name != "tenants delete" && c.name != "wordpress password"
+	op.idempotent = op.method != "GET" && c.name != "tenants delete" && c.name != "wordpress password" && c.name != "wordpress staging password"
 	if len(values) > 0 {
 		op.body, _ = json.Marshal(values)
 	}

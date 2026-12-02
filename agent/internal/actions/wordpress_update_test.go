@@ -60,11 +60,12 @@ func TestWordPressSnapshotAndRestore(t *testing.T) {
 	defer root.Close()
 	req := wordpressInstallInput{
 		siteCommandInput: siteCommandInput{AccountInput: AccountInput{Tenant: isolationTenant, UID: int64(os.Getuid())}, SiteID: 7},
+		IncludeUploads:   true,
 		JobID:            3, DBName: isolationTenant + "_blog", DBUser: isolationTenant + "_user",
 	}
 	public := sitePublicPath(req.SiteID)
 	parent := filepath.Join(filepath.Dir(public), ".wordpress-snapshots")
-	for _, name := range []string{".hostkit", public, filepath.Join(parent, "1"), filepath.Join(parent, "2")} {
+	for _, name := range []string{".hostkit", public, filepath.Join(parent, "1"), filepath.Join(parent, "2"), wordpressUploadsPath(req.SiteID)} {
 		if err := root.MkdirAll(name, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -76,6 +77,10 @@ func TestWordPressSnapshotAndRestore(t *testing.T) {
 		if err := atomicWrite(root, filepath.Join(public, name), data, 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	media := filepath.Join(wordpressUploadsPath(req.SiteID), "image.png")
+	if err := atomicWrite(root, media, []byte("original media"), 0600); err != nil {
+		t.Fatal(err)
 	}
 	manifest, _, err := renderSite(isolationTenant, siteDeployment{ID: 7, Runtime: "php", Version: "8.4", WordPress: true}, "20000", 1, 128, 64)
 	if err != nil {
@@ -163,6 +168,9 @@ func TestWordPressSnapshotAndRestore(t *testing.T) {
 	if err := atomicWrite(root, filepath.Join(public, "new.php"), []byte("new"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := atomicWrite(root, media, []byte("pushed media"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		if err := e.restoreWordPress(t.Context(), req, home, public, snapshot); err != nil {
 			t.Fatal(err)
@@ -175,6 +183,10 @@ func TestWordPressSnapshotAndRestore(t *testing.T) {
 	if _, err := root.Stat(filepath.Join(public, "new.php")); !os.IsNotExist(err) {
 		t.Fatal("rollback retained a file added by the update")
 	}
+	if mediaBytes, err := root.ReadFile(media); err != nil || string(mediaBytes) != "original media" {
+		t.Fatalf("rollback did not restore uploads: %q %v", mediaBytes, err)
+	}
+
 }
 
 func TestWordPressUpdateRunnerUsesWritableTenantBindAndInternalNetwork(t *testing.T) {

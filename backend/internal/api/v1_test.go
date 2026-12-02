@@ -141,6 +141,12 @@ func TestV1RouteScopeAndTenantMatrix(t *testing.T) {
 		return path
 	}
 	bodies := map[string]string{
+		"POST /sites/{id}/wordpress/staging":        `{"hostname":"stage.example.test","confirm":true}`,
+		"POST /sites/{id}/wordpress/staging/push":   `{"scope":"both","name":"owned","confirm":true}`,
+		"POST /sites/{id}/wordpress/staging/delete": `{"confirm":true}`,
+		"POST /sites/{id}/wordpress/staging/resume": `{"confirm":true}`,
+		"POST " + wordpressStagingPasswordPath:      `{"confirm":true}`,
+
 		"POST /sites/{id}/wordpress/update": `{"core":"minor","confirm":true}`,
 		"POST /sites/{id}/wordpress":        `{"title":"Example site","admin_user":"operator","admin_email":"operator@example.com"}`,
 

@@ -27,6 +27,13 @@ type WordPressInstall struct {
 }
 
 type WordPressRepository interface {
+	StagingUsesDatabase(context.Context, int64, string, int64) (bool, error)
+	PublishStaging(context.Context, WordPressInstall, int) error
+	Staging(context.Context, int64, int64) (WordPressStaging, error)
+	CreateStaging(context.Context, WordPressStaging) error
+	QueueStaging(context.Context, WordPressStaging, int64, string) error
+	CheckpointStaging(context.Context, WordPressStaging, int, bool, string) error
+	ConsumeStagingResult(context.Context, int64, int64) (string, error)
 	Create(context.Context, WordPressInstall) error
 	BySite(context.Context, int64, int64) (WordPressInstall, error)
 	Advance(context.Context, WordPressInstall, int, string) error

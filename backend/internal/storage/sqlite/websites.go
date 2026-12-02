@@ -11,7 +11,7 @@ import (
 )
 
 func (r *domainRepository) SetVerified(ctx context.Context, id int64, verified bool) error {
-	return domainClaimError(r.db.QueryRowContext(ctx, `UPDATE domains SET verified=CASE WHEN ? THEN TRUE ELSE verified END, verification_status=CASE WHEN ? THEN 'verified' WHEN verified THEN 'revoking' ELSE 'failed' END, checked_at=0, proof_checked_at=0, proof_missing_since=0, routing_revision=routing_revision+1, updated_at=CURRENT_TIMESTAMP WHERE id=? AND active RETURNING id`, verified, verified, id).Scan(&id))
+	return domainClaimError(repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `UPDATE domains SET verified=CASE WHEN ? THEN TRUE ELSE verified END, verification_status=CASE WHEN ? THEN 'verified' WHEN verified THEN 'revoking' ELSE 'failed' END, checked_at=0, proof_checked_at=0, proof_missing_since=0, routing_revision=routing_revision+1, updated_at=CURRENT_TIMESTAMP WHERE id=? AND active RETURNING id`, verified, verified, id).Scan(&id))
 }
 func (r *domainRepository) ClaimCheck(ctx context.Context, id, now, cutoff, expires int64, token string) error {
 	return r.db.QueryRowContext(ctx, `UPDATE domains SET checked_at=?, claim_expires_at=CASE WHEN claim_expires_at=0 THEN ? ELSE claim_expires_at END, verification_token=CASE WHEN verification_token='' THEN ? ELSE verification_token END WHERE id=? AND active AND checked_at<=? RETURNING id`, now, expires, token, id, cutoff).Scan(&id)

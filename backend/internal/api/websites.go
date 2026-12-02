@@ -80,7 +80,7 @@ func (s *Server) handleMeSiteSubpath(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if len(parts) == 2 || isWordPressUpdatePath(r, parts) || r.Method == http.MethodDelete {
+	if len(parts) == 2 || isWordPressUpdatePath(r, parts) || wordpressStagingOperation(r, parts) != "" || r.Method == http.MethodDelete {
 		s.handleSiteOperation(w, r, parts)
 		return
 	}
@@ -303,7 +303,7 @@ func isWordPressUpdatePath(r *http.Request, parts []string) bool {
 }
 
 func (s *Server) handleSiteOperation(w http.ResponseWriter, r *http.Request, parts []string) {
-	if len(parts) > 2 && !isWordPressUpdatePath(r, parts) {
+	if len(parts) > 2 && !isWordPressUpdatePath(r, parts) && wordpressStagingOperation(r, parts) == "" {
 		http.NotFound(w, r)
 		return
 	}
@@ -320,6 +320,10 @@ func (s *Server) handleSiteOperation(w http.ResponseWriter, r *http.Request, par
 		return
 	}
 
+	if operation := wordpressStagingOperation(r, parts); operation != "" {
+		s.siteWordPressStaging(w, r, site, operation)
+		return
+	}
 	if isWordPressUpdatePath(r, parts) {
 		s.queueWordPressUpdate(w, r, site)
 		return
@@ -366,6 +370,12 @@ func (s *Server) handleSiteOperation(w http.ResponseWriter, r *http.Request, par
 	if action == "" {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
+	}
+	if action == "site_delete" {
+		if _, err := s.store.WordPress().Staging(ctx, site.TenantID, site.ID); !errors.Is(err, sql.ErrNoRows) {
+			writeJSON(w, 409, map[string]string{"error": "Remove the staging link from the live WordPress tab first"})
+			return
+		}
 	}
 	if action == "site_restart" && site.DeploymentStatus != "active" {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "restart requires an active site"})
@@ -450,4 +460,25 @@ func (s *Server) checkSiteRuntimeBudget(ctx context.Context, tenantID int64, sit
 		return withQuota(http.StatusForbidden, "configured sites exceed the tenant runtime budget", int64(limits.SiteServiceCapacity()), int64(repository.SiteServiceCount(sites)))
 	}
 	return nil
+}
+
+func wordpressStagingOperation(r *http.Request, parts []string) string {
+	if len(parts) < 3 || parts[1] != "wordpress" || parts[2] != "staging" {
+		return ""
+	}
+	if len(parts) == 3 {
+		switch r.Method {
+		case http.MethodGet:
+			return "status"
+		case http.MethodPost:
+			return "create"
+		}
+	}
+	if len(parts) == 4 && r.Method == http.MethodPost {
+		switch parts[3] {
+		case "push", "delete", "resume", "password":
+			return parts[3]
+		}
+	}
+	return ""
 }
