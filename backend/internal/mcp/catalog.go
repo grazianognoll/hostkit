@@ -73,6 +73,17 @@ type Catalog struct {
 }
 
 var toolNames = map[string]string{
+	"get_billing_invoices":                           "list_invoices",
+	"get_admin_billing_coupons":                      "list_coupons",
+	"post_admin_billing_coupons":                     "create_coupon",
+	"post_admin_billing_coupons_archive":             "archive_coupon",
+	"get_admin_billing_promotion_codes":              "list_promotion_codes",
+	"post_admin_billing_promotion_codes":             "create_promotion_code",
+	"post_admin_billing_promotion_codes_archive":     "archive_promotion_code",
+	"get_admin_billing_invoices":                     "list_admin_invoices",
+	"get_admin_tenants_tenant_billing_invoices":      "list_tenant_invoices",
+	"post_admin_tenants_tenant_billing_apply_coupon": "apply_subscription_coupon",
+
 	"get_notifications_preferences":        "get_notification_preferences",
 	"patch_notifications_preferences":      "update_notification_preferences",
 	"get_sites":                            "list_sites",
@@ -271,6 +282,13 @@ func (s *schema) valid(value any) bool {
 	case "boolean":
 		_, ok := value.(bool)
 		return ok
+	case "number":
+		number, ok := value.(json.Number)
+		if !ok {
+			return false
+		}
+		_, err := number.Float64()
+		return err == nil
 	case "integer":
 		number, ok := value.(json.Number)
 		if !ok {

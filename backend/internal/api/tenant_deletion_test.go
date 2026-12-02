@@ -56,6 +56,16 @@ func testTenantDeletion(t *testing.T, pg bool) {
 		return j
 	}
 	ownedCron, foreignCron := createCron(id), createCron(otherID)
+	for invoice, tenantID := range map[string]int64{"in_owned": id, "in_foreign": otherID} {
+		customer := "cus_" + invoice
+		billing := f.store.Billing()
+		if err := billing.SaveStripeState(ctx, repository.StripeState{TenantID: tenantID, Provider: "stripe", CustomerID: customer}); err != nil {
+			t.Fatal(err)
+		}
+		if err := billing.SaveStripeInvoice(ctx, customer, 1, repository.StripeInvoice{ID: invoice, TenantID: tenantID, HostedURL: "https://invoice.example.test/private"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	notifications := f.store.Notifications()
 	off := false
 	for _, user := range []repository.User{f.user, f.other} {
@@ -110,12 +120,12 @@ func testTenantDeletion(t *testing.T, pg bool) {
 	if preview.Code != 200 || !strings.Contains(preview.Body.String(), `"owned"`) || strings.Contains(preview.Body.String(), `"foreign"`) {
 		t.Fatalf("preview: %d %s", preview.Code, preview.Body.String())
 	}
-	for _, expected := range []string{`"cron jobs"`, `"notification preferences"`, `"pending notifications"`, `"second-owned-pending"`} {
+	for _, expected := range []string{`"cron jobs"`, `"notification preferences"`, `"pending notifications"`, `"second-owned-pending"`, `"cached Stripe invoices"`, `"in_owned"`} {
 		if !strings.Contains(preview.Body.String(), expected) {
 			t.Fatalf("preview omitted %s: %s", expected, preview.Body.String())
 		}
 	}
-	for _, private := range []string{"third-foreign-pending", "private@example.test", "private-content"} {
+	for _, private := range []string{"third-foreign-pending", "private@example.test", "private-content", "in_foreign", "invoice.example.test"} {
 		if strings.Contains(preview.Body.String(), private) {
 			t.Fatalf("preview exposed %s", private)
 		}
@@ -264,6 +274,13 @@ func testTenantDeletion(t *testing.T, pg bool) {
 
 	if got, err := f.store.Tenants().ByID(ctx, id); err != nil || got.Status != "deleted" {
 		t.Fatalf("tombstone: %+v %v", got, err)
+	}
+	var ownedInvoices, foreignInvoices int
+	if err := f.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM stripe_invoices WHERE tenant_id=$1", id).Scan(&ownedInvoices); err != nil || ownedInvoices != 0 {
+		t.Fatalf("owned invoice cache: %d rows, %v", ownedInvoices, err)
+	}
+	if err := f.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM stripe_invoices WHERE tenant_id=$1", otherID).Scan(&foreignInvoices); err != nil || foreignInvoices != 1 {
+		t.Fatalf("foreign invoice cache: %d rows, %v", foreignInvoices, err)
 	}
 	if _, err := f.store.Sites().ByID(ctx, site.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("owned site survived: %v", err)

@@ -20,6 +20,7 @@ The panel provides self-service tools for clients and management/provisioning to
 - Administrator customer deletion with typed confirmation, tenant-scoped cleanup including cron and notification data, backup retention, and audit-preserving tombstones
 - Admin-managed plans and tenant overrides, daily usage snapshots and signed billing events
 - Optional Stripe Checkout and Customer Portal with subscription plan assignment and billing-specific suspension
+- Tenant-scoped Stripe invoice history and admin resync, Stripe Tax or manual rates, and audited Stripe coupon and promotion-code administration. [Stripe billing](docs/BILLING.md)
 - Self-hosted email forwarding management
 - Audit logs with 30-day retention
 - Job-based execution for infrastructure mutations

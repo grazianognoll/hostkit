@@ -73,7 +73,7 @@ func (s *Server) registerMCP(mux *routeMux, document []byte) {
 		}}
 		token, _ := ctx.Value(mcpCredentialKey{}).(string)
 		server.HTTP(w, r.WithContext(ctx), token)
-	}, func(r *http.Request) string { return keyIdentityScope })
+	}, func(r *http.Request) string { return mcpIdentityScope })
 }
 
 func (s *Server) withMCP(next http.Handler) http.Handler {

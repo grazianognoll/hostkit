@@ -19,9 +19,10 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	flags.SetOutput(io.Discard)
 	origin := flags.String("api-url", os.Getenv("HOSTKIT_API_URL"), "Panel origin")
 	env := flags.String("api-key-env", "HOSTKIT_API_KEY", "Environment variable holding the API key")
+	admin := flags.Bool("admin", false, "Use an administrator API key")
 	file := flags.String("api-key-file", "", "0600 file holding the API key")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
-		fmt.Fprintln(stderr, "Usage: hostkit-mcp --api-url URL [--api-key-env NAME | --api-key-file FILE]. API keys must never be passed as arguments.")
+		fmt.Fprintln(stderr, "Usage: hostkit-mcp --api-url URL [--admin] [--api-key-env NAME | --api-key-file FILE]. API keys must never be passed as arguments.")
 		if err == flag.ErrHelp {
 			return 0
 		}
@@ -57,8 +58,12 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	account := "/api/v1/account"
+	if *admin {
+		account = "/api/v1/admin/account"
+	}
 	server := mcp.Server{Catalog: catalog, Send: client.Do, Scopes: func(ctx context.Context) ([]string, error) {
-		resp, err := client.Do(ctx, http.MethodGet, "/api/v1/account", nil, "", false)
+		resp, err := client.Do(ctx, http.MethodGet, account, nil, "", false)
 		if err != nil {
 			return nil, err
 		}

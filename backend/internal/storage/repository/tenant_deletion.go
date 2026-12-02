@@ -183,6 +183,7 @@ var deletionResources = []deletionResource{
 	{"SSH keys", "ssh_keys", "tenant_id=$1", "label"},
 	{"SFTP settings", "sftp_settings", "tenant_id=$1", "id"},
 	{"webhooks", "webhooks", "tenant_id=$1", "id"},
+	{"cached Stripe invoices", "stripe_invoices", "tenant_id=$1", "id"},
 	{"billing subscription link", "tenant_billing", "tenant_id=$1 AND subscription_id<>''", "provider"},
 	{"plan overrides", "tenant_plans", "tenant_id=$1", "plan_id"},
 	{"feature overrides", "feature_toggles", "tenant_id=$1", "feature_name"},

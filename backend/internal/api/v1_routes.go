@@ -21,6 +21,8 @@ type v1Route struct {
 	artifact, mcpDestructive    bool
 	// Bind the {id} path variable to a legacy query or request body field.
 	queryID, bodyID string
+	billingQuery    string
+	stripeRequired  bool
 }
 
 func (s *Server) v1Routes() []v1Route {
@@ -30,7 +32,7 @@ func (s *Server) v1Routes() []v1Route {
 	const siteFields = "runtime:string runtime_version:string"
 	return []v1Route{
 		{method: GET, path: "/{$}", scope: read, object: "api", description: "Discover the API contract and account routes.", handler: s.v1Index},
-		{method: GET, path: "/account", scope: keyIdentityScope, object: "account", description: "Read the authenticated tenant account and plan limits.", handler: s.v1Account},
+		{method: GET, path: "/account", scope: keyIdentityScope, object: "account", description: "Read key metadata and, for customer keys with read scope, tenant account and plan limits.", handler: s.v1Account},
 		{method: GET, path: "/admin/tenants/{id}/deletion", scope: apikeys.AdminWrite, object: "tenant_deletion", description: "Preview customer deletion or read its checkpoints.", handler: s.handleTenantDeletion},
 		{method: POST, path: "/admin/tenants/{id}/deletion", scope: apikeys.AdminWrite, object: "tenant_deletion", description: "Queue or resume customer deletion. Review the preview and supply the exact customer name.", handler: s.handleTenantDeletion, fields: "!name:string !confirm:boolean backups:string", mcpDestructive: true},
 		{method: POST, path: "/admin/tenants/deletion", scope: apikeys.AdminWrite, object: "tenant_deletion", description: "Queue customer deletion by exact name. Use the ID-based operation to pin an existing customer or retry an operation.", handler: s.handleTenantDeletion, fields: "!name:string !confirm:boolean backups:string"},
@@ -38,6 +40,17 @@ func (s *Server) v1Routes() []v1Route {
 		{method: PATCH, path: "/notifications/preferences", scope: apikeys.NotificationsWrite, object: "notification_preferences", description: "Update your own quota and certificate email preferences.", handler: s.handleNotificationPreferences, fields: "quota:boolean certificate:boolean"},
 		{method: GET, path: "/usage", scope: read, object: "usage", description: "Read usage, effective limits and remaining capacity.", handler: s.v1Usage},
 		{method: GET, path: "/billing", scope: apikeys.BillingRead, object: "billing", description: "Read subscription and plan information.", legacyPath: "/api/me/billing", handler: s.handleClientBilling},
+		{method: GET, path: "/billing/invoices", scope: apikeys.BillingRead, object: "invoice_page", description: "List this tenant's Stripe invoices, newest first.", stripeRequired: true, handler: s.handleStripeInvoices, billingQuery: "offset"},
+		{method: GET, path: "/admin/account", scope: adminIdentityScope, object: "account", description: "Read the administrator API credential metadata.", handler: s.v1Account},
+		{method: GET, path: "/admin/billing/coupons", scope: apikeys.AdminRead, object: "coupon_page", description: "List Stripe coupons.", stripeRequired: true, handler: s.handleStripeOffers, billingQuery: "starting_after"},
+		{method: POST, path: "/admin/billing/coupons", scope: apikeys.AdminWrite, object: "coupon", description: "Create a Stripe coupon.", stripeRequired: true, handler: s.handleStripeOffers, fields: couponFields, mcpDestructive: true},
+		{method: POST, path: "/admin/billing/coupons/archive", scope: apikeys.AdminWrite, object: "coupon", description: "Archive a Stripe coupon and prevent new redemptions.", stripeRequired: true, handler: s.handleStripeOffers, fields: "!id:string", destructive: true},
+		{method: GET, path: "/admin/billing/promotion-codes", scope: apikeys.AdminRead, object: "promotion_code_page", description: "List Stripe promotion codes.", stripeRequired: true, handler: s.handleStripeOffers, billingQuery: "starting_after"},
+		{method: POST, path: "/admin/billing/promotion-codes", scope: apikeys.AdminWrite, object: "promotion_code", description: "Create a Stripe promotion code.", stripeRequired: true, handler: s.handleStripeOffers, fields: promotionFields, mcpDestructive: true},
+		{method: POST, path: "/admin/billing/promotion-codes/archive", scope: apikeys.AdminWrite, object: "promotion_code", description: "Deactivate a Stripe promotion code.", stripeRequired: true, handler: s.handleStripeOffers, fields: "!id:string", destructive: true},
+		{method: GET, path: "/admin/billing/invoices", scope: apikeys.AdminRead, object: "invoice_page", description: "List invoices for all current Stripe customers.", stripeRequired: true, handler: s.handleStripeInvoices, billingQuery: "offset"},
+		{method: GET, path: "/admin/tenants/{tenant}/billing/invoices", scope: apikeys.AdminRead, object: "invoice_page", description: "List a tenant's Stripe invoices.", stripeRequired: true, handler: s.handleStripeInvoices, billingQuery: "offset"},
+		{method: POST, path: "/admin/tenants/{tenant}/billing/apply-coupon", scope: apikeys.AdminWrite, object: "subscription", description: "Apply a coupon to the tenant's current Stripe subscription.", stripeRequired: true, handler: s.handleStripeOffers, fields: "!coupon_id:string", destructive: true},
 		{method: GET, path: "/cron", scope: read, object: "cron_job", description: "List this tenant's scheduled jobs.", handler: s.handleCron, list: "items"},
 		{method: POST, path: "/cron", scope: sites, object: "cron_job", description: "Create a cron job for an owned site or the tenant's sole active runtime.", handler: s.handleCron, fields: "!schedule:string !command:secret " + cronFields},
 		{method: GET, path: "/cron/{id}", scope: sites, object: "cron_job", description: "Read cron settings and the last run output.", handler: s.handleCron},

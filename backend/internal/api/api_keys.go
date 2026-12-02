@@ -157,7 +157,7 @@ func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 		if !admin {
 			tenantRateKey = fmt.Sprintf("tenant:%d", *key.TenantID)
 			tenant, err := s.store.Tenants().ByID(ctx, *key.TenantID)
-			if err != nil || tenant.Status == "suspended" || repository.TenantDeleting(tenant.Status) {
+			if err != nil || repository.TenantDeleting(tenant.Status) || (tenant.Status == "suspended" && !s.allowSuspendedBilling(r, tenant)) {
 				keyError(out, 403, "tenant_unavailable", "account unavailable")
 				return
 			}
@@ -187,13 +187,13 @@ func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 		if policy != nil {
 			scope = policy(r)
 		}
-		adminDiscovery := admin && scope == keyIdentityScope && slices.Contains(key.Scopes, apikeys.AdminWrite) &&
-			(r.URL.Path == "/mcp" || r.URL.Path == "/api/v1/account")
-		if !adminDiscovery && (scope == "" || admin != strings.HasPrefix(scope, "admin:")) {
+		// Both key classes can discover their own credential metadata.
+		adminDiscovery := admin && scope == keyIdentityScope && r.URL.Path == "/api/v1/account"
+		if scope == "" || (!adminDiscovery && scope != mcpIdentityScope && admin != strings.HasPrefix(scope, "admin:")) {
 			keyError(out, 403, "key_not_permitted", "API keys cannot access this operation")
 			return
 		}
-		if scope != keyIdentityScope && (!slices.Contains(key.Scopes, scope) || !s.keyScopeEntitled(ctx, user, scope)) {
+		if scope != keyIdentityScope && scope != adminIdentityScope && scope != mcpIdentityScope && (!slices.Contains(key.Scopes, scope) || !s.keyScopeEntitled(ctx, user, scope)) {
 			if isV1(r) {
 				code := "scope_forbidden"
 				if slices.Contains(key.Scopes, scope) {
