@@ -4,6 +4,7 @@ import { useId, useMemo, useState } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { CustomerStatus, Identifier, Query, Rows, Section, Updated, useCustomerOperation } from "../../../components/customer-ui";
 import { SiteDeployments } from "../../../components/site-deployments";
+import { SiteFiles } from "../../../components/site-files";
 import { SiteEnvironment, SiteLogs, SitePHP } from "../../../components/site-operations";
 import { Button } from "../../../components/ui/button";
 import { Disclosure, EmptyState, KeyValue } from "../../../components/ui/data";
@@ -188,6 +189,7 @@ function SiteDetails({ site, refresh, edit, lastFailure }) {
           <div className="ui-actions"><Button variant="secondary" onClick={edit}>Edit runtime</Button>
             <Button variant="danger" loading={operation.busy} onClick={() => change("delete")}>Delete site</Button></div>
         </div> },
+        { label: "Files", content: tab === "Files" && <SiteFiles base={base} /> },
         { label: "Environment", content: <SiteEnvironment base={base} active={tab === "Environment"} /> },
         { label: "Deployments", content: tab === "Deployments" && <SiteDeployments base={base} /> },
         { label: "Logs", content: <SiteLogs base={base} active={tab === "Logs"} /> },

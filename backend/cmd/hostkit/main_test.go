@@ -120,6 +120,23 @@ func TestCLIFlagsAndOperations(t *testing.T) {
 	}
 }
 
+func TestCLIMailDomainsDisplaysWebmail(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/mail-domains" || r.URL.Query().Get("limit") != "5" {
+			t.Errorf("unexpected mail domain request: %s %s", r.Method, r.URL)
+		}
+		io.WriteString(w, `{"data":[{"id":"1","domain_name":"customer.example.test","webmail_url":"https://mail.example.test/SOGo"}]}`)
+	}))
+	defer server.Close()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOSTKIT_API_URL", server.URL)
+	t.Setenv("HOSTKIT_API_KEY", canaryKey)
+	code, out, stderr := runTestCLI(t, "", "mail", "domains", "--limit", "5")
+	if code != 0 || !strings.Contains(out, "https://mail.example.test/SOGo") {
+		t.Fatalf("mail domains exited %d, stdout %q, stderr %q", code, out, stderr)
+	}
+}
+
 func TestCLIHTTPExitCodesAndIdempotency(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -173,6 +190,33 @@ func TestPrivateFileRejectsSymlinks(t *testing.T) {
 	}
 	if _, err := panelclient.ReadSecret(path + ".link"); err == nil {
 		t.Fatal("symlink was accepted")
+	}
+}
+
+func TestTenantDeleteRequiresExactNameOption(t *testing.T) {
+	for _, tc := range []struct {
+		args       []string
+		path, body string
+	}{
+		{[]string{"--confirm", "Example Studio"}, "/api/v1/admin/tenants/deletion", `{"confirm":true,"name":"Example Studio"}`},
+		{[]string{"123", "--confirm", "Example Studio", "--purge-backups"}, "/api/v1/admin/tenants/123/deletion", `{"backups":"purge","confirm":true,"name":"Example Studio"}`},
+		{[]string{"123"}, "", ""},
+		{[]string{"../123", "--confirm", "Example Studio"}, "", ""},
+	} {
+		cmd, args, options, err := parse(append([]string{"tenants", "delete"}, tc.args...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		op, err := cmd.operation(args, options, nil)
+		if tc.path == "" {
+			if err == nil {
+				t.Fatalf("accepted %v", tc.args)
+			}
+			continue
+		}
+		if err != nil || op.method != "POST" || op.path != tc.path || string(op.body) != tc.body {
+			t.Fatalf("%v produced %s %s %s: %v", tc.args, op.method, op.path, op.body, err)
+		}
 	}
 }
 

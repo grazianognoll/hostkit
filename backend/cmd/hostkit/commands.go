@@ -20,6 +20,8 @@ type command struct {
 var commands = []command{
 	{"login", "", "", "", "api-url key-stdin", false},
 	{"whoami", "", "", "", "", false},
+	{"tenants preview", "GET", "/admin/tenants/{1}/deletion", "", "", false},
+	{"tenants delete", "POST", "/admin/tenants/{1}/deletion", "", "confirm purge-backups", false},
 	{"notifications get", "GET", "/notifications/preferences", "", "", false},
 	{"notifications set", "PATCH", "/notifications/preferences", "", "quota certificate", false},
 	{"cron list", "GET", "/cron", "", "limit cursor", false},
@@ -44,6 +46,7 @@ var commands = []command{
 	{"db list", "GET", "/databases", "", "limit cursor", false},
 	{"db user", "POST", "/database-users", "name", "engine wait", false},
 	{"db grant", "POST", "/database-grants", "database_id user_id", "privilege wait", false},
+	{"mail domains", "GET", "/mail-domains", "", "limit cursor", false},
 	{"mail domain", "POST", "/mail-domains", "domain_name", "wait", false},
 	{"mail mailbox", "POST", "/mailboxes", "mailcow_domain_id local_part", "wait", false},
 	{"mail alias", "POST", "/mail/aliases", "source destination", "wait", false},
@@ -57,7 +60,8 @@ var commands = []command{
 	{"completion", "", "", "bash|zsh", "", false},
 }
 
-var switches = []string{"json", "yes", "wait", "f", "public", "create", "key-stdin", "command-stdin", "tenant-wide"}
+var switches = []string{"json", "yes", "wait", "f", "public", "create", "key-stdin", "purge-backups", "command-stdin", "tenant-wide"}
+var fileRoute = regexp.MustCompile(`^/api/v1/sites/[1-9][0-9]{0,18}/files$`)
 var resourceID = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
 var gitCommit = regexp.MustCompile(`^[a-fA-F0-9]{40}$`)
@@ -151,7 +155,9 @@ func genericOperation(args []string) (operation, error) {
 		path = "/api/v1" + path
 	}
 	op.path = path
-	op.idempotent = op.destructive && !(op.method == "PUT" && strings.HasSuffix(strings.Split(path, "?")[0], "/deploy-webhook"))
+	endpoint, _, _ := strings.Cut(path, "?")
+	op.idempotent = op.destructive && !fileRoute.MatchString(endpoint) &&
+		!(op.method == "PUT" && strings.HasSuffix(endpoint, "/deploy-webhook"))
 	return op, nil
 }
 
@@ -160,6 +166,9 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		return genericOperation(args)
 	}
 	op := operation{method: c.method, path: c.path, destructive: c.destructive, wait: options["wait"] != "" || c.name == "jobs wait"}
+	if c.name == "tenants delete" && len(args) == 0 {
+		op.path = "/admin/tenants/deletion"
+	}
 	values := map[string]any{}
 	numPath := 0
 	for index, pattern := range []*regexp.Regexp{resourceID, envName} {
@@ -197,6 +206,14 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		}
 	}
 	switch c.name {
+	case "tenants delete":
+		if options["confirm"] == "" {
+			return op, errors.New("provide the exact customer name with --confirm NAME")
+		}
+		values["name"], values["confirm"] = options["confirm"], true
+		if options["purge-backups"] != "" {
+			values["backups"] = "purge"
+		}
 	case "cron create", "cron update":
 		if c.name == "cron create" || options["command-stdin"] != "" {
 			text, err := readInput(false)
@@ -354,7 +371,7 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		op.path += "?" + query.Encode()
 	}
 	op.path = "/api/v1" + op.path
-	op.idempotent = op.method != "GET"
+	op.idempotent = op.method != "GET" && c.name != "tenants delete"
 	if len(values) > 0 {
 		op.body, _ = json.Marshal(values)
 	}

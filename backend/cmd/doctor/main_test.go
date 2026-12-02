@@ -1,6 +1,13 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"crypto/x509"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
 
 func TestEndpointValidation(t *testing.T) {
 	for _, tc := range []struct {
@@ -43,5 +50,25 @@ func TestReadOnlySQLite(t *testing.T) {
 	got, err := readOnlySQLite("file:panel.db?mode=rwc&cache=private")
 	if err != nil || got != "file:panel.db?cache=private&mode=ro" {
 		t.Fatalf("read-only DSN %q: %v", got, err)
+	}
+}
+
+func TestVerifyWebmailTLS(t *testing.T) {
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	defer server.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	name := server.Certificate().DNSNames[0]
+	address := server.Listener.Addr().String()
+	if err := verifyWebmailTLS(ctx, name, address, roots); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyWebmailTLS(ctx, "wrong.example.test", address, roots); err == nil {
+		t.Fatal("accepted a certificate for a different hostname")
+	}
+	if err := verifyWebmailTLS(ctx, name, address, x509.NewCertPool()); err == nil {
+		t.Fatal("accepted an untrusted certificate")
 	}
 }

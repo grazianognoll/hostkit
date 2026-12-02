@@ -43,6 +43,8 @@ func v1FieldSchema(kind string) v1Schema {
 	case "git_source":
 		return v1Schema{"type": "object", "required": []string{"type", "url", "ref"}, "additionalProperties": false,
 			"properties": v1Schema{"type": v1Schema{"type": "string", "enum": []string{"git"}}, "url": v1StringSchema(), "ref": v1StringSchema(), "subdir": v1StringSchema()}}
+	case "uri":
+		return v1Schema{"type": "string", "format": "uri"}
 	case "secret":
 		return v1Schema{"type": "string", "format": "password", "writeOnly": true}
 	case "objects":
@@ -124,6 +126,16 @@ func v1Operation(route v1Route) v1Schema {
 		properties["summary"] = v1StringSchema()
 		properties["failure"] = v1Schema{"type": "object", "properties": v1Schema{"code": v1StringSchema(), "message": v1StringSchema(), "hint": v1StringSchema()}}
 	}
+	if route.object == "tenant_deletion" {
+		properties["name"] = v1StringSchema()
+		properties["status"] = v1Schema{"type": "string", "enum": []string{"provisioning", "active", "suspended", "deleting", "deletion_failed", "deleted"}}
+		properties["inventory"] = v1Schema{"type": "object", "additionalProperties": v1FieldSchema("strings")}
+		properties["deletion"] = v1Schema{"type": "object", "properties": v1Schema{
+			"job_id": v1FieldSchema("integer"), "name": v1StringSchema(), "completed": v1FieldSchema("strings"),
+			"backups": v1Schema{"type": "string", "enum": []string{"keep", "purge"}}, "failed_step": v1StringSchema(),
+			"reserved_until": v1FieldSchema("integer"), "backups_expire_at": v1FieldSchema("integer"), "backups_purged_at": v1FieldSchema("integer"),
+		}}
+	}
 	if route.dryRun {
 		properties["dry_run"] = v1FieldSchema("boolean")
 		properties["valid"] = v1FieldSchema("boolean")
@@ -141,6 +153,15 @@ func v1Operation(route v1Route) v1Schema {
 			properties[name] = v1FieldSchema(kind)
 		}
 	}
+	if route.path == siteFilesPath {
+		properties["entries"] = v1Schema{"type": "array", "items": v1Schema{
+			"type": "object", "required": []string{"name", "directory", "size"}, "properties": v1Schema{
+				"name": v1StringSchema(), "directory": v1FieldSchema("boolean"), "size": v1FieldSchema("integer"),
+			},
+		}}
+		properties["truncated"] = v1FieldSchema("boolean")
+		properties["data"] = v1Schema{"type": "string", "contentEncoding": "base64"}
+	}
 	envelope := v1Schema{"type": "object", "required": required, "properties": envelopeProps}
 	responses := v1Schema{"200": v1JSONResponse("Successful request.", envelope), "default": v1JSONResponse("Error with a stable machine code.", v1Ref("ErrorEnvelope"))}
 	slug := strings.NewReplacer("/", "_", "-", "_", "{", "", "}", "").Replace(strings.Trim(route.path, "/"))
@@ -151,7 +172,7 @@ func v1Operation(route v1Route) v1Schema {
 		"x-destructive": route.destructive, "parameters": params, "responses": responses,
 		"x-error-codes": []string{"invalid_request", "unauthenticated", "key_expired", "key_revoked", "scope_forbidden", "ip_not_allowed", "not_found", "rate_limited", "feature_not_enabled", "tenant_suspended", "unavailable", "internal_error"}}
 	if route.scope == keyIdentityScope {
-		operation["x-customer-key-only"] = true
+		operation["x-key-metadata"] = true
 		delete(operation, "x-required-scope")
 		operation["x-mcp-excluded"] = "Key metadata is consumed automatically during tool discovery."
 		properties["key"] = v1Schema{"type": "object", "required": []string{"prefix", "scopes", "expires_at"}, "properties": v1Schema{
@@ -159,8 +180,14 @@ func v1Operation(route v1Route) v1Schema {
 		}}
 	}
 	operation["x-async"] = route.async
+	if route.object == "tenant_deletion" && route.method == POST {
+		operation["x-destructive"] = true
+	}
 	if route.mcpDestructive {
 		operation["x-mcp-destructive"] = true
+	}
+	if route.path == "/admin/tenants/deletion" {
+		operation["x-mcp-excluded"] = "Use the ID-based tool after reviewing the targeted customer."
 	}
 	if route.artifact {
 		operation["x-mcp-excluded"] = "Binary streaming upload is available through the CLI and API."
@@ -180,10 +207,12 @@ func v1Operation(route v1Route) v1Schema {
 	}
 	if route.method == PUT && route.path == "/sites/{id}/deploy-webhook" {
 		properties["secret"] = v1StringSchema()
-	} else {
+	} else if route.object != "tenant_deletion" && route.path != siteFilesPath {
 		params = append(params, v1Param("Idempotency-Key", "header", false, v1Schema{"type": "string", "pattern": v1IdempotencyKey.String()}, "Replay an identical mutation for 24 hours."))
 	}
-	if route.object != "cron_job" {
+	if route.object == "tenant_deletion" {
+		responses["202"] = v1JSONResponse("Deletion queued.", envelope)
+	} else if route.object != "cron_job" {
 		params = append(params, v1Param("wait", "query", false, v1StringSchema(), "Wait for a queued job with a positive Go duration up to 60s."))
 	}
 	if route.dryRun {
@@ -199,6 +228,11 @@ func v1Operation(route v1Route) v1Schema {
 		}
 		schema := v1FieldSchema(kind)
 		switch name {
+		case "confirm":
+			schema["const"] = true
+		case "backups":
+			schema["enum"] = []string{"keep", "purge"}
+			schema["default"] = "keep"
 		case "engine":
 			schema["enum"] = []string{"mysql", "postgres"}
 		case "runtime":
@@ -206,7 +240,11 @@ func v1Operation(route v1Route) v1Schema {
 		case "privilege":
 			schema["enum"] = []string{"ALL", "SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "DROP", "ALTER"}
 		case "mode":
-			schema["enum"] = []string{"export", "replace", "import"}
+			if route.path == siteFilesPath {
+				schema["enum"] = []string{"0600", "0640", "0644", "0700", "0750", "0755"}
+			} else {
+				schema["enum"] = []string{"export", "replace", "import"}
+			}
 		case "target":
 			schema["enum"] = []string{"local", "s3"}
 		case "kind":
@@ -218,7 +256,11 @@ func v1Operation(route v1Route) v1Schema {
 		case "snapshot":
 			schema["pattern"] = v1SnapshotID.String()
 		case "operation":
-			schema["enum"] = []string{"list", "drop", "truncate", "vacuum"}
+			if route.path == siteFilesPath {
+				schema["enum"] = []string{"list", "read", "download", "edit", "upload", "create", "mkdir", "move", "copy", "chmod", "delete"}
+			} else {
+				schema["enum"] = []string{"list", "drop", "truncate", "vacuum"}
+			}
 		case "canonical":
 			schema["enum"] = []string{"", "apex", "www"}
 		case "type":
@@ -300,7 +342,7 @@ var v1ResourceFields = map[string]string{
 	"database_user":            "username:string engine:string status:string remote_cidrs:string",
 	"database_grant":           "database_id:id user_id:id privilege:string status:string",
 	"cleanup_window":           "remaining_opens:integer",
-	"mail_domain":              "domain_name:string mailcow_active:boolean max_mailboxes:integer quota_mb:integer",
+	"mail_domain":              "domain_name:string mailcow_active:boolean max_mailboxes:integer quota_mb:integer webmail_url:uri",
 	"mailbox":                  "mailcow_domain_id:id local_part:string display_name:string quota_mb:integer active:boolean",
 	"mailbox_usage":            "bytes:integer",
 	"forwarding_rule":          "source:string destination:string enabled:boolean",
@@ -387,6 +429,7 @@ func v1LLMs(w http.ResponseWriter, r *http.Request) {
 Use the panel HTTPS origin with /api/v1/. Read [OpenAPI](/api/v1/openapi.json).
 Send Authorization: Bearer hk_live_… using a customer API key. Omit cookies.
 MCP clients can connect to /mcp with the same customer credential.
+Administrators with admin:write can preview, queue and retry deletion at /api/v1/admin/tenants/{id}/deletion or via MCP. POST requires JSON confirm: true and the exact customer name.
 IDs are JSON strings. Timestamps use RFC 3339. Read data and request_id.
 Lists accept limit (50 by default, up to 200) and the previous next_cursor.
 Read [error codes](/api/v1/errors). Follow the error hint and Retry-After when present.

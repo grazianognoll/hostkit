@@ -8,6 +8,7 @@ import (
 
 // Store groups repository interfaces so implementations can be swapped.
 type Store interface {
+	Deletions() DeletionRepository
 	Notifications() NotificationRepository
 	Cron() CronRepository
 	APIIdempotency() APIIdempotencyRepository
@@ -141,6 +142,7 @@ type JobRepository interface {
 	Create(context.Context, Job) (Job, error)
 	ByID(context.Context, int64) (Job, error)
 	ClaimNextPending(context.Context) (Job, error)
+	ClaimTenantDeletion(context.Context) (Job, error)
 	ClaimBackup(context.Context) (Job, error)
 	ClaimCPanelImport(context.Context) (Job, error)
 	ClaimCPanelPull(context.Context) (Job, error)

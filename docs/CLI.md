@@ -30,7 +30,7 @@ Use numeric resource IDs from the API. `deploy SITE` deploys existing site conte
 | Sites | `sites list`, `sites create NAME`, `sites show SITE`, `sites delete SITE --yes` |
 | Environment | `env list SITE`, `env set SITE NAME`, `env unset SITE NAME --yes` |
 | Databases | `db list`, `db create NAME --engine mysql`, `db user NAME --engine mysql`, `db grant DATABASE USER --privilege SELECT` |
-| Mail | `mail domain HOSTNAME`, `mail mailbox DOMAIN LOCAL_PART`, `mail alias SOURCE DESTINATION` |
+| Mail | `mail domains` (includes webmail URL when configured), `mail domain HOSTNAME`, `mail mailbox DOMAIN LOCAL_PART`, `mail alias SOURCE DESTINATION` |
 | Domains | `domains add SITE HOSTNAME`, `domains verify DOMAIN` |
 | Backups | `backups run`, `backups list`, `backups list --target local`, `backups restore KIND RESOURCE TARGET SNAPSHOT MODE --yes` |
 | Cron | `cron list`, `cron show ID`, `cron create SCHEDULE`, `cron update ID`, `cron run ID`, `cron delete ID --yes` |
@@ -70,6 +70,20 @@ Omit `--site` on create for a tenant-wide job, or pass `--tenant-wide` on update
 | 6 | The job was still running when the wait ended |
 
 Use `hostkit --help` for flags. Enable completion with `source <(hostkit completion bash)` in Bash or `source <(hostkit completion zsh)` in Zsh. [Customer API](API-V1.md)
+
+### Customer deletion
+
+Use an administrator key with `admin:write`. Run `hostkit tenants preview TENANT_ID` to review the inventory or check progress. Run `hostkit tenants delete TENANT_ID --confirm NAME` with the exact customer name. The ID is optional when selecting by exact name. Use the ID to pin a previously reviewed customer on retry. Backups are kept for the retention window by default. Add `--purge-backups` to forget and prune them during deletion. Retry with the same name and backup choice after resolving a failed step. [Customer deletion](TENANT-DELETION.md)
+
+## Site files
+
+Use the generic API command with a key that has `sites:write`. This example lists the release 0 webroot for site 42.
+
+```sh
+hostkit api POST /sites/42/files --data '{"operation":"list","path":"."}' --yes
+```
+
+Supply bodies with file content through `--data -` or `--data @path` to keep them out of command arguments. The generic CLI limits file and stdin JSON to 1 MiB. [File operations and limits](FILES.md)
 
 ## Notification preferences
 

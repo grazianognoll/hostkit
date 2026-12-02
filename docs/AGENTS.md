@@ -13,6 +13,8 @@ In HostKit, open **Settings → API keys** and create a customer key for one int
 | Manage mail domains, mailboxes or aliases | `mail:write`, plus `read` for inventory and jobs |
 | Run backups or restore reviewed snapshots | `backups:write`, plus `read` to inspect snapshots and jobs |
 
+Use `sites:write` for the `post_sites_id_files` tool. The key grants access to the release 0 webroots of all sites in its tenant. Keep file contents out of tool logs and use `confirm: true` only after reviewing deletions. [File manager](FILES.md)
+
 Deploy credential configuration requires `sites:write`. Some operations also require an enabled plan feature. Every key with a write scope can access all tenant resources covered by that scope. Give agents separate keys and start with the scopes needed for the first workflow. [API key scopes and restrictions](API-KEYS.md)
 
 ## Claude Code
@@ -106,6 +108,10 @@ Use `get_site_php` to read saved PHP settings and `set_site_php` to change `runt
 Serve `/mcp` on the same HTTPS origin and API upstream as `/api/*`. HostKit's Go API serves this endpoint. Both production Traefik overlays and the Next proxy include the route. Configure `WEBAUTHN_ORIGIN` to match the public panel origin exactly, and keep `TRUSTED_PROXY_CIDRS` restricted to the proxies that set the client IP. The panel rejects a different browser Origin and requires a customer bearer key on every request. Allow roughly 90 seconds for a tool call that waits for a job.
 
 The stdlib implementation uses JSON-RPC 2.0 with MCP initialize negotiation through revision `2025-11-25`. The HTTP transport is stateless and returns JSON. The server accepts one request per HTTP POST or stdio line with a 1 MiB request cap. Use a client that supports JSON responses and static bearer headers. [MCP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+
+## Administrator customer deletion
+
+An administrator key with `admin:write` can call `get_admin_tenants_id_deletion` to preview and track a customer deletion. `post_admin_tenants_id_deletion` requires the numeric tenant ID as a string, JSON `confirm: true`, and the customer's exact `name`. Review the backup choice with the operator. `keep` is the default. Retry with the same backup choice after correcting the failed step. [Customer deletion](TENANT-DELETION.md)
 
 ## Customer notification preferences
 

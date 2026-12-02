@@ -193,7 +193,15 @@ func (s *Server) serveV1(w http.ResponseWriter, r *http.Request, route v1Route) 
 		return
 	}
 	p := principalFromContext(r.Context())
-	tenantID := *p.User.TenantID
+	if route.object == "tenant_deletion" {
+		route.handler(w, r)
+		return
+	}
+	// Administrator account discovery returns key metadata only.
+	var tenantID int64
+	if p.User.TenantID != nil {
+		tenantID = *p.User.TenantID
+	}
 	legacy := r.Clone(r.Context())
 	page, ok := s.v1ParsePage(w, r, route, tenantID)
 	if !ok {
@@ -214,13 +222,21 @@ func (s *Server) serveV1(w http.ResponseWriter, r *http.Request, route v1Route) 
 
 	var body []byte
 	if r.Method != GET {
-		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, s.cfg.MaxBodyBytes))
+		limit := s.cfg.MaxBodyBytes
+		if route.path == siteFilesPath {
+			limit = siteFilesBodyBytes
+		}
+		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		if err != nil {
 			writeV1Error(w, 400, "invalid_request", nil)
 			return
 		}
 	}
 
+	if route.path == siteFilesPath && r.Header.Get("Idempotency-Key") != "" {
+		writeV1Error(w, 400, "invalid_request", map[string]any{"param": "Idempotency-Key"})
+		return
+	}
 	complete, ok := s.v1Reserve(w, r, tenantID, p.APIKey.ID, body)
 	if !ok {
 		return

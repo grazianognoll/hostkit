@@ -55,8 +55,19 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 
 	ctx = context.WithValue(ctx, dmsTenantKey{}, tenant)
 
+	if action == ActionTenantDeletionSuspend {
+		var req suspensionInput
+		if json.Unmarshal(payload, &req) != nil || req.Tenant != tenant {
+			return "", ErrScope
+		}
+		if _, err := req.uid(); err != nil || req.JobID <= 0 || req.Suspended == nil || !*req.Suspended {
+			return "", fmt.Errorf("invalid deletion suspension request")
+		}
+		defer e.cronRuns.suspend(tenant)()
+	}
+
 	lock := &e.operations[crc32.ChecksumIEEE([]byte(tenant))%uint32(len(e.operations))]
-	if action == ActionCronRun || action == ActionSiteStatus || action == ActionSiteLogs || action == ActionBackupList || action == ActionBackupUsage {
+	if action == ActionCronRun || action == ActionSiteStatus || action == ActionSiteLogs || action == ActionSiteFiles || action == ActionBackupList || action == ActionBackupUsage {
 		if !lock.TryLock() {
 			return "", fmt.Errorf("tenant operation in progress")
 		}
@@ -64,7 +75,7 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		lock.Lock()
 	}
 	defer lock.Unlock()
-	if containerMode() && action != ActionCreateLinuxUser && action != ActionDeleteLinuxUser &&
+	if containerMode() && action != ActionCreateLinuxUser && action != ActionDeleteLinuxUser && action != ActionTenantErase && action != ActionTenantEraseInventory && action != ActionBackupPurge && action != ActionBackupDeletionInventory && action != ActionBackupList &&
 		(scope == scopeFilesystem || scope == scopeBackup || action == ActionTenantInventory) {
 		if err := e.checkTenantVolume(ctx, tenant); err != nil {
 			return "", err
@@ -73,7 +84,7 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 	if action == ActionTenantInventory {
 		return e.tenantInventory(ctx, tenant, payload)
 	}
-	if action != ActionSetTenantSuspension {
+	if action != ActionSetTenantSuspension && action != ActionTenantDeletionSuspend {
 		files, err := e.openTenant(tenant, false)
 		if err != nil && !os.IsNotExist(err) {
 			return "", err
@@ -102,8 +113,23 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		if input.LinuxUser != tenant {
 			return "", fmt.Errorf("%w: filesystem user does not match tenant", ErrScope)
 		}
+		if action == ActionTenantEraseInventory {
+			return e.tenantEraseInventory(ctx, tenant, payload)
+		}
+		if action == ActionTenantErase {
+			return e.eraseTenantHost(ctx, tenant, payload)
+		}
 		if action == ActionDeleteLinuxUser {
 			return e.execute(action, payload)
+		}
+		if action == ActionTenantDeletionSuspend {
+			info, err := os.Lstat(e.clientsRoot)
+			if err != nil && !os.IsNotExist(err) {
+				return "", err
+			}
+			if err == nil && (!info.IsDir() || !trustedOwner(info)) {
+				return "", fmt.Errorf("untrusted clients root")
+			}
 		}
 		files, err := e.openTenant(tenant, createsTenantDirectory(action))
 		if err != nil {
@@ -128,6 +154,9 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		defer files.Close()
 		scoped := *e
 		scoped.files = files
+		if action == ActionTenantDeletionSuspend {
+			return scoped.setSuspension(payload, true)
+		}
 		if action == ActionCPanelCopyWeb {
 			return scoped.copyCPanelWeb(ctx, tenant, payload)
 		}
@@ -146,7 +175,15 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		if action == ActionDeployRelease || action == ActionRollbackRelease {
 			return scoped.deployment(ctx, action, payload)
 		}
+		if action == ActionSiteFiles {
+			return scoped.siteFiles(ctx, tenant, payload)
+		}
 		if action == ActionCronRun {
+			ctx, done, err := e.cronRuns.start(ctx, tenant)
+			if err != nil {
+				return "", err
+			}
+			defer done()
 			return scoped.runCron(ctx, payload)
 		}
 		if action == ActionSiteLogs {
@@ -186,7 +223,7 @@ func allowedDuringSuspension(action string) bool {
 	case ActionDeleteLinuxUser:
 		// A container account can be removed without changing the suspended home.
 		return containerMode()
-	case ActionBackupRun, ActionBackupList, ActionBackupUsage, ActionBackupRestore, ActionMailcowUsage, ActionMailcowApplyPlanQuota, "postgres_database_usage", "postgres_apply_quota", ActionSiteStatus, ActionSetDiskQuota, ActionCollectResourceUsage, ActionCollectAccessStats, ActionMysqlDropDatabase, ActionMysqlDropUser, "postgres_drop_database", "postgres_drop_user", ActionMailcowDeleteMailbox, ActionMailcowDeleteDomain:
+	case ActionTenantEraseInventory, ActionTenantErase, ActionBackupPurge, ActionBackupDeletionInventory, ActionBackupRun, ActionBackupList, ActionBackupUsage, ActionBackupRestore, ActionMailcowUsage, ActionMailcowApplyPlanQuota, "postgres_database_usage", "postgres_apply_quota", ActionSiteStatus, ActionSetDiskQuota, ActionCollectResourceUsage, ActionCollectAccessStats, ActionMysqlDropDatabase, ActionMysqlDropUser, "postgres_drop_database", "postgres_drop_user", ActionMailcowDeleteMailbox, ActionMailcowDeleteDomain:
 		return true
 	default:
 		return false
@@ -195,7 +232,7 @@ func allowedDuringSuspension(action string) bool {
 
 func createsTenantDirectory(action string) bool {
 	switch action {
-	case ActionCreateLinuxUser, ActionScaffoldTenantFiles, ActionDeployTenantStack,
+	case ActionTenantDeletionSuspend, ActionCreateLinuxUser, ActionScaffoldTenantFiles, ActionDeployTenantStack,
 		ActionSiteDeploy, ActionSiteStart:
 		return true
 	default:

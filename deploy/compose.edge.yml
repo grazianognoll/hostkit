@@ -30,6 +30,7 @@ services:
     networks:
       edge:
       docker-api:
+      webmail-ingress:
       panel-ingress:
         ipv4_address: 172.31.252.2
     volumes:
@@ -60,6 +61,9 @@ networks:
     name: hostkit-edge
     external: true
   docker-api:
+    internal: true
+  webmail-ingress:
+    name: hostkit-webmail-ingress
     internal: true
   panel-ingress:
     name: hostkit-panel-ingress

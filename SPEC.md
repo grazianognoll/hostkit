@@ -17,14 +17,17 @@ The panel provides self-service tools for clients and management/provisioning to
 - Authentication with password + optional TOTP + optional WebAuthn passkeys
 - Client self-service for SFTP password/auth mode, SSH keys, domains, email forwarding
 - Admin provisioning of new client accounts and feature toggles
+- Administrator customer deletion with typed confirmation, tenant-scoped cleanup including cron and notification data, backup retention, and audit-preserving tombstones
 - Admin-managed plans and tenant overrides, daily usage snapshots and signed billing events
 - Optional Stripe Checkout and Customer Portal with subscription plan assignment and billing-specific suspension
 - Self-hosted email forwarding management
 - Audit logs with 30-day retention
 - Job-based execution for infrastructure mutations
+- Synchronous signed agent operations for the [release 0 file manager](docs/FILES.md), using tenant credentials and filesystem quota enforcement for new allocations
 
 ### Out of Scope (v1)
 
+- Customer self-service account deletion
 - HostKit-generated invoices and metered payments
 - Domain ownership blocking, approval and periodic DNS revalidation
 - Multi-user client accounts (exactly one panel user per client in v1)
@@ -137,6 +140,7 @@ All mutating infrastructure actions must execute as async jobs through the agent
 
 - Mailcow and Docker Mailserver run as separate Compose projects. Mailcow remains the default. The DMS driver uses the local container, watched FILE accounts and aliases, and a private ownership journal. Signed tenant-scoped agent actions use its HTTPS API for domain and mailbox management, alias reconciliation, DKIM and usage.
 - Mail domain activation requires confirmed mail provisioning and a website hostname claim proved within 24 hours. Verified claims are rechecked daily, and expired proofs withdraw routes and block mail operations.
+- Docker Mailserver supports opt-in Roundcube on an operator-owned HTTPS hostname with verified IMAPS and STARTTLS submission. Roundcube uses separate SQLite and session-key volumes. Mailcow uses its bundled SOGo. The panel, customer API, MCP and CLI expose the configured webmail URL.
 - Mailcow mutations require the matching tenant and reservation marker. Ordinary domain deletion refuses unmanaged mailboxes and aliases. An audited admin force operation still requires the marker. Alias reconciliation mutates only aliases whose Mailcow ID and source are recorded for that domain. Quotas are capped by tenant feature limits and enforced by Mailcow for domains and mailboxes and by Dovecot for DMS mailboxes.
 - Manual DNS and Cloudflare publishing share the expected mail records and resolver checks. Customer Cloudflare tokens are stored encrypted. The agent polls the selected backend version, container status and SMTP/IMAP TCP ports on request from the API's periodic monitor.
 - Deployment, configuration and upgrade steps are in [Email hosting](docs/EMAIL.md).

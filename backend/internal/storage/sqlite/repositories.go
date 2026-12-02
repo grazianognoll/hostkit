@@ -123,7 +123,7 @@ func (r *tenantRepository) Update(ctx context.Context, tenant repository.Tenant)
 }
 
 func (r *tenantRepository) ConfirmServiceStatus(ctx context.Context, tenantID, jobID int64, status string) error {
-	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `UPDATE tenants SET status = ?, service_status_job_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND service_status_job_id <= ?`, status, jobID, tenantID, jobID)
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `UPDATE tenants SET status = ?, service_status_job_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND service_status_job_id <= ? AND status NOT IN ('deleting','deletion_failed','deleted')`, status, jobID, tenantID, jobID)
 	return err
 }
 
@@ -1107,7 +1107,7 @@ func (r *resourceUsageRepository) DeleteOlderThanDays(ctx context.Context, days 
 // --- Webhook Repository ---
 
 func (r *webhookRepository) Create(ctx context.Context, item repository.Webhook) (repository.Webhook, error) {
-	res, err := r.db.ExecContext(ctx, `
+	res, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `
 	INSERT INTO webhooks (tenant_id, url, events, secret, active, created_at, updated_at)
 	VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 	`, item.TenantID, item.URL, item.Events, item.Secret, boolToInt(item.Active))
@@ -1121,7 +1121,7 @@ func (r *webhookRepository) Create(ctx context.Context, item repository.Webhook)
 func (r *webhookRepository) ByID(ctx context.Context, id int64) (repository.Webhook, error) {
 	var item repository.Webhook
 	var active int
-	row := r.db.QueryRowContext(ctx, `
+	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `
 	SELECT id, tenant_id, url, events, secret, active, created_at, updated_at
 	FROM webhooks WHERE id = ?`, id)
 	if err := row.Scan(&item.ID, &item.TenantID, &item.URL, &item.Events, &item.Secret, &active, &item.CreatedAt, &item.UpdatedAt); err != nil {

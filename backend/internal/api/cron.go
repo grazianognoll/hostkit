@@ -98,6 +98,12 @@ func (s *Server) cronMutation(w http.ResponseWriter, r *http.Request, run bool) 
 	status := http.StatusOK
 	var item repository.CronJob
 	err := s.store.WithDatabaseTransaction(r.Context(), tenant, func(ctx context.Context) error {
+		if err := s.requireTenantMutation(ctx, tenant); err != nil {
+			if errors.Is(err, repository.ErrTenantDeletionConflict) {
+				return mailRequestError{409, "customer deletion is in progress or complete"}
+			}
+			return err
+		}
 		now := time.Now()
 		repo := s.store.Cron()
 		var err error

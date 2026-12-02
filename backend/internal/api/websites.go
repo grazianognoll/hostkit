@@ -59,6 +59,15 @@ func (s *Server) handleMeSiteSubpath(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/me/sites/"), "/")
+	if len(parts) == 2 && parts[1] == "files" {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		id, _ := strconv.ParseInt(parts[0], 10, 64)
+		s.siteFiles(w, r, id)
+		return
+	}
 	if len(parts) >= 2 && parts[1] == "env" {
 		id, _ := strconv.ParseInt(parts[0], 10, 64)
 		switch {

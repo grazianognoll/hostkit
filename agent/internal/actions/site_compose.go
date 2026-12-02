@@ -101,6 +101,9 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 		if err := validateHostname(host); err != nil {
 			return siteManifest{}, nil, err
 		}
+		if mailBackendName() == "docker-mailserver" && host == os.Getenv("HOSTKIT_WEBMAIL_HOST") {
+			return siteManifest{}, nil, fmt.Errorf("hostname is reserved for webmail")
+		}
 	}
 	bind := readOnlySiteBind(sitePublicPath(site.ID), siteWebRoot)
 	web := siteService{

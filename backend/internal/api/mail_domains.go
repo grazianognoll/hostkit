@@ -118,7 +118,7 @@ func (s *Server) createMailDomain(w http.ResponseWriter, r *http.Request, tenant
 		action = "admin.mailcow.domain.override"
 	}
 	_ = s.audit(r.Context(), &user, action, fmt.Sprintf("mailcow_domain:%d", item.ID), "success", fmt.Sprintf(`{"job_id":%d}`, job.ID))
-	writeJSON(w, http.StatusAccepted, map[string]any{"domain": item, "job_id": job.ID})
+	writeJSON(w, http.StatusAccepted, map[string]any{"domain": withWebmail(item), "job_id": job.ID})
 }
 
 func (s *Server) handleAdminMailDomainOverride(w http.ResponseWriter, r *http.Request) {
@@ -216,7 +216,7 @@ func (s *Server) updateMailDNSSettings(w http.ResponseWriter, r *http.Request, t
 		return
 	}
 	_ = s.audit(r.Context(), &user, "me.mailcow.dns.settings", fmt.Sprintf("mailcow_domain:%d", item.ID), "success", "{}")
-	writeJSON(w, http.StatusOK, map[string]any{"domain": item})
+	writeJSON(w, http.StatusOK, map[string]any{"domain": withWebmail(item)})
 }
 
 // requireMailOwnership checks persisted DNS ownership. Sensitive additions

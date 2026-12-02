@@ -517,6 +517,9 @@ func (s *Server) handleCPanelDNS(w http.ResponseWriter, r *http.Request) {
 
 	applied := dnsprovider.CutoverChanges{}
 	err = s.store.WithDatabaseTransaction(ctx, scope.tenant, func(ctx context.Context) error {
+		if err := s.requireTenantMutation(ctx, scope.tenant); err != nil {
+			return errCutoverScope
+		}
 		latest, err := s.loadCutoverScope(ctx, id, zone)
 		if err != nil {
 			return err

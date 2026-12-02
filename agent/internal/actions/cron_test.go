@@ -175,3 +175,55 @@ func TestCronOutputNeverReturnsPartialEnvironmentValue(t *testing.T) {
 		t.Fatal("output exceeded the limit or leaked a partial secret")
 	}
 }
+
+func TestCronDeletionCancelsOnlyTheSignedTenant(t *testing.T) {
+	e := NewExecutor(NewRegistry(), t.TempDir(), nil)
+	e.host = fakeHost(func(context.Context, string, io.Reader, []string, string, ...string) ([]byte, error) {
+		return nil, errors.New("host unavailable")
+	})
+	otherTenant := "t0000000000000002"
+	active, finish, err := e.cronRuns.start(t.Context(), isolationTenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finish()
+	other, finishOther, err := e.cronRuns.start(t.Context(), otherTenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finishOther()
+
+	suspended := true
+	valid, err := json.Marshal(suspensionInput{
+		AccountInput: AccountInput{Tenant: isolationTenant, UID: 20000}, JobID: 1, Suspended: &suspended,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, request := range []struct {
+		tenant string
+		input  json.RawMessage
+	}{
+		{otherTenant, valid},
+		{isolationTenant, json.RawMessage(`{"tenant_linux_user":"t0000000000000001","unix_uid":-1,"job_id":1,"suspended":true}`)},
+	} {
+		if _, err := e.Execute(ActionTenantDeletionSuspend, request.tenant, request.input); err == nil {
+			t.Fatal("invalid deletion accepted")
+		}
+		if active.Err() != nil || other.Err() != nil {
+			t.Fatal("invalid deletion canceled a run")
+		}
+	}
+
+	// The fake executor can fail suspension after admission. Cancellation must
+	// still happen, and it must leave the foreign run alone.
+	_, _ = e.Execute(ActionTenantDeletionSuspend, isolationTenant, valid)
+	if !errors.Is(active.Err(), context.Canceled) || other.Err() != nil {
+		t.Fatal("deletion did not cancel only its tenant's run")
+	}
+	stop := e.cronRuns.suspend(isolationTenant)
+	defer stop()
+	if _, _, err := e.cronRuns.start(t.Context(), isolationTenant); err == nil {
+		t.Fatal("cron started while deletion was waiting for the operation lock")
+	}
+}

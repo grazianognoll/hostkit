@@ -1,4 +1,5 @@
 const states = {
+  deleting: ["info", "Deleting"], deletion_failed: ["danger", "Deletion failed"], deleted: ["neutral", "Deleted"],
   provisioning: ["info", "Provisioning"], pending: ["info", "Pending"],
   queued: ["info", "Queued"], running: ["info", "Running"],
   active: ["success", "Active"], succeeded: ["success", "Succeeded"],
