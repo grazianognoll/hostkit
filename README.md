@@ -36,6 +36,10 @@ From the repository root, run `scripts/gen-env.sh`, set `HOSTKIT_ACME_EMAIL` and
 
 Use `make lint`, `make test`, `make test-integration` and `make dev`. Run `make doctor` with the API environment exported, or `docker compose exec backend go run ./backend/cmd/doctor` in the development stack.
 
+## Planned hosting features
+
+Reseller accounts and managed multi-server hosting are planned. HostKit currently supports agent registration and tenant assignment. See the [reseller and multi-server design](docs/design/RESELLERS-MULTISERVER.md).
+
 ## Production
 
 Use the [Debian/Ubuntu installation guide](docs/INSTALL.md) to set up the root systemd agent, production Compose overlay, ingress, data stores and monitoring. The production agent channel uses TLS 1.3 mutual authentication and signed responses. The agent verifies customer MySQL and PostgreSQL server identities. Follow the [upgrade and rollback guide](docs/UPGRADE.md) for version changes.
