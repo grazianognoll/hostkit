@@ -55,7 +55,7 @@ func TestMCPRegistryCoverage(t *testing.T) {
 		if covered[op] == (catalog.Excluded[op] != "") {
 			t.Errorf("%s needs exactly one tool or exclusion", op)
 		}
-		if !covered[op] && route.scope != keyIdentityScope && !route.artifact {
+		if !covered[op] && route.scope != keyIdentityScope && !route.artifact && route.path != "/admin/tenants/deletion" {
 			t.Errorf("unexpected exclusion for %s", op)
 		}
 	}

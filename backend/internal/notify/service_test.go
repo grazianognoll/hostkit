@@ -161,7 +161,14 @@ func TestLeaseRecoveryDoesNotReplayAnUncertainSubmission(t *testing.T) {
 	if err := repo.Expire(ctx, now+11); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.Claim(ctx, now+11, now+90, "third"); !errors.Is(err, sql.ErrNoRows) {
+	var submission string
+	if err := db.QueryRow("SELECT status FROM notification_outbox").Scan(&submission); err != nil || submission != "submitting" {
+		t.Fatalf("submission did not outlive its original claim lease: %q, %v", submission, err)
+	}
+	if err := repo.Expire(ctx, now+32); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Claim(ctx, now+32, now+90, "third"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("ambiguous delivery reclaimed: %v", err)
 	}
 	var status, message, params string

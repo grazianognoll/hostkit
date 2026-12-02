@@ -19,6 +19,8 @@ type command struct {
 var commands = []command{
 	{"login", "", "", "", "api-url key-stdin", false},
 	{"whoami", "", "", "", "", false},
+	{"tenants preview", "GET", "/admin/tenants/{1}/deletion", "", "", false},
+	{"tenants delete", "POST", "/admin/tenants/{1}/deletion", "", "confirm purge-backups", false},
 	{"notifications get", "GET", "/notifications/preferences", "", "", false},
 	{"notifications set", "PATCH", "/notifications/preferences", "", "quota certificate", false},
 	{"cron list", "GET", "/cron", "", "limit cursor", false},
@@ -55,7 +57,7 @@ var commands = []command{
 	{"completion", "", "", "bash|zsh", "", false},
 }
 
-var switches = []string{"json", "yes", "wait", "f", "public", "create", "key-stdin", "command-stdin", "tenant-wide"}
+var switches = []string{"json", "yes", "wait", "f", "public", "create", "key-stdin", "purge-backups", "command-stdin", "tenant-wide"}
 var fileRoute = regexp.MustCompile(`^/api/v1/sites/[1-9][0-9]{0,18}/files$`)
 var resourceID = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
@@ -161,6 +163,9 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		return genericOperation(args)
 	}
 	op := operation{method: c.method, path: c.path, destructive: c.destructive, wait: options["wait"] != "" || c.name == "jobs wait"}
+	if c.name == "tenants delete" && len(args) == 0 {
+		op.path = "/admin/tenants/deletion"
+	}
 	values := map[string]any{}
 	numPath := 0
 	for index, pattern := range []*regexp.Regexp{resourceID, envName} {
@@ -193,6 +198,14 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		}
 	}
 	switch c.name {
+	case "tenants delete":
+		if options["confirm"] == "" {
+			return op, errors.New("provide the exact customer name with --confirm NAME")
+		}
+		values["name"], values["confirm"] = options["confirm"], true
+		if options["purge-backups"] != "" {
+			values["backups"] = "purge"
+		}
 	case "cron create", "cron update":
 		if c.name == "cron create" || options["command-stdin"] != "" {
 			text, err := readInput(false)
@@ -308,7 +321,7 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		op.path += "?" + query.Encode()
 	}
 	op.path = "/api/v1" + op.path
-	op.idempotent = op.method != "GET"
+	op.idempotent = op.method != "GET" && c.name != "tenants delete"
 	if len(values) > 0 {
 		op.body, _ = json.Marshal(values)
 	}

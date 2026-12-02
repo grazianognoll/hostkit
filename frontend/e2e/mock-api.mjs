@@ -28,6 +28,7 @@ export async function mockApi(page, role, { webmail = true } = {}) {
     delete data["GET /api/admin/dashboard"].health.mail.webmail_url;
   }
   const deletions = [];
+  let tenantDeletion;
   const files = new Map([["index.html", "aGVsbG8K"]]);
   const keys = structuredClone(keyFixture.items);
   const origin = `http://127.0.0.1:${Number(process.env.HOSTKIT_E2E_PORT ?? 3111)}`;
@@ -79,10 +80,11 @@ export async function mockApi(page, role, { webmail = true } = {}) {
     ].includes(key);
     const keyRequest = /^\/api\/(?:me|admin)\/api-keys(?:\/\d+|\/revoke-all)?$/.test(url.pathname);
     const envMutation = method !== "GET" && /^\/api\/me\/sites\/1\/env(?:\/[A-Z0-9_]+)?$/.test(url.pathname);
+    const tenantDeletionRequest = url.pathname === "/api/admin/tenants/1/deletion";
     const fileOperation = key === "POST /api/me/sites/1/files";
     const cronItem = url.pathname.match(/^\/api\/me\/cron\/(\d+)(\/run)?$/);
     const mutation = mutations[key] ?? mutations[template];
-    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || cronItem || mutation || fileOperation || envMutation || loginFinish || keyRequest)) {
+    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || cronItem || mutation || fileOperation || envMutation || loginFinish || keyRequest || tenantDeletionRequest)) {
       unmocked.push(`${key}${url.search}`);
       return send(404, { error: "Unmocked API call" });
     }
@@ -101,6 +103,20 @@ export async function mockApi(page, role, { webmail = true } = {}) {
       return send(403, { error: "Invalid CSRF token" });
     }
 
+    if (tenantDeletionRequest) {
+      const tenant = data["GET /api/admin/tenants/1"];
+      const name = tenant.ClientName;
+      if (method === "GET") {
+        return send(200, { name, status: tenant.Status, ...(tenantDeletion ? { deletion: tenantDeletion } :
+          { inventory: { sites: ["Main website"], "local backup snapshots": ["snapshot-1"], "cron jobs": ["7"], "pending notifications": ["quota"] } }) });
+      }
+      const input = request.postDataJSON();
+      if (input.confirm !== true || input.name !== name) return send(400, { error: "Confirmation required" });
+      tenant.Status = tenantDeletion ? "deleted" : "deletion_failed";
+      tenantDeletion = { job_id: 9, backups: input.backups, completed: ["suspend services"],
+        ...(tenant.Status === "deletion_failed" ? { failed_step: "mail" } : {}) };
+      return send(202, { name, status: "deleting", deletion: tenantDeletion });
+    }
     if (fileOperation) {
       const input = request.postDataJSON();
       call.body = input;

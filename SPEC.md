@@ -17,6 +17,7 @@ The panel provides self-service tools for clients and management/provisioning to
 - Authentication with password + optional TOTP + optional WebAuthn passkeys
 - Client self-service for SFTP password/auth mode, SSH keys, domains, email forwarding
 - Admin provisioning of new client accounts and feature toggles
+- Administrator customer deletion with typed confirmation, tenant-scoped cleanup including cron and notification data, backup retention, and audit-preserving tombstones
 - Admin-managed plans and tenant overrides, daily usage snapshots and signed billing events
 - Optional Stripe Checkout and Customer Portal with subscription plan assignment and billing-specific suspension
 - Self-hosted email forwarding management
@@ -26,8 +27,8 @@ The panel provides self-service tools for clients and management/provisioning to
 
 ### Out of Scope (v1)
 
-Reseller accounts, reseller billing and managed multi-server placement and migration are future work. See the [reseller and multi-server design](docs/design/RESELLERS-MULTISERVER.md).
-
+- Customer self-service account deletion
+- Reseller accounts, reseller billing and managed multi-server placement and migration. See the [reseller and multi-server design](docs/design/RESELLERS-MULTISERVER.md).
 - HostKit-generated invoices and metered payments
 - Domain ownership blocking, approval and periodic DNS revalidation
 - Multi-user client accounts (exactly one panel user per client in v1)

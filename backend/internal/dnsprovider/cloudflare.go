@@ -232,6 +232,12 @@ func (c *Cloudflare) UpsertRecord(ctx context.Context, zone string, want Record)
 }
 
 func (c *Cloudflare) DeleteRecord(ctx context.Context, zone, id string) error {
+	return c.DeleteManagedRecord(ctx, zone, id, nil)
+}
+
+// DeleteManagedRecord checks the live record's management marker and the
+// caller's ownership policy immediately before deleting it.
+func (c *Cloudflare) DeleteManagedRecord(ctx context.Context, zone, id string, owned func(string) (bool, error)) error {
 	if id == "" {
 		return fmt.Errorf("DNS record ID is required")
 	}
@@ -250,6 +256,15 @@ func (c *Cloudflare) DeleteRecord(ctx context.Context, zone, id string) error {
 	}
 	if record.ID != id || !inZone(record.Name, zone) || record.Comment != managedComment {
 		return fmt.Errorf("refusing to delete an unmanaged DNS record")
+	}
+	if owned != nil {
+		allowed, err := owned(record.Name)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return fmt.Errorf("refusing to delete a DNS record outside the tenant claim")
+		}
 	}
 	_, err = c.call(ctx, http.MethodDelete, path, nil)
 	return err

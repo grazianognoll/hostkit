@@ -163,7 +163,7 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Action == actions.ActionSetTenantSuspension {
+	if req.Action == actions.ActionSetTenantSuspension || req.Action == actions.ActionTenantDeletionSuspend || req.Action == actions.ActionTenantErase {
 		var input struct {
 			JobID int64 `json:"job_id"`
 		}

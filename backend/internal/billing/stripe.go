@@ -90,6 +90,7 @@ func (s *Stripe) Checkout(ctx context.Context, b repository.StripeState, price s
 		SuccessURL:       stripe.String(s.SuccessURL),
 		CancelURL:        stripe.String(s.CancelURL),
 		ExpiresAt:        stripe.Int64(b.CheckoutUntil),
+		Metadata:         map[string]string{CheckoutMetadata: b.CheckoutKey},
 		LineItems:        []*stripe.CheckoutSessionCreateLineItemParams{{Price: stripe.String(price), Quantity: stripe.Int64(1)}},
 		SubscriptionData: &stripe.CheckoutSessionCreateSubscriptionDataParams{Metadata: map[string]string{CheckoutMetadata: b.CheckoutKey}},
 	}
@@ -177,4 +178,71 @@ func (s *Stripe) SyncPlan(ctx context.Context, plan repository.Plan, key string)
 	}
 	plan.StripePriceID = product.DefaultPrice.ID
 	return plan.StripePriceID, s.ValidatePrice(ctx, plan)
+}
+
+// CancelTenantSubscription verifies the customer association before changing billing.
+func (s *Stripe) CancelTenantSubscription(ctx context.Context, state repository.StripeState, atPeriodEnd bool) error {
+	if state.CustomerID == "" {
+		return errors.New("Stripe subscription customer is missing")
+	}
+	if state.CheckoutKey != "" {
+		params := &stripe.CheckoutSessionListParams{Customer: stripe.String(state.CustomerID), Status: stripe.String("open")}
+		for session, err := range s.Client.V1CheckoutSessions.List(ctx, params).All(ctx) {
+			if err != nil {
+				return err
+			}
+			if session.Customer == nil || session.Customer.ID != state.CustomerID || session.Mode != stripe.CheckoutSessionModeSubscription {
+				continue
+			}
+			// Older HostKit sessions carried the key on their subscription
+			// only. Their exact reserved expiration identifies the checkout.
+			key := session.Metadata[CheckoutMetadata]
+			if key != state.CheckoutKey && (key != "" || session.ExpiresAt != state.CheckoutUntil) {
+				continue
+			}
+			if _, err = s.Client.V1CheckoutSessions.Expire(ctx, session.ID, nil); err != nil {
+				return err
+			}
+		}
+		paramsSub := &stripe.SubscriptionListParams{Customer: stripe.String(state.CustomerID), Status: stripe.String("all")}
+		for sub, err := range s.Client.V1Subscriptions.List(ctx, paramsSub).All(ctx) {
+			if err != nil {
+				return err
+			}
+			if sub.ID != state.SubscriptionID && sub.Metadata[CheckoutMetadata] == state.CheckoutKey {
+				if err := s.cancelOwnedSubscription(ctx, state.CustomerID, sub, atPeriodEnd); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if state.SubscriptionID == "" {
+		return nil
+	}
+	sub, err := s.Client.V1Subscriptions.Retrieve(ctx, state.SubscriptionID, nil)
+	if err != nil {
+		return err
+	}
+	if sub.ID != state.SubscriptionID {
+		return errors.New("Stripe returned a different subscription")
+	}
+	return s.cancelOwnedSubscription(ctx, state.CustomerID, sub, atPeriodEnd)
+}
+
+func (s *Stripe) cancelOwnedSubscription(ctx context.Context, customer string, sub *stripe.Subscription, atPeriodEnd bool) error {
+	if sub.Customer == nil || sub.Customer.ID != customer {
+		return errors.New("Stripe subscription does not match the tenant customer")
+	}
+	if sub.Status == stripe.SubscriptionStatusCanceled || sub.Status == stripe.SubscriptionStatusIncompleteExpired {
+		return nil
+	}
+	if atPeriodEnd {
+		if sub.CancelAtPeriodEnd {
+			return nil
+		}
+		_, err := s.Client.V1Subscriptions.Update(ctx, sub.ID, &stripe.SubscriptionUpdateParams{CancelAtPeriodEnd: stripe.Bool(true)})
+		return err
+	}
+	_, err := s.Client.V1Subscriptions.Cancel(ctx, sub.ID, nil)
+	return err
 }

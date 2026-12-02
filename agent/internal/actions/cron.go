@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -23,6 +24,65 @@ const cronService = "hostkit-cron"
 // The tenant command is read literally from stdin. The host never interprets
 // it, and neither Docker configuration nor the host command line contains it.
 const cronEntrypoint = `cd /srv/site && IFS= read -r job && exec timeout -s KILL "$1" /bin/sh -c "$job" </dev/null 2>&1`
+
+// The operation lock serializes filesystem and Docker changes. This tracker
+// lets deletion cancel a run before trying to acquire that lock.
+type cronRuns struct {
+	mu      sync.Mutex
+	tenants map[string]*cronActivity
+}
+
+type cronActivity struct {
+	cancel    context.CancelFunc
+	deletions int
+}
+
+func (r *cronRuns) activity(tenant string) *cronActivity {
+	a := r.tenants[tenant]
+	if a == nil {
+		a = &cronActivity{}
+		r.tenants[tenant] = a
+	}
+	return a
+}
+
+func (r *cronRuns) suspend(tenant string) func() {
+	r.mu.Lock()
+	a := r.activity(tenant)
+	a.deletions++
+	if a.cancel != nil {
+		a.cancel()
+	}
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		a.deletions--
+		if a.deletions == 0 && a.cancel == nil {
+			delete(r.tenants, tenant)
+		}
+	}
+}
+
+func (r *cronRuns) start(ctx context.Context, tenant string) (context.Context, func(), error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a := r.activity(tenant)
+	if a.deletions != 0 || a.cancel != nil {
+		return nil, nil, fmt.Errorf("tenant operation in progress")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	a.cancel = cancel
+	return ctx, func() {
+		cancel()
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		a.cancel = nil
+		if a.deletions == 0 {
+			delete(r.tenants, tenant)
+		}
+	}, nil
+}
 
 type cronInput struct {
 	siteCommandInput

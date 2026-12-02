@@ -112,7 +112,14 @@ func (w *Worker) processCron(ctx context.Context) error {
 		cancel()
 		save, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer done()
-		return repo.Finish(save, job)
+		err = repo.Finish(save, job)
+		if errors.Is(err, sql.ErrNoRows) {
+			tenant, readErr := w.store.Tenants().ByID(save, job.TenantID)
+			if readErr == nil && repository.TenantDeleting(tenant.Status) {
+				return nil
+			}
+		}
+		return err
 	}
 	return nil
 }
@@ -182,7 +189,10 @@ func (w *Worker) executeCron(ctx context.Context, job *repository.CronJob) {
 	if err != nil {
 		return
 	}
-	result, err := client.Execute(ctx, agentclient.ExecuteRequest{Tenant: tenant.SystemID, Action: "cron_run", JobID: job.ID, Payload: payload})
+	call, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go w.watchCronTenant(call, tenant.ID, cancel)
+	result, err := client.Execute(call, agentclient.ExecuteRequest{Tenant: tenant.SystemID, Action: "cron_run", JobID: job.ID, Payload: payload})
 	if err != nil || result.Status != "ok" {
 		// The agent may have accepted the run before the connection was lost.
 		job.LastStatus = "interrupted"
@@ -199,4 +209,23 @@ func (w *Worker) executeCron(ctx context.Context, job *repository.CronJob) {
 		return
 	}
 	job.LastStatus, job.LastExitCode, job.LastOutput = output.Status, &output.ExitCode, output.Output
+}
+
+// Cancel the client request as soon as deletion is queued, even if the
+// deletion worker is still waiting for earlier jobs or the agent is busy.
+func (w *Worker) watchCronTenant(ctx context.Context, id int64, cancel context.CancelFunc) {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		tenant, err := w.store.Tenants().ByID(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && repository.TenantDeleting(tenant.Status)) {
+			cancel()
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
