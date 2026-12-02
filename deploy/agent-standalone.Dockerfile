@@ -2,7 +2,7 @@ FROM docker:cli AS docker-cli
 FROM mysql:8.4 AS mysql-client
 FROM restic/restic:0.20.0 AS restic
 FROM postgres:16 AS postgres-client
-FROM golang:1.25-trixie AS build
+FROM golang:1.26-trixie AS build
 WORKDIR /src/agent
 COPY agent/go.mod agent/go.sum ./
 RUN go mod download
