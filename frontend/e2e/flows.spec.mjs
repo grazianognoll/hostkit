@@ -52,7 +52,7 @@ test("a customer cannot load an admin page", async ({ page, apiMock }) => {
 test("an admin explicitly opts into cPanel service restore", async ({ page, apiMock }) => {
   await apiMock("admin");
   await page.goto("/admin/cpanel");
-  await page.getByRole("button", { name: "Review plan" }).click();
+  await page.getByRole("row", { name: /import-ABCDEFGHIJKLMNOPQRSTUVWXYZ/ }).getByRole("button", { name: "Review plan" }).click();
   await page.getByRole("button", { name: "Import draft websites" }).click();
   const dialog = page.getByRole("dialog");
   const restore = dialog.getByRole("checkbox", { name: "Restore archived MySQL databases and users" });
@@ -70,6 +70,31 @@ test("an admin explicitly opts into cPanel service restore", async ({ page, apiM
   await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
   expect((await confirmation).postDataJSON()).toEqual({ confirm_restore_mysql: true, confirm_restore_mail: true, confirm_restore_tls: true, plan_id: 0 });
   await expect(dialog).toHaveCount(0);
+});
+
+test("an admin can queue selected WHM accounts and see progress", async ({ page, apiMock }) => {
+  await apiMock("admin");
+  await page.goto("/admin/cpanel");
+  await page.getByLabel("Saved source").selectOption("migration");
+  await expect(page.getByText("polling", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Test and list accounts" }).click();
+  await page.getByRole("checkbox", { name: "Select example", exact: true }).check();
+  const queued = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/migration/pulls"));
+  await page.getByRole("button", { name: "Queue selected accounts" }).click();
+  expect((await queued).postDataJSON()).toEqual({ accounts: ["example"], files_later: false });
+});
+
+test("DNS cutover stays read-only until the admin confirms the diff", async ({ page, apiMock }) => {
+  const api = await apiMock("admin");
+  await page.goto("/admin/cpanel");
+  await page.getByRole("row", { name: /import-BCDEFGHIJKLMNOPQRSTUVWXYZ2/ }).getByRole("button", { name: "Review plan" }).click();
+  await page.getByLabel("Archived zone").selectOption("example.org");
+  await expect(page.getByText("203.0.113.1", { exact: true })).toBeVisible();
+  expect(api.calls.filter(({ method, path }) => method === "POST" && path.endsWith("/dns/example.org"))).toHaveLength(0);
+  await page.getByRole("button", { name: "Publish DNS…" }).click();
+  const request = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/dns/example.org"));
+  await page.getByRole("dialog").getByRole("button", { name: "Confirm publish" }).click();
+  expect((await request).postDataJSON()).toEqual({ confirm_publish_dns: true, revision: "reviewed-diff" });
 });
 
 test("a missing session redirects to sign-in with the original destination", async ({ page, apiMock }) => {

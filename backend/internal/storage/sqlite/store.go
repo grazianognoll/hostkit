@@ -190,3 +190,7 @@ func (s *Store) DNSZones() repository.DNSZoneRepository {
 func (s *Store) Deployments() repository.DeploymentRepository {
 	return repository.SQLDeployments{DB: s.db}
 }
+
+func (s *Store) CPanelSources() repository.CPanelSources {
+	return repository.SQLCPanelSources{DB: s.db}
+}

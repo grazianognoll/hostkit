@@ -287,12 +287,24 @@
       }
     ]
   },
+  "GET /api/admin/cpanel-sources": {
+    "items": [{"id": "migration", "kind": "whm", "host": "whm.example.org", "port": 2087, "username": "root"}]
+  },
+  "GET /api/admin/cpanel-sources/migration/pulls": {
+    "items": [{"job_id": 61, "source_id": "migration", "account": "example", "phase": "polling", "status": "running"}]
+  },
   "GET /api/admin/cpanel-imports": {
     "items": [
       {
         "id": "import-ABCDEFGHIJKLMNOPQRSTUVWXYZ",
         "created_at": "2026-01-02T03:04:05Z",
         "status": "planned"
+      },
+      {
+        "id": "import-BCDEFGHIJKLMNOPQRSTUVWXYZ2",
+        "created_at": "2026-01-03T03:04:05Z",
+        "status": "queued",
+        "job_status": "succeeded"
       }
     ]
   },
@@ -305,6 +317,17 @@
       "database_users": ["example_wp"],
       "mailboxes": [{"address": "info@example.org", "maildir": true}],
       "certificates": ["sslcerts/example.org.crt", "sslkeys/example.org.key"]
+    }
+  },
+  "GET /api/admin/cpanel-imports/import-BCDEFGHIJKLMNOPQRSTUVWXYZ2": {
+    "id": "import-BCDEFGHIJKLMNOPQRSTUVWXYZ2", "job_id": 62, "job_status": "succeeded", "steps": 3, "checkpoint": 3,
+    "plan": {"zones": [{"name": "example.org"}]}
+  },
+  "GET /api/admin/cpanel-imports/import-BCDEFGHIJKLMNOPQRSTUVWXYZ2/dns/example.org": {
+    "zone": "example.org", "provider": "cloudflare", "revision": "reviewed-diff",
+    "changes": {
+      "delete": [{"name": "example.org", "type": "A", "content": "192.0.2.1", "ttl": 3600}],
+      "create": [{"name": "example.org", "type": "A", "content": "203.0.113.1", "ttl": 300}]
     }
   }
 }

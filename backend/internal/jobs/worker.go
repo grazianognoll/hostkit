@@ -72,6 +72,10 @@ func (w *Worker) StartCPanelImports(ctx context.Context, interval time.Duration)
 	w.loop(ctx, interval, w.ProcessCPanelImportOnce)
 }
 
+func (w *Worker) StartCPanelPulls(ctx context.Context, interval time.Duration) {
+	w.loop(ctx, interval, w.ProcessCPanelPullOnce)
+}
+
 func (w *Worker) loop(ctx context.Context, interval time.Duration, process func(context.Context) error) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -95,6 +99,10 @@ func (w *Worker) ProcessCPanelImportOnce(ctx context.Context) error {
 	return w.processNext(ctx, w.store.Jobs().ClaimCPanelImport)
 }
 
+func (w *Worker) ProcessCPanelPullOnce(ctx context.Context) error {
+	return w.processNext(ctx, w.store.Jobs().ClaimCPanelPull)
+}
+
 func (w *Worker) processNext(ctx context.Context, claim func(context.Context) (repository.Job, error)) error {
 	job, err := claim(ctx)
 	if err != nil {
@@ -116,6 +124,9 @@ func (w *Worker) processNext(ctx context.Context, claim func(context.Context) (r
 
 	if payload.Action == DeployReleaseAction || payload.Action == RollbackReleaseAction {
 		return w.deployRelease(ctx, job, payload)
+	}
+	if job.Type == cpanel.SourcePullJob && payload.Action == cpanel.SourcePullJob {
+		return w.pullCPanelSource(ctx, job)
 	}
 	if payload.Action == cpanel.WebJob {
 		return w.importCPanelWeb(ctx, job, payload)
@@ -556,7 +567,7 @@ func ActionMaxAttempts(action string) int {
 	switch action {
 	case "collect_resource_usage", "collect_access_stats", "site_status", TenantInventoryAction, DatabaseQuotaRepairAction, postgresObjectRepairAction, PlanDatabaseQuotaAction, PlanMailQuotaAction:
 		return 5
-	case cpanel.WebJob, "create_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys",
+	case cpanel.SourcePullJob, cpanel.WebJob, "create_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys",
 		"set_disk_quota", "set_container_limits", "set_tenant_suspension", "site_start", "site_stop", "site_deploy", SiteApplyEnvironment, SiteApplyRuntime,
 		"mysql_create_database", "mysql_drop_database", "mysql_create_user", "mysql_set_password", "postgres_set_password", "mysql_drop_user", "mysql_grant", "mysql_revoke",
 		"postgres_create_database", "postgres_drop_database", "postgres_create_user", "postgres_drop_user", "postgres_grant", "postgres_revoke",

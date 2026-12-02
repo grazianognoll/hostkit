@@ -9,6 +9,8 @@ import { Dialog } from "../../../components/ui/dialog";
 import { Alert, StatusPill } from "../../../components/ui/feedback";
 import { Input } from "../../../components/ui/input";
 import { useApi, useMutation } from "../../../hooks/use-api";
+import { CPanelSources } from "./source";
+import { CPanelCutover } from "./dns";
 import { formatBytes } from "../../../lib/format.mjs";
 
 const endpoint = "/api/admin/cpanel-imports";
@@ -98,10 +100,11 @@ export default function CPanelImportsPage() {
           <div><Button type="submit" loading={pull.loading}>Pull and plan</Button></div>
         </form>
       </AdminSection>
+      <CPanelSources onImport={(id) => { select(id); imports.refresh(); }} />
       <AdminSection title="Saved imports">
         <Resource resource={imports}>{({ items }) => <Table columns={["Import", "Created", "Status", "Action"]}
           empty="No saved imports"
-          rows={items.map((row) => [row.id, <RelativeTime value={row.created_at} />, <StatusPill status={row.job_status || row.status} />,
+          rows={items.map((row) => [row.id, row.id, <RelativeTime value={row.created_at} />, <StatusPill status={row.job_status || row.status} />,
             <Button size="sm" variant="secondary" onClick={() => select(row.id)}>Review plan</Button>])} />}</Resource>
       </AdminSection>
       {selection && <AdminSection title="Import plan">
@@ -122,6 +125,7 @@ export default function CPanelImportsPage() {
           </div>
         </>}</Resource>
       </AdminSection>}
+      {detail.data?.job_status === "succeeded" && <CPanelCutover key={detail.data.id} item={detail.data} endpoint={endpoint} />}
       {operation && <Dialog open title={{ confirm: "Import draft websites", cancel: "Cancel cPanel import", resume: "Resume cPanel import" }[operation]}
         onClose={() => { if (!change.loading) setOperation(null); }}>
         <form onSubmit={apply} className="admin-stack">
@@ -156,7 +160,7 @@ function PlanInventory({ plan }) {
     <Inventory title="Warnings" items={plan.warnings} />
     <Inventory title="Unsupported and manual work" items={plan.unsupported} />
     <Table columns={["Domain", "Type", "Document root", "Runtime"]} empty="No websites found"
-      rows={(plan.domains ?? []).map((domain) => [domain.name, domain.kind, domain.docroot, `${domain.runtime} ${domain.runtime_version ?? ""}`])} />
+      rows={(plan.domains ?? []).map((domain) => [domain.name, domain.name, domain.kind, domain.docroot, `${domain.runtime} ${domain.runtime_version ?? ""}`])} />
     <Inventory title="MySQL databases" items={plan.databases} />
     <Inventory title="MySQL users" items={plan.database_users?.map((user) => [user, plan.database_user_schemes?.[user]].filter(Boolean).join(" · "))} />
     <Inventory title="Mailboxes" items={plan.mailboxes?.map((box) => [box.address, box.password_scheme, box.maildir && "Maildir"].filter(Boolean).join(" · "))} />
@@ -169,7 +173,7 @@ function PlanInventory({ plan }) {
     {plan.zones?.map((zone) => <details key={zone.name}>
       <summary>DNS records for {zone.name}</summary>
       {zone.manual_records?.length > 0 && <Table columns={["Name", "Type", "TTL", "Priority", "Value"]}
-        rows={zone.manual_records.map((record) => [record.name, record.type, record.ttl ?? 0, record.type === "MX" ? record.priority ?? 0 : "", record.content])} />}
+        rows={zone.manual_records.map((record, index) => [index, record.name, record.type, record.ttl ?? 0, record.type === "MX" ? record.priority ?? 0 : "", record.content])} />}
       <Inventory title="Original zone records" items={zone.records} />
     </details>)}
   </div>;

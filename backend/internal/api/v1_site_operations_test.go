@@ -223,7 +223,7 @@ func testV1ManualDNSAndRestorePreview(t *testing.T, pg bool) {
 	if err != nil || len(runs) != 0 {
 		t.Fatal("preview queued a backup operation")
 	}
-	run, err := f.store.Jobs().Create(ctx, repository.Job{Type: repository.BackupRunJob, TenantID: &tenant, ActorID: f.user.ID, Status: repository.JobPending, Payload: "private"})
+	run, err := f.store.Jobs().Create(ctx, repository.Job{Type: repository.BackupRunJob, TenantID: &tenant, ActorID: f.user.ID, Status: repository.JobPending, Payload: `{"opaque":"private"}`})
 	run = v1TestValue(t, run, err)
 	call(GET, fmt.Sprintf("/backups/%d", run.ID), "", 200)
 }

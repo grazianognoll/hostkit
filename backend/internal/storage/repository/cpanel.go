@@ -22,6 +22,10 @@ type CPanelImport struct {
 }
 
 type CPanelImports interface {
+	ForeignDNSName(context.Context, int64, string) (bool, error)
+	DNSCutover(context.Context, string, string) (string, []byte, error)
+	ReserveDNSCutover(context.Context, string, string, []byte) error
+	FinishDNSCutover(context.Context, string, string, string, string) error
 	Create(context.Context, CPanelImport, *int64) error
 	ByID(context.Context, string) (CPanelImport, error)
 	List(context.Context) ([]CPanelImport, error)
@@ -37,7 +41,7 @@ type CPanelImports interface {
 type SQLCPanelImports struct{ DB *sql.DB }
 
 func (r SQLCPanelImports) Create(ctx context.Context, item CPanelImport, actorID *int64) error {
-	_, err := r.DB.ExecContext(ctx, "INSERT INTO cpanel_imports(id, actor_id, plan, status) VALUES ($1,$2,$3,'planned')",
+	_, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, "INSERT INTO cpanel_imports(id, actor_id, plan, status) VALUES ($1,$2,$3,'planned')",
 		item.ID, actorID, string(item.Plan))
 	return err
 }
@@ -117,4 +121,25 @@ func (r SQLCPanelImports) Lock(ctx context.Context, id string) error {
 func (r SQLCPanelImports) SetRestoreReport(ctx context.Context, id, report string) error {
 	return DatabaseConn(ctx, r.DB).QueryRowContext(ctx,
 		"UPDATE cpanel_imports SET restore_report=$2 WHERE id=$1 RETURNING id", id, report).Scan(&id)
+}
+
+func (r SQLCPanelImports) DNSCutover(ctx context.Context, id, zone string) (status string, snapshot []byte, err error) {
+	err = DatabaseConn(ctx, r.DB).QueryRowContext(ctx, "SELECT status,snapshot FROM cpanel_dns_cutovers WHERE import_id=$1 AND zone=$2", id, zone).Scan(&status, &snapshot)
+	return
+}
+
+func (r SQLCPanelImports) ReserveDNSCutover(ctx context.Context, id, zone string, snapshot []byte) error {
+	return jobUpdated(DatabaseConn(ctx, r.DB).ExecContext(ctx, `INSERT INTO cpanel_dns_cutovers(import_id,zone,status,snapshot) VALUES($1,$2,'pending',$3)
+		ON CONFLICT(import_id,zone) DO UPDATE SET status='pending',snapshot=excluded.snapshot WHERE cpanel_dns_cutovers.status='rolled_back'`, id, zone, string(snapshot)))
+}
+
+func (r SQLCPanelImports) FinishDNSCutover(ctx context.Context, id, zone, from, to string) error {
+	return jobUpdated(DatabaseConn(ctx, r.DB).ExecContext(ctx, `UPDATE cpanel_dns_cutovers SET status=$4 WHERE import_id=$1 AND zone=$2 AND status=$3`, id, zone, from, to))
+}
+
+func (r SQLCPanelImports) ForeignDNSName(ctx context.Context, tenantID int64, hostname string) (bool, error) {
+	var found bool
+	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM domains d JOIN sites s ON d.site_id=s.id WHERE LOWER(d.hostname)=$1 AND s.tenant_id<>$2 AND d.active AND d.verified AND d.verification_status='verified' AND d.proof_missing_since=0)
+		OR EXISTS(SELECT 1 FROM mailcow_domains WHERE LOWER(domain_name)=$1 AND tenant_id<>$2)`, hostname, tenantID).Scan(&found)
+	return found, err
 }
