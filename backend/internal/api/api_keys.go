@@ -39,7 +39,7 @@ func keyError(w http.ResponseWriter, status int, code, message string) {
 
 func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !hasBearer(r) {
+		if !hasBearer(r) || (r.Method == POST && strings.HasPrefix(r.URL.Path, "/hooks/deploy/")) {
 			mux.ServeHTTP(w, r)
 			return
 		}

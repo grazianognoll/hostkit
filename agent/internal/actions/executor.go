@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,6 +16,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/emanuele/hostkit/agent/internal/gitdeploy"
 )
 
 type Executor struct {
@@ -23,6 +26,7 @@ type Executor struct {
 	files           *os.Root
 	mailcow         MailBackend
 	host            hostCommand
+	gitResolver     gitdeploy.Resolver
 	dockerLogs      dockerLogReader
 	loops           *loopVolumes
 	postgres        postgresHost
@@ -36,6 +40,7 @@ func NewExecutor(registry Registry, clientsRoot string, mc MailBackend) *Executo
 		clientsRoot:     clientsRoot,
 		mailcow:         mc,
 		host:            linuxHost{},
+		gitResolver:     net.DefaultResolver,
 		dockerLogs:      dockerLogHTTP{},
 		postgres:        pgxHost{},
 		operations:      &[64]sync.Mutex{},

@@ -3,7 +3,7 @@ import { expect } from "@playwright/test";
 import { test } from "./mock-api.mjs";
 import { routes } from "./routes.mjs";
 
-for (const { url, heading, role } of routes) {
+for (const { url, heading, role, tabs } of routes) {
   for (const theme of ["light", "dark"]) {
     test(`${url} meets WCAG 2.1 A/AA in ${theme}`, async ({ page, apiMock }, testInfo) => {
       await apiMock(role);
@@ -14,13 +14,17 @@ for (const { url, heading, role } of routes) {
       await page.waitForLoadState("networkidle");
       await expect(page.locator(".ui-skeleton:visible")).toHaveCount(0);
 
-      for (const tab of url === "/sites/domains" ? [null, "Environment", "Logs"] : [null]) {
+      for (const tab of [null, ...tabs]) {
         if (tab) {
           await page.getByRole("tab", { name: tab, exact: true }).click();
           if (tab === "Environment") {
             await expect(page.getByRole("region", { name: "Environment variables" })).toBeVisible();
-          } else {
+          } else if (tab === "Logs") {
             await expect(page.getByRole("region", { name: "Site logs" })).toBeVisible();
+          } else {
+            await expect(page.getByRole("region", { name: "Deployments" })).toBeVisible();
+            await page.getByRole("button", { name: "View logs for deployment 8" }).click();
+            await expect(page.getByRole("region", { name: "Deployment logs" })).toContainText("Release activated.");
           }
         }
         const { violations } = await new AxeBuilder({ page })

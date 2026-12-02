@@ -241,6 +241,8 @@ func (s *Server) routes() *routeMux {
 	register("/api/me/ssh-keys", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSSHKeys), repository.RoleClient))), sessionOnly)
 	register("/api/me/ssh-keys/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSSHKeyByID), repository.RoleClient))), sessionOnly)
 	register("/api/me/jobs/", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeSiteJob), repository.RoleClient)), jobKeyPolicy)
+	registerFunc("POST /hooks/deploy/{token}", s.handleDeployHook, sessionOnly)
+	s.registerPanelDeployments(mux)
 	register("/api/me/sites", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSites), repository.RoleClient))), keyMethods(GET, apikeys.Read, POST, apikeys.SitesWrite))
 	register("/api/me/sites/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSiteSubpath), repository.RoleClient))), siteKeyPolicy)
 	register("/api/me/domains/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDomain), repository.RoleClient))), domainKeyPolicy)

@@ -11,9 +11,11 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 )
 
 type hostCommand interface {
+	runStream(context.Context, io.Reader, io.Writer, string, ...string) error
 	runDiscard(context.Context, io.Reader, []string, string, ...string) error
 	checkChroot(string) error
 	chown(*os.Root, string, int, int) error
@@ -35,6 +37,19 @@ func (h linuxHost) run(ctx context.Context, directory string, input io.Reader, e
 func (h linuxHost) runDiscard(ctx context.Context, input io.Reader, env []string, executable string, args ...string) error {
 	_, err := h.command(ctx, "", input, env, true, executable, args...)
 	return err
+}
+
+func (linuxHost) runStream(ctx context.Context, input io.Reader, output io.Writer, executable string, args ...string) error {
+	if runtime.GOOS != "linux" {
+		return fmt.Errorf("%s requires a Linux host", executable)
+	}
+	cmd := exec.CommandContext(ctx, executable, args...)
+	cmd.Stdin, cmd.Stdout = input, output
+	cmd.WaitDelay = 5 * time.Second
+	if err := cmd.Run(); err != nil {
+		return commandError{executable, exitCode(err)}
+	}
+	return nil
 }
 
 func (linuxHost) command(ctx context.Context, directory string, input io.Reader, env []string, discard bool, executable string, args ...string) ([]byte, error) {

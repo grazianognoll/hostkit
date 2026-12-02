@@ -102,7 +102,7 @@ Log reads accept `tail` from 1 to 5,000, optional RFC 3339 `since`, and `stream`
 - Use `PATCH /mailboxes/{id}` to edit `quota_mb`. Use `POST /mailboxes/{id}/reset-password` with `mail:write` for a password rotation. Supply `password` or omit it to generate one. The generated password appears only in the original response. Save it securely and wait for the job to succeed before using it.
 - Use `GET /backups/{id}` with `read` for run details. Call `POST /backups/restores?dry_run=true` with `backups:write` using the intended selection. The preview resolves owned source and destination resources and describes the replacement or import without queueing work. It does not contact the repository to confirm snapshot contents or availability. Use the snapshot listing before confirming a restore.
 
-## Artifact deployments
+## Site deployments
 
 Upload a raw ZIP or tar.gz with `PUT /sites/{id}/deployments` using the `deploy` scope. Send `application/zip` or `application/gzip` and use the normal idempotency and job wait options. For example, with the authenticated `hk` helper above:
 
@@ -112,3 +112,15 @@ hk -X PUT -H 'Content-Type: application/gzip' -H 'Idempotency-Key: docs-artifact
 ```
 
 Read the returned job or poll the deployment and its `logs` link. Use `GET /sites/{id}/releases` to list releases and `POST /sites/{id}/rollback` to activate a retained release. [Deployment API and limits](DEPLOYS.md)
+
+Queue a Git deployment with `POST /sites/{id}/deployments` and the `deploy` scope. This mutation supports the usual idempotency key and job wait options.
+
+```sh
+hk -X POST -H 'Content-Type: application/json' \
+  -d '{"source":{"type":"git","url":"https://github.com/org/repo.git","ref":"refs/heads/main"}}' \
+  "$PANEL/api/v1/sites/$SITE_ID/deployments"
+```
+
+Use `PUT /sites/{id}/deploy-credential` with `sites:write` to store a write-only HTTPS token or generate/import an SSH deploy key. `GET /sites/{id}/deploy-credential` accepts `deploy` and returns the public key and configuration only. Credential deletion requires `sites:write`.
+
+With `deploy`, `GET /sites/{id}/deploy-webhook` returns webhook configuration, `PUT` enables or rotates the hook with a one-time secret, and `DELETE` disables it. The PUT rejects idempotency keys. The provider posts to the returned `/hooks/deploy/...` path on the HTTPS API origin and authenticates with the configured webhook secret. [Git deployment and webhook setup](DEPLOYS.md)

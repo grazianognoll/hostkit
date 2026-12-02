@@ -4,6 +4,11 @@ export { ApiError };
 export const SESSION_EXPIRED = "hostkit:session-expired";
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8080";
 
+export function apiURL(path) {
+  const target = API_BASE + path;
+  return typeof window === "undefined" ? target : new URL(target, window.location.origin).href;
+}
+
 export function readCsrf() {
   return typeof document === "undefined" ? "" : document.cookie.match(/(?:^|;\s*)hostkit_csrf=([^;]*)/)?.[1] || "";
 }

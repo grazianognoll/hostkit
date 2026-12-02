@@ -14,7 +14,7 @@ export const routes = [
   ["/settings/password", "Change password", "client"],
   ["/settings/profile", "Profile", "client"],
   ["/settings/security", "Security", "client"],
-  ["/sites/domains", "Sites and domains", "client"],
+  ["/sites/domains", "Sites and domains", "client", undefined, ["Environment", "Logs", "Deployments"]],
   ["/mfa/passkey", "Passkeys", "client"],
   ["/mfa/totp", "Set up an authenticator", "client"],
   ["/admin/api-keys", "Admin API keys", "admin"],
@@ -32,4 +32,4 @@ export const routes = [
   ["/admin/tenants/1", "Fixture agency", "admin", "/admin/tenants/[id]"],
   ["/auth/reset-password", "Reset your password", null],
   ["/login", "Sign in", null],
-].map(([url, heading, role, pattern]) => ({ url, heading, role, pattern: pattern ?? url.split("?")[0] }));
+].map(([url, heading, role, pattern, tabs = []]) => ({ url, heading, role, pattern: pattern ?? url.split("?")[0], tabs }));

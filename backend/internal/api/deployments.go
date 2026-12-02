@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
@@ -142,34 +143,56 @@ func (s *Server) uploadDeployment(w http.ResponseWriter, r *http.Request, route 
 }
 
 func (s *Server) queueDeployment(ctx context.Context, user repository.User, keyID int64, d *repository.SiteDeployment, target *int64) error {
+	d.CreatedAt = time.Now().Unix()
+	trigger := "user"
+	if keyID != 0 {
+		trigger = "api_key"
+	}
+	return s.store.WithDatabaseTransaction(ctx, *user.TenantID, func(ctx context.Context) error {
+		return s.queueDeploymentTx(ctx, user, keyID, d, target, trigger)
+	})
+}
+
+func deploymentKeyID(p Principal) int64 {
+	if p.APIKey != nil {
+		return p.APIKey.ID
+	}
+	return 0
+}
+
+func (s *Server) queueDeploymentTx(ctx context.Context, user repository.User, keyID int64, d *repository.SiteDeployment, target *int64, trigger string) error {
 	tenantID := *user.TenantID
 	repo := s.store.Deployments()
-	d.CreatedAt = time.Now().Unix()
-	return s.store.WithDatabaseTransaction(ctx, tenantID, func(ctx context.Context) error {
-		if err := s.ownsDeploymentSite(ctx, tenantID, d.SiteID); err != nil {
-			return err
+	if err := s.ownsDeploymentSite(ctx, tenantID, d.SiteID); err != nil {
+		return err
+	}
+	if err := repo.Admit(ctx, tenantID, d.SiteID, d.CreatedAt-60); err != nil {
+		return err
+	}
+	var err error
+	action := jobs.RollbackReleaseAction
+	if d.Operation == "deploy" {
+		action = jobs.DeployReleaseAction
+		release := repository.SiteRelease{CreatedAt: d.CreatedAt, ArtifactSHA256: d.Digest, TriggerKind: trigger}
+		if keyID != 0 {
+			release.TriggeredBy = &keyID
 		}
-		if err := repo.Admit(ctx, tenantID, d.SiteID, d.CreatedAt-60); err != nil {
-			return err
+		if d.Format == "git" {
+			release.Source, release.GitURL, release.GitRef = "git", d.GitURL, d.GitRef
 		}
-		var err error
-		action := jobs.RollbackReleaseAction
-		if d.Operation == "deploy" {
-			action = jobs.DeployReleaseAction
-			d.Number, err = repo.Reserve(ctx, d.SiteID, repository.SiteRelease{CreatedAt: d.CreatedAt, ArtifactSHA256: d.Digest, TriggeredBy: &keyID})
-		} else {
-			d.Number, err = repo.RollbackTarget(ctx, tenantID, d.SiteID, target)
-		}
-		if err != nil {
-			return err
-		}
-		job, err := s.enqueueAgentActionJob(ctx, user, action, &tenantID, map[string]any{"site_id": d.SiteID}, 1)
-		if err != nil {
-			return err
-		}
-		d.JobID = job.ID
-		return repo.Create(ctx, *d)
-	})
+		d.Number, err = repo.Reserve(ctx, d.SiteID, release)
+	} else {
+		d.Number, err = repo.RollbackTarget(ctx, tenantID, d.SiteID, target)
+	}
+	if err != nil {
+		return err
+	}
+	job, err := s.enqueueAgentActionJob(ctx, user, action, &tenantID, map[string]any{"site_id": d.SiteID}, 1)
+	if err != nil {
+		return err
+	}
+	d.JobID = job.ID
+	return repo.Create(ctx, *d)
 }
 
 func (s *Server) handleSiteDeployment(w http.ResponseWriter, r *http.Request) {
@@ -182,7 +205,10 @@ func (s *Server) handleSiteDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	repo := s.store.Deployments()
-	page, _ := ctx.Value(v1PageKey).(v1Page)
+	page, paginated := ctx.Value(v1PageKey).(v1Page)
+	if !paginated {
+		page = v1Page{limit: 50}
+	}
 	switch {
 	case r.Method == POST && r.PathValue("dep") == "":
 		var input struct {
@@ -193,7 +219,7 @@ func (s *Server) handleSiteDeployment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d := repository.SiteDeployment{SiteID: siteID, Operation: "rollback"}
-		if err := s.queueDeployment(ctx, p.User, p.APIKey.ID, &d, input.Release); err != nil {
+		if err := s.queueDeployment(ctx, p.User, deploymentKeyID(p), &d, input.Release); err != nil {
 			writeDeploymentError(w, err)
 			return
 		}
@@ -219,7 +245,7 @@ func (s *Server) handleSiteDeployment(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, input)
 	case r.PathValue("dep") != "":
 		s.deploymentDetail(w, r, tenantID, siteID)
-	case r.URL.Path == fmt.Sprintf("/api/v1/sites/%d/releases", siteID):
+	case strings.HasSuffix(r.URL.Path, "/releases"):
 		items, err := repo.Releases(ctx, tenantID, siteID, page.before(), page.limit+1)
 		if err != nil {
 			writeDeploymentError(w, err)
@@ -242,7 +268,7 @@ func (s *Server) handleSiteDeployment(w http.ResponseWriter, r *http.Request) {
 			}
 			view := map[string]any{"id": strconv.FormatInt(item.Number, 10), "number": item.Number, "source": item.Source,
 				"artifact_sha256": item.ArtifactSHA256, "status": item.Status, "created_at": time.Unix(item.CreatedAt, 0).UTC(),
-				"activated_at": activated, "size_bytes": item.Size, "triggered_by_api_key_id": item.TriggeredBy, "pruned": item.Pruned}
+				"activated_at": activated, "git_url": item.GitURL, "git_ref": item.GitRef, "git_commit": item.GitCommit, "trigger_kind": item.TriggerKind, "size_bytes": item.Size, "triggered_by_api_key_id": item.TriggeredBy, "pruned": item.Pruned}
 			if item.DeploymentID != nil {
 				view["links"] = map[string]string{"logs": fmt.Sprintf("/api/v1/sites/%d/deployments/%d/logs", siteID, *item.DeploymentID)}
 			}
@@ -311,7 +337,7 @@ func (s *Server) deploymentDetail(w http.ResponseWriter, r *http.Request, tenant
 		var phases []agentclient.DeploymentPhase
 		if json.Unmarshal([]byte(d.PhasesJSON), &phases) == nil {
 			for _, phase := range phases {
-				message := map[string]string{"extract": "Extracting the verified archive.", "build": "Running the isolated build preset.",
+				message := map[string]string{"clone": "Fetching the Git revision in isolation.", "extract": "Extracting the verified archive.", "build": "Running the isolated build preset.",
 					"activate": "Switching the active release.", "healthcheck": "Checking recreated runtime services."}[phase.Name]
 				if message != "" {
 					events = append(events, map[string]any{"phase": phase.Name, "at": time.UnixMilli(phase.At).UTC(), "message": message})
@@ -319,6 +345,9 @@ func (s *Server) deploymentDetail(w http.ResponseWriter, r *http.Request, tenant
 			}
 		}
 		message := "Deployment failed. Check artifact limits, build configuration and site runtime health."
+		if d.Format == "git" {
+			message = "Deployment failed. Check repository access, agent Git configuration, archive limits and runtime health."
+		}
 		switch job.Status {
 		case repository.JobSucceeded:
 			message = "Release activated."
@@ -327,7 +356,7 @@ func (s *Server) deploymentDetail(w http.ResponseWriter, r *http.Request, tenant
 		}
 		events = append(events, map[string]any{"phase": job.Status, "at": job.FinishedAt, "message": message})
 	}
-	if r.URL.Path != fmt.Sprintf("/api/v1/sites/%d/deployments/%d/logs", siteID, id) {
+	if !strings.HasSuffix(r.URL.Path, "/logs") {
 		view := deploymentView(d)
 		view["phases"] = events
 		writeJSON(w, 200, view)

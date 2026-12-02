@@ -153,6 +153,11 @@ export async function mockApi(page, role) {
       deletions.push({ key: "GET /api/me/databases", field: "databases", id: Number(url.searchParams.get("database_id")) });
     }
     const [status, body] = mutation;
+    if (key.endsWith("/deploy-credential") || key.endsWith("/deploy-webhook")) {
+      const { secret: omitted, ...visible } = body;
+      data[`GET ${url.pathname}`] = visible;
+    }
+    if (key.endsWith("/deployments") || key.endsWith("/rollback")) call.body = request.postDataJSON();
     return send(status, status === 202 ? { job_id: completedJob.id, job_status: "pending", ...body } : body);
   });
 

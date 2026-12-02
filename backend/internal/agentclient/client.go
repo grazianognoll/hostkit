@@ -74,6 +74,9 @@ func (c *Client) Execute(ctx context.Context, req ExecuteRequest) (ExecuteRespon
 		return ExecuteResponse{}, err
 	}
 	path := "/v1/execute"
+	if req.Action == "deploy_release" {
+		path = "/v1/deployment/git"
+	}
 	if req.Action == "cancel_deploy_release" {
 		path = "/v1/deployment/cancel"
 	}
@@ -87,6 +90,9 @@ func (c *Client) Execute(ctx context.Context, req ExecuteRequest) (ExecuteRespon
 	}
 
 	client := *c.httpClient
+	if req.Action == "deploy_release" {
+		client.Timeout = 18 * time.Minute
+	}
 	if req.Action == "backup_run" || req.Action == "backup_restore" || req.Action == "cpanel_copy_web" || req.Action == "cpanel_import_mysql" || req.Action == "cpanel_import_mailbox" {
 		client.Timeout = 122 * time.Minute
 	}

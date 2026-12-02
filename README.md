@@ -16,6 +16,7 @@ HostKit is a multi-tenant hosting panel with a Go API, a Next.js frontend, and a
 - Mailcow or Docker Mailserver domains, mailboxes, aliases, quotas and DNS publishing with Cloudflare or a manual DNS workflow. [Mail](docs/EMAIL.md)
 - Admin cPanel backup inventory, resumable draft website import, and optional MySQL, mail, and TLS restore. [cPanel migration](docs/MIGRATION-CPANEL.md)
 - Tenant restic snapshots and restores for managed webroots, database dumps and Maildir. [Backup and key escrow](docs/BACKUP.md)
+- Numbered site releases from archives or Git, deploy credentials, push webhooks and rollback. Git fetches require an opted-in systemd agent. [Site deployments](docs/DEPLOYS.md)
 - Admin health, jobs, audit, tenant drift with opt-in recreation of missing resources, a plan catalog and tenant overrides, daily usage summaries, and a retryable billing webhook outbox. [Operations](docs/OPERATIONS.md)
 - Optional Stripe Checkout and Customer Portal, subscription-based plan assignment, and billing-specific suspension and recovery. [Stripe billing](docs/BILLING.md)
 

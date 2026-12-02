@@ -3,6 +3,7 @@
 import { useId, useMemo, useState } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { CustomerStatus, Identifier, Query, Rows, Section, Updated, useCustomerOperation } from "../../../components/customer-ui";
+import { SiteDeployments } from "../../../components/site-deployments";
 import { SiteEnvironment, SiteLogs } from "../../../components/site-operations";
 import { Button } from "../../../components/ui/button";
 import { Disclosure, EmptyState, KeyValue } from "../../../components/ui/data";
@@ -188,6 +189,7 @@ function SiteDetails({ site, refresh, edit, lastFailure }) {
             <Button variant="danger" loading={operation.busy} onClick={() => change("delete")}>Delete site</Button></div>
         </div> },
         { label: "Environment", content: <SiteEnvironment base={base} active={tab === "Environment"} /> },
+        { label: "Deployments", content: tab === "Deployments" && <SiteDeployments base={base} /> },
         { label: "Logs", content: <SiteLogs base={base} active={tab === "Logs"} /> },
         { label: "Status", content: <div className="customer-stack">
           {lastFailure && <><CustomerStatus status="failed" /><Disclosure summary="Latest operation error">{lastFailure}</Disclosure></>}

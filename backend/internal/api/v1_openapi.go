@@ -17,6 +17,9 @@ func v1FieldSchema(kind string) v1Schema {
 	switch kind {
 	case "id":
 		return v1Schema{"type": "string", "pattern": v1ID.String()}
+	case "git_source":
+		return v1Schema{"type": "object", "required": []string{"type", "url", "ref"}, "additionalProperties": false,
+			"properties": v1Schema{"type": v1Schema{"type": "string", "enum": []string{"git"}}, "url": v1StringSchema(), "ref": v1StringSchema(), "subdir": v1StringSchema()}}
 	case "secret":
 		return v1Schema{"type": "string", "format": "password", "writeOnly": true}
 	case "objects":
@@ -128,9 +131,12 @@ func v1Operation(route v1Route) v1Schema {
 	if route.method == POST && route.path == "/sites" {
 		responses["201"] = v1JSONResponse("Site created.", envelope)
 	}
-	params = append(params,
-		v1Param("Idempotency-Key", "header", false, v1Schema{"type": "string", "pattern": v1IdempotencyKey.String()}, "Replay an identical mutation for 24 hours."),
-		v1Param("wait", "query", false, v1StringSchema(), "Wait for a queued job with a positive Go duration up to 60s."))
+	if route.method == PUT && route.path == "/sites/{id}/deploy-webhook" {
+		properties["secret"] = v1StringSchema()
+	} else {
+		params = append(params, v1Param("Idempotency-Key", "header", false, v1Schema{"type": "string", "pattern": v1IdempotencyKey.String()}, "Replay an identical mutation for 24 hours."))
+	}
+	params = append(params, v1Param("wait", "query", false, v1StringSchema(), "Wait for a queued job with a positive Go duration up to 60s."))
 	if route.dryRun {
 		params = append(params, v1Param("dry_run", "query", false, v1FieldSchema("boolean"), "Validate and preview without reserving a resource or queueing a job."))
 	}
@@ -155,7 +161,11 @@ func v1Operation(route v1Route) v1Schema {
 		case "target":
 			schema["enum"] = []string{"local", "s3"}
 		case "kind":
-			schema["enum"] = []string{"web", "mysql", "postgres", "mail"}
+			if route.object == "deploy_credential" {
+				schema["enum"] = []string{"ssh", "https"}
+			} else {
+				schema["enum"] = []string{"web", "mysql", "postgres", "mail"}
+			}
 		case "snapshot":
 			schema["pattern"] = v1SnapshotID.String()
 		case "operation":
@@ -168,6 +178,12 @@ func v1Operation(route v1Route) v1Schema {
 			}
 		case "ttl":
 			schema["minimum"], schema["maximum"] = 60, 86400
+		case "build_preset":
+			schema["enum"] = []string{"none", "npm", "composer"}
+		case "provider":
+			if route.object == "deploy_webhook" {
+				schema["enum"] = []string{"github", "gitlab"}
+			}
 		case "dns_provider":
 			schema["enum"] = []string{"manual", "cloudflare"}
 		}
@@ -192,7 +208,7 @@ func v1Operation(route v1Route) v1Schema {
 		codes = append(codes, "artifact_too_large", "deploy_in_progress")
 		responses["413"] = v1JSONResponse("Archive exceeds the upload limit.", v1Ref("ErrorEnvelope"))
 	}
-	if route.path == "/sites/{id}/rollback" {
+	if route.path == "/sites/{id}/rollback" || (route.path == deploymentCollection && route.method == POST) {
 		codes = append(codes, "deploy_in_progress")
 	}
 	operation["parameters"], operation["x-error-codes"] = params, codes
@@ -200,6 +216,9 @@ func v1Operation(route v1Route) v1Schema {
 }
 
 var v1ResourceFields = map[string]string{
+	"deploy_credential": "configured:boolean kind:string url:string public_key:string",
+	"deploy_webhook":    "enabled:boolean path:string url:string branch:string provider:string",
+
 	"account":                "name:string system_id:string status:string created_at:timestamp plan:object limits:object",
 	"usage":                  "limits:object sites:object domains:object databases:object mailboxes:object disk_bytes:object containers:object runtime_services:object cpu_cores:object memory_mb:object measured_at:timestamp",
 	"site":                   "name:string path:string runtime:string runtime_version:string deployment_status:string created_at:timestamp updated_at:timestamp",
@@ -207,7 +226,7 @@ var v1ResourceFields = map[string]string{
 	"deployment":             "site_id:id release_number:integer operation:string status:string phases:objects created_at:timestamp",
 	"deployment_logs":        "entries:objects next_cursor:string done:boolean",
 	"deployment_settings":    "retain_releases:integer build_preset:string working_dir:string output_dir:string",
-	"release":                "number:integer source:string artifact_sha256:string status:string created_at:timestamp activated_at:timestamp size_bytes:integer pruned:boolean",
+	"release":                "number:integer source:string git_url:string git_ref:string git_commit:string trigger_kind:string artifact_sha256:string status:string created_at:timestamp activated_at:timestamp size_bytes:integer pruned:boolean",
 	"site_logs":              "text:string",
 	"site_environment":       "entries:objects",
 	"site_environment_entry": "site_id:id name:string value:string secret:boolean updated_at:timestamp fingerprint:string",
