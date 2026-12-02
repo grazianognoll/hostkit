@@ -26,6 +26,8 @@ The panel provides self-service tools for clients and management/provisioning to
 
 ### Out of Scope (v1)
 
+Reseller accounts, reseller billing and managed multi-server placement and migration are future work. See the [reseller and multi-server design](docs/design/RESELLERS-MULTISERVER.md).
+
 - HostKit-generated invoices and metered payments
 - Domain ownership blocking, approval and periodic DNS revalidation
 - Multi-user client accounts (exactly one panel user per client in v1)

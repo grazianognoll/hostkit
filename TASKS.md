@@ -40,6 +40,8 @@
 
 ## Open engineering work
 
+- [ ] Implement reseller accounts and managed multi-server hosting in phases. See the [design and implementation sequence](docs/design/RESELLERS-MULTISERVER.md).
+
 - [x] Agent-mediated PostgreSQL cleanup windows for hard-blocked databases.
 - [ ] General database credential rotation and table-level PostgreSQL ACL drift.
 - [ ] Certificate status and automated SMTP delivery probes.

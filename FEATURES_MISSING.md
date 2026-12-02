@@ -37,6 +37,8 @@
 
 ## Still missing
 
+- Reseller accounts, white-label panels, and reseller billing. Capacity-aware node placement and managed moves are also unimplemented. See the [reseller and multi-server design](docs/design/RESELLERS-MULTISERVER.md).
+
 - Automatic cPanel application configuration rewrites, PostgreSQL restore, and archive downloads using only a cPanel account token. Direct DNS mutation requires a configured Cloudflare zone and applies to HostKit-managed changes. Other providers and conflicting unmanaged records require operator action. [cPanel migration](docs/MIGRATION-CPANEL.md)
 
 - Online shrink of Compose-only loop-backed filesystems and automatic migration from measured homes. The standalone agent uses the raw Docker socket.
