@@ -1,0 +1,46 @@
+const account = [
+  ["Profile", "/settings/profile", "user"],
+  ["Security", "/settings/security", "shield"],
+  ["Password", "/settings/password", "key"],
+];
+const customer = [
+  ["", [["Overview", "/", "home"]]],
+  ["Websites", [["Sites & domains", "/sites/domains", "globe"]]],
+  ["Databases", [["Databases", "/databases", "database"]]],
+  ["Email", [
+    ["Mailboxes", "/mail/mailboxes", "mail"],
+    ["Mail domains", "/mail/domains", "globe"],
+    ["Forwarding", "/email/forwarding", "arrow"],
+  ]],
+  ["Backups", [["Backups", "/backups", "archive"]]],
+  ["Billing", [["Billing", "/billing", "card"]]],
+  ["Account", [
+    ...account.slice(0, 2), ["Access (SFTP & SSH)", "/settings/access", "key"],
+    account[2], ["Activity", "/settings/audit", "activity"],
+  ]],
+];
+const admin = [
+  ["", [["Overview", "/admin/dashboard", "home"]]],
+  ["Customers", [
+    ["Tenants", "/admin/tenants", "user"], ["Plans", "/admin/plans", "archive"],
+    ["Billing", "/admin/billing", "card"],
+  ]],
+  ["Operations", [
+    ["Jobs", "/admin/jobs", "activity"], ["Health", "/admin/health", "activity"],
+    ["Backups", "/admin/backups", "archive"], ["Agents", "/admin/agents", "database"],
+  ]],
+  ["Platform", [["Features", "/admin/features", "grid"], ["Security", "/admin/security", "shield"]]],
+  ["Account", account],
+];
+
+export function navigationFor(role, impersonating = false) {
+  if (impersonating || role === "client") return customer;
+  return role === "admin" ? admin : [];
+}
+
+export function canOpen(path, role, impersonating = false) {
+  if (!impersonating && role !== "admin" && role !== "client") return false;
+  if (path === "/" || account.some(([, href]) => path === href)) return true;
+  const isAdmin = path === "/admin" || path.startsWith("/admin/");
+  return impersonating || role === "client" ? !isAdmin : role === "admin" && isAdmin;
+}

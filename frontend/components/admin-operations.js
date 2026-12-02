@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { useToast } from "./ui/feedback";
+import { Table as ScrollTable } from "./ui/data";
 
 export async function adminRequest(path, { method = "GET", csrf, body, headers = {} } = {}) {
   const response = await fetch((process.env.NEXT_PUBLIC_API_BASE ?? "") + "/api/admin" + path, {
@@ -15,13 +17,20 @@ export async function adminRequest(path, { method = "GET", csrf, body, headers =
 }
 
 export function useOperation() {
+  const toast = useToast();
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   async function run(task) {
     setBusy(true);
     setStatus("");
-    try { setStatus(await task() || ""); }
-    catch (error) { setStatus(error.message); }
+    try {
+      const message = await task();
+      setStatus(message || "");
+      if (typeof message === "string") toast(message);
+    } catch (error) {
+      setStatus(error.message);
+      toast(error.message, "danger");
+    }
     finally { setBusy(false); }
   }
   return { status, busy, run };
@@ -36,10 +45,10 @@ export function TenantSelect({ tenants, value, onChange }) {
 
 export function Table({ columns, rows, empty = "No records" }) {
   if (!rows.length) return <p>{empty}</p>;
-  return <div style={{ overflowX: "auto" }}><table className="table">
+  return <ScrollTable label={columns.join(", ")}>
     <thead><tr>{columns.map((column) => <th scope="col" key={column}>{column}</th>)}</tr></thead>
     <tbody>{rows.map(([key, ...cells]) => <tr key={key}>{cells.map((cell, index) => <td key={columns[index]}>{cell}</td>)}</tr>)}</tbody>
-  </table></div>;
+  </ScrollTable>;
 }
 
 export function limitLabel(key) {

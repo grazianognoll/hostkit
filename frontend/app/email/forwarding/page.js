@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "../../../components/ui/data";
 import { useState, useEffect } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { Button } from "../../../components/ui/button";
@@ -97,7 +98,7 @@ export default function EmailForwardingPage() {
       <Card style={{ marginTop: "1rem" }}>
         <CardHeader><CardTitle>Configured Rules</CardTitle></CardHeader>
         <CardContent>
-          <table className="table">
+          <Table label="Forwarding rules">
             <thead><tr><th>ID</th><th>Source</th><th>Destination</th><th>Status</th><th /></tr></thead>
             <tbody>
               {rulesLoading ? <TableLoading cols={5} /> :
@@ -113,7 +114,7 @@ export default function EmailForwardingPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </CardContent>
       </Card>
 

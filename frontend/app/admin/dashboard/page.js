@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "../../../components/ui/data";
 import { useState, useEffect } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 
@@ -41,19 +42,19 @@ export default function AdminDashboardPage() {
       <div className="grid-2">
         <div className="ui-card">
           <h2>Tenants</h2>
-          <table className="table">
+          <Table label="Tenant summary">
             <tbody>
               <tr><td><strong>Total</strong></td><td>{t.total || 0}</td></tr>
               <tr><td><strong>Active</strong></td><td><span className="ui-badge">{t.active || 0}</span></td></tr>
               <tr><td><strong>Suspended</strong></td><td><span className="ui-badge ui-badge--danger">{t.suspended || 0}</span></td></tr>
               <tr><td><strong>Provisioning</strong></td><td><span className="ui-badge ui-badge--warning">{t.provisioning || 0}</span></td></tr>
             </tbody>
-          </table>
+          </Table>
         </div>
 
         <div className="ui-card">
           <h2>System Health</h2>
-          <table className="table">
+          <Table label="Job summary">
             <tbody>
               <tr>
                 <td><strong>Database</strong></td>
@@ -77,21 +78,21 @@ export default function AdminDashboardPage() {
                   `${h.backup_alerts.failed} failed · ${h.backup_alerts.missing} missing`}</td>
               </tr>
             </tbody>
-          </table>
+          </Table>
         </div>
       </div>
 
       <div className="grid-2">
         <div className="ui-card">
           <h2>Jobs</h2>
-          <table className="table">
+          <Table label="Recent failed jobs">
             <tbody>
               <tr><td><strong>Pending</strong></td><td><span className="ui-badge ui-badge--warning">{j.pending || 0}</span></td></tr>
               <tr><td><strong>Running</strong></td><td><span className="ui-badge ui-badge--warning">{j.running || 0}</span></td></tr>
               <tr><td><strong>Succeeded</strong></td><td><span className="ui-badge">{j.succeeded || 0}</span></td></tr>
               <tr><td><strong>Failed</strong></td><td><span className="ui-badge ui-badge--danger">{j.failed || 0}</span></td></tr>
             </tbody>
-          </table>
+          </Table>
         </div>
 
         <div className="ui-card">
@@ -99,7 +100,7 @@ export default function AdminDashboardPage() {
           {(j.recent_failed || []).length === 0 ? (
             <p className="status-text" style={{ opacity: 0.6 }}>No recent failures</p>
           ) : (
-            <table className="table">
+            <Table label="Security scores">
               <thead><tr><th>ID</th><th>Type</th><th>Error</th></tr></thead>
               <tbody>
                 {(j.recent_failed || []).map((f) => (
@@ -110,7 +111,7 @@ export default function AdminDashboardPage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Table>
           )}
         </div>
       </div>

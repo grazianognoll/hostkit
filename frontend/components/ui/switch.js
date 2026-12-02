@@ -2,9 +2,10 @@
 
 import { cn } from "../../lib/cn";
 
-export function Switch({ checked, onChange, className }) {
+export function Switch({ checked, onChange, className, ...props }) {
   return (
     <button
+      {...props}
       type="button"
       role="switch"
       aria-checked={checked}

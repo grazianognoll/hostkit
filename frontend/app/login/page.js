@@ -1,126 +1,100 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AppShell } from "../../components/layout/app-shell";
+import { useEffect, useRef, useState } from "react";
+import { AuthLayout } from "../../components/layout/auth-layout";
 import { Button } from "../../components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
+import { Alert } from "../../components/ui/feedback";
+import { Field } from "../../components/ui/field";
 import { Input } from "../../components/ui/input";
+import { PasswordInput } from "../../components/ui/password-input";
+import { api, storeCsrf } from "../../lib/api";
+import { loginDestination, safeRedirect } from "../../lib/safe-redirect.mjs";
 import { publicKeyForGet, serializeAssertionCredential } from "../../lib/webauthn";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
+const loginOptions = { method: "POST", redirectOnUnauthorized: false };
 
 export default function LoginPage() {
   const router = useRouter();
-  const [form, setForm] = useState({
-    username: "",
-    password: "",
-    totp_code: ""
-  });
-  const [result, setResult] = useState("");
-  const [csrfToken, setCsrfToken] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [challenge, setChallenge] = useState(null);
+  const [method, setMethod] = useState("totp");
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const codeRef = useRef(null);
+  useEffect(() => { if (challenge) codeRef.current?.focus(); }, [challenge, method]);
 
-  async function handleSubmit(event) {
-    event.preventDefault();
-    setResult("Authenticating...");
-
-    const response = await fetch(`${API_BASE}/api/auth/login`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form)
-    });
-    const payload = await response.json();
-    if (response.status === 403 && payload.code === "mfa_enrollment_required") {
-      sessionStorage.setItem("hostkit_enrollment_csrf", payload.csrf_token);
-      router.replace("/mfa/totp");
-      return;
-    }
-    if (!response.ok) {
-      setResult(`Login failed: ${payload.error || "unknown error"}`);
-      return;
-    }
-
-    if (payload.mfa_required && payload.methods?.includes("passkey")) {
-      await finishPasskeyLogin(payload);
-      return;
-    }
-
+  function complete(payload) {
+    const next = new URLSearchParams(window.location.search).get("next");
     sessionStorage.removeItem("hostkit_enrollment_csrf");
-    setCsrfToken(payload.csrf_token || "");
-    setResult(`Login success for ${payload.user.username}`);
+    sessionStorage.removeItem("hostkit_enrollment_next");
+    storeCsrf(payload.csrf_token);
+    window.location.replace(loginDestination(next, payload.user.role));
   }
 
-  async function finishPasskeyLogin(payload) {
-    if (!window.PublicKeyCredential) {
-      setResult("Passkey required but browser does not support WebAuthn.");
-      return;
-    }
+  async function submit(event) {
+    event.preventDefault();
+    setLoading(true);
+    setError("");
     try {
-      const assertion = await navigator.credentials.get({
-        publicKey: publicKeyForGet(payload.passkey_options.publicKey || payload.passkey_options)
-      });
-      const finishResponse = await fetch(`${API_BASE}/api/auth/login/passkey/finish`, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mfa_ticket: payload.mfa_ticket,
-          credential: serializeAssertionCredential(assertion)
-        })
-      });
-      const finishPayload = await finishResponse.json();
-      if (!finishResponse.ok) {
-        setResult(`Passkey login failed: ${finishPayload.error || "unknown error"}`);
+      const payload = await api("/api/auth/login", { ...loginOptions, body: {
+        username, password, totp_code: challenge && method === "totp" ? code.trim() : "",
+        ...(challenge && method === "recovery_code" ? { recovery_code: code.trim() } : {}),
+      } });
+      if (payload.mfa_required && payload.methods?.includes("passkey")) {
+        setChallenge("passkey");
+        setMethod("recovery_code");
+        if (!window.PublicKeyCredential) throw new Error("This browser does not support passkeys.");
+        const assertion = await navigator.credentials.get({
+          publicKey: publicKeyForGet(payload.passkey_options.publicKey || payload.passkey_options),
+        });
+        const result = await api("/api/auth/login/passkey/finish", { ...loginOptions, body: {
+          mfa_ticket: payload.mfa_ticket, credential: serializeAssertionCredential(assertion),
+        } });
+        complete(result);
+      } else {
+        complete(payload);
+      }
+    } catch (failure) {
+      if (failure.status === 403 && failure.code === "mfa_enrollment_required" && failure.payload?.csrf_token) {
+        const next = safeRedirect(new URLSearchParams(window.location.search).get("next"));
+        sessionStorage.setItem("hostkit_enrollment_csrf", failure.payload.csrf_token);
+        if (next) sessionStorage.setItem("hostkit_enrollment_next", next);
+        else sessionStorage.removeItem("hostkit_enrollment_next");
+        router.replace("/mfa/totp");
         return;
       }
-      sessionStorage.removeItem("hostkit_enrollment_csrf");
-      setCsrfToken(finishPayload.csrf_token || "");
-      setResult(`Login success for ${finishPayload.user.username} via passkey`);
-    } catch (error) {
-      setResult(`Passkey login error: ${error.message}`);
-    }
+      if (failure.payload?.mfa_required && !challenge) {
+        setChallenge("code");
+        setMethod("totp");
+      } else {
+        setError(failure.message);
+      }
+    } finally { setLoading(false); }
   }
 
-  return (
-    <AppShell title="Sign In" subtitle="Password first, then automatic WebAuthn challenge if required.">
-      <Card>
-        <CardHeader>
-          <CardTitle>Authentication</CardTitle>
-          <CardDescription>Use your panel credentials. TOTP is optional if enabled.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit}>
-            <label>
-              Username
-              <Input
-                required
-                value={form.username}
-                onChange={(event) => setForm({ ...form, username: event.target.value })}
-              />
-            </label>
-            <label>
-              Password
-              <Input
-                required
-                type="password"
-                value={form.password}
-                onChange={(event) => setForm({ ...form, password: event.target.value })}
-              />
-            </label>
-            <label>
-              TOTP Code (optional)
-              <Input
-                value={form.totp_code}
-                onChange={(event) => setForm({ ...form, totp_code: event.target.value })}
-              />
-            </label>
-            <Button type="submit">Sign In</Button>
-          </form>
-          <p className="status-text" style={{ marginTop: "0.85rem" }}>{result}</p>
-          {csrfToken ? <p className="status-text">CSRF token: <code>{csrfToken}</code></p> : null}
-        </CardContent>
-      </Card>
-    </AppShell>
-  );
+  return <AuthLayout title="Sign in" subtitle="Manage your hosting account.">
+    <form onSubmit={submit}>
+      {error && <Alert tone="danger">{error}</Alert>}
+      <Field label="Username" required><Input name="username" autoComplete="username" value={username}
+        onChange={(event) => { setUsername(event.target.value); setChallenge(null); setCode(""); setError(""); }} /></Field>
+      <Field label="Password" required><PasswordInput name="password" autoComplete="current-password" value={password}
+        onChange={(event) => { setPassword(event.target.value); setChallenge(null); setCode(""); setError(""); }} /></Field>
+      {challenge && <>
+        <Field label={method === "totp" ? "Authenticator code" : "Recovery code"} required={challenge === "code"}
+          hint={method === "totp" ? "Enter the current code from your authenticator app." : "Enter one of your saved recovery codes."}>
+          <Input ref={codeRef} autoComplete="one-time-code" inputMode={method === "totp" ? "numeric" : "text"}
+            value={code} onChange={(event) => setCode(event.target.value)} />
+        </Field>
+        {challenge === "code" && <div><Button variant="ghost" size="sm" onClick={() => {
+          setMethod(method === "totp" ? "recovery_code" : "totp"); setCode(""); setError("");
+        }}>{method === "totp" ? "Use a recovery code" : "Use an authenticator code"}</Button></div>}
+      </>}
+      <Button loading={loading} type="submit">{loading ? "Signing in…" : challenge === "passkey" && !code ? "Retry passkey" : "Sign in"}</Button>
+    </form>
+    <p className="auth-footer"><Link href="/auth/reset-password">Forgot password?</Link></p>
+  </AuthLayout>;
 }

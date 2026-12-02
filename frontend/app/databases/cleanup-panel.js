@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "../../components/ui/data";
 import { useCallback, useEffect, useState } from "react";
 
 export function CleanupPanel({ api, database, csrf, onChange }) {
@@ -127,7 +128,7 @@ export function CleanupPanel({ api, database, csrf, onChange }) {
         <button className="ui-button" disabled={busy || !csrf} onClick={() => changeWindow("DELETE")}>Close window</button>
         <button className="ui-button" disabled={busy || !csrf} onClick={() => run("list")}>{tables ? "Refresh tables" : "Load tables"}</button>
         <button className="ui-button" disabled={busy || !csrf} onClick={() => select("vacuum")}>Vacuum database</button>
-        {tables && <table className="table">
+        {tables && <Table label="Database table cleanup">
           <thead><tr><th>Schema</th><th>Table</th><th>Size</th><th>Estimated rows</th><th>Actions</th></tr></thead>
           <tbody>
             {tables.length === 0 && <tr><td colSpan={5}>No managed tables</td></tr>}
@@ -140,7 +141,7 @@ export function CleanupPanel({ api, database, csrf, onChange }) {
               )}</td>
             </tr>)}
           </tbody>
-        </table>}
+        </Table>}
         {operation && <form onSubmit={(event) => {
           event.preventDefault();
           if (!destructive || confirmation === operation.table.name) run(operation.action, operation.table);

@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "../../../../components/ui/data";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { AppShell } from "../../../../components/layout/app-shell";
@@ -121,7 +122,7 @@ export default function MailDNSPage() {
         {errors.map((error, index) => <p role="alert" key={index}>{error}</p>)}
         {copyStatus && <p role="status">{copyStatus}</p>}
         {records.length > 0 && (
-          <table className="table">
+          <Table label="Recommended DNS records">
             <thead><tr><th>Type</th><th>Name</th><th>Expected</th><th>Actual</th><th>Status</th></tr></thead>
             <tbody>
               {records.map((record) => (
@@ -137,7 +138,7 @@ export default function MailDNSPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         )}
       </div>
     </AppShell>

@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "../../../components/ui/data";
 import { useState, useEffect, useRef } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { Button } from "../../../components/ui/button";
@@ -316,7 +317,7 @@ export default function SitesDomainsPage() {
       <Card style={{ marginTop: "1rem" }}>
         <CardHeader><CardTitle>Sites</CardTitle></CardHeader>
         <CardContent>
-          <table className="table">
+          <Table label="Sites">
             <thead><tr><th>ID</th><th>Name</th><th>Webroot (SFTP)</th><th>Configured Runtime</th><th>Deployment</th><th /></tr></thead>
             <tbody>
               {sitesLoading ? <TableLoading cols={6} /> :
@@ -340,7 +341,7 @@ export default function SitesDomainsPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </CardContent>
       </Card>
 
@@ -369,7 +370,7 @@ export default function SitesDomainsPage() {
             <Input aria-label="Domain hostname" placeholder="example.com" value={domainHost} onChange={(e) => setDomainHost(e.target.value)} />
             <Button disabled={!selectedSiteID} onClick={addDomain}>Add Domain</Button>
           </div>
-          <table className="table" style={{ marginTop: "0.75rem" }}>
+          <Table label="Domains for selected site" style={{ marginTop: "0.75rem" }}>
             <thead><tr><th>ID</th><th>Hostname</th><th>Status</th><th /></tr></thead>
             <tbody>
               {domainsLoading ? <TableLoading cols={4} /> :
@@ -406,7 +407,7 @@ export default function SitesDomainsPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
           {status && <p className="status-text" role="status">{status}</p>}
           {job.jobLabel() && <p className="status-text">{job.jobLabel()}</p>}
         </CardContent>

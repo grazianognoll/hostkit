@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "../../../components/ui/data";
 import { useState, useEffect } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { Badge } from "../../../components/ui/badge";
@@ -74,7 +75,7 @@ export default function AdminJobsPage() {
       <Card style={{ marginTop: "1rem" }}>
         <CardHeader><CardTitle>Lifecycle</CardTitle></CardHeader>
         <CardContent>
-          <table className="table">
+          <Table label="Job lifecycle">
             <thead><tr><th>ID</th><th>Type</th><th>Status</th><th>Attempts</th><th>Error/Output</th></tr></thead>
             <tbody>
               {loading ? <TableLoading cols={5} /> :
@@ -88,7 +89,7 @@ export default function AdminJobsPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </CardContent>
       </Card>
     </AppShell>

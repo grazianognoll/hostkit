@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "../../components/ui/data";
 import { useCallback, useEffect, useState } from "react";
 import { AppShell } from "../../components/layout/app-shell";
 import { TableEmpty } from "../../components/ui/table-status";
@@ -157,7 +158,7 @@ export default function DatabasesPage() {
 
       <div className="ui-card">
         <h2>Databases</h2>
-        <table className="table">
+        <Table label="Databases">
           <thead><tr><th>Name</th><th>Engine</th><th>Usage / limit</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>
             {resources.database.length === 0 && <TableEmpty cols={5} message="No databases" />}
@@ -167,7 +168,7 @@ export default function DatabasesPage() {
               <td><State resource={db} /></td><td>{actions("database", db, "Drop")}</td>
             </tr>)}
           </tbody>
-        </table>
+        </Table>
       </div>
 
       {resources.database.filter((db) => db.Engine === "postgres" && db.Status === "over_quota").map((db) =>
@@ -176,7 +177,7 @@ export default function DatabasesPage() {
 
       <div className="ui-card">
         <h2>Database Users</h2>
-        <table className="table">
+        <Table label="Database users">
           <thead><tr><th>Username</th><th>Engine</th><th>Remote sources</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>
             {resources.user.length === 0 && <TableEmpty cols={5} message="No database users" />}
@@ -202,7 +203,7 @@ export default function DatabasesPage() {
               </td>
             </tr>)}
           </tbody>
-        </table>
+        </Table>
       </div>
 
       <div className="ui-card">
@@ -229,7 +230,7 @@ export default function DatabasesPage() {
           </label>
           <button className="ui-button" disabled={busy || !csrf}>Grant</button>
         </form>
-        <table className="table">
+        <Table label="Database grants">
           <thead><tr><th>Database</th><th>User</th><th>Privilege</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>
             {resources.grant.length === 0 && <TableEmpty cols={5} message="No grants" />}
@@ -240,7 +241,7 @@ export default function DatabasesPage() {
               <td>{actions("grant", grant, "Revoke")}</td>
             </tr>)}
           </tbody>
-        </table>
+        </Table>
       </div>
 
       {remoteUser && <form className="ui-card" onSubmit={async (e) => {

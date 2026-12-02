@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "./ui/data";
 import { useCallback, useEffect, useState } from "react";
 import { useCsrf } from "../hooks/use-csrf";
 
@@ -169,7 +170,7 @@ export function BackupPanel({ tenantID }) {
         {historyError && <p role="alert">{historyError}</p>}
         <button className="ui-button" disabled={busy || activeRun || Boolean(historyError)} onClick={() => queue({ action: "backup" })}>Back up now</button>
         {message && <p role="status">{message}</p>}
-        <table className="table">
+        <Table label="Backup history">
           <thead><tr><th>Submitted</th><th>Operation</th><th>Status</th><th>Duration</th><th>Result</th></tr></thead>
           <tbody>
             {history.runs.map((run) => (
@@ -186,7 +187,7 @@ export function BackupPanel({ tenantID }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
         {!history.runs.length && !historyError && <p>No backup runs yet.</p>}
       </section>
       <section className="card">
@@ -203,7 +204,7 @@ export function BackupPanel({ tenantID }) {
         {selection && <RestoreForm key={selection.snapshot} asset={selection.asset} assets={history.assets}
           mailboxes={history.mailboxes} busy={busy || activeRun} cancel={() => setSelection(null)}
           submit={(restore) => queue({ action: "restore", restore: { ...restore, snapshot: selection.snapshot, target } })} />}
-        <table className="table">
+        <Table label="Backup snapshots">
           <thead><tr><th>Date</th><th>Resource</th><th>Snapshot</th><th>Action</th></tr></thead>
           <tbody>
             {snapshots.map((snapshot) => {
@@ -218,7 +219,7 @@ export function BackupPanel({ tenantID }) {
               );
             })}
           </tbody>
-        </table>
+        </Table>
         {!snapshots.length && !snapshotError && <p>No snapshots in this repository.</p>}
       </section>
     </>

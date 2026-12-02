@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "../../../components/ui/data";
 import { useState } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { TableEmpty, TableLoading } from "../../../components/ui/table-status";
@@ -71,7 +72,7 @@ export default function AdminFeaturesPage() {
         </div>
         <div className="ui-card">
           <h2>Current Toggles</h2>
-          <table className="table">
+          <Table label="Feature toggles">
             <thead><tr><th>Feature</th><th>Enabled</th><th>Limit</th></tr></thead>
             <tbody>
               {loading ? <TableLoading cols={3} /> :
@@ -84,7 +85,7 @@ export default function AdminFeaturesPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       </div>
     </AppShell>
