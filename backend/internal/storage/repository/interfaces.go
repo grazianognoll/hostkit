@@ -19,6 +19,7 @@ type Store interface {
 	SFTPSettings() SFTPSettingRepository
 	SSHKeys() SSHKeyRepository
 	Sites() SiteRepository
+	Deployments() DeploymentRepository
 	SiteEnvironment() SiteEnvironmentRepository
 	DNSZones() DNSZoneRepository
 	Domains() DomainRepository

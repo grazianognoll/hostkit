@@ -44,3 +44,8 @@
 
 - [x] Versioned customer automation API, OpenAPI discovery, idempotency, confirmation, dry-run and job waiting. See [Customer API v1](docs/API-V1.md).
 - [x] Customer site environment, restart, runtime apply and logs, verified DNS zone records, managed aliases and mailbox resets, and backup run details and restore previews.
+
+## Artifact deployment follow-up
+
+- [ ] Verify archive deployments and offline build presets on a quota-enabled Linux host with real containers and PostgreSQL.
+- [ ] Add Git source security and credentials, signed deployment webhooks and panel controls.

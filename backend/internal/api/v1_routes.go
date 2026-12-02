@@ -18,6 +18,7 @@ type v1Route struct {
 	result, list                string
 	fields                      string
 	destructive, dryRun, async  bool
+	artifact                    bool
 	// Bind the {id} path variable to a legacy query or request body field.
 	queryID, bodyID string
 }
@@ -41,6 +42,14 @@ func (s *Server) v1Routes() []v1Route {
 		{method: POST, path: "/sites/{id}/restart", scope: deploy, object: "site", description: "Restart the active site's existing containers. Traffic may be interrupted.", legacyPath: "/api/me/sites/{id}/restart", handler: s.handleMeSiteSubpath, async: true},
 		{method: POST, path: "/sites/{id}/stop", scope: deploy, object: "site", description: "Queue shutdown of a deployed site. Traffic may be interrupted.", legacyPath: "/api/me/sites/{id}/stop", handler: s.handleMeSiteSubpath, async: true},
 		{method: POST, path: "/sites/{id}/deploy", scope: deploy, object: "site", description: "Queue site deployment using the reserved runtime, content and verified domains.", legacyPath: "/api/me/sites/{id}/deploy", handler: s.handleMeSiteSubpath, async: true},
+		{method: PUT, path: deploymentCollection, scope: deploy, object: "deployment", description: "Stream a ZIP or gzip-compressed tar archive and queue deployment.", async: true, artifact: true},
+		{method: GET, path: deploymentCollection, scope: deploy, object: "deployment", description: "List site deployments.", handler: s.handleSiteDeployment, list: "items"},
+		{method: GET, path: deploymentCollection + "/{dep}", scope: deploy, object: "deployment", description: "Read deployment progress.", handler: s.handleSiteDeployment},
+		{method: GET, path: deploymentCollection + "/{dep}/logs", scope: deploy, object: "deployment_logs", description: "Read deployment lifecycle events.", handler: s.handleSiteDeployment},
+		{method: POST, path: deploymentCollection + "/{dep}/cancel", scope: deploy, object: "deployment", description: "Cancel a queued deployment or interrupt upload, extraction or build before activation.", handler: s.handleSiteDeployment, async: true},
+		{method: GET, path: "/sites/{id}/releases", scope: deploy, object: "release", description: "List site releases.", handler: s.handleSiteDeployment, list: "items"},
+		{method: POST, path: "/sites/{id}/rollback", scope: deploy, object: "deployment", description: "Activate a previous site release.", handler: s.handleSiteDeployment, async: true, fields: "release:integer"},
+		{method: PUT, path: "/sites/{id}/deployment-settings", scope: sites, object: "deployment_settings", description: "Configure build preset, directories and release retention.", handler: s.handleSiteDeployment, fields: "!retain_releases:integer build_preset:string working_dir:string output_dir:string"},
 		{method: POST, path: "/sites/deploy", scope: deploy, object: "deployment", description: "Queue deployment of the tenant site stack.", handler: s.handleMeDeploySites, async: true},
 		{method: GET, path: "/sites/{id}/logs", scope: read, object: "site_logs", description: "Read bounded container logs including web access and error streams. Filter by tail, since (RFC3339), and stream.", legacyPath: "/api/me/sites/{id}/logs", handler: s.handleMeSiteSubpath},
 		{method: GET, path: "/sites/{id}/env", scope: read, object: "site_environment", description: "List site environment entries. Secret values are write-only.", handler: s.handleSiteEnvironment},

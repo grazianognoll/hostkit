@@ -186,3 +186,7 @@ func (s *Store) SiteEnvironment() repository.SiteEnvironmentRepository {
 func (s *Store) DNSZones() repository.DNSZoneRepository {
 	return repository.SQLDNSZones{DB: s.db}
 }
+
+func (s *Store) Deployments() repository.DeploymentRepository {
+	return repository.SQLDeployments{DB: s.db}
+}

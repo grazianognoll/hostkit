@@ -316,7 +316,7 @@ func (e *Executor) siteComposeFiles(policy []byte, req containerInput) ([]string
 	sites := slices.Clone(req.Sites)
 	slices.SortFunc(sites, func(a, b siteDeployment) int { return cmp.Compare(a.ID, b.ID) })
 	type renderedSite struct {
-		manifest []byte
+		manifest siteManifest
 		config   map[string]string
 	}
 	rendered := make([]renderedSite, 0, len(sites))
@@ -337,11 +337,7 @@ func (e *Executor) siteComposeFiles(policy []byte, req containerInput) ([]string
 				manifest.Services[name] = service
 			}
 		}
-		content, err := yaml.Marshal(manifest)
-		if err != nil {
-			return nil, err
-		}
-		rendered = append(rendered, renderedSite{content, config})
+		rendered = append(rendered, renderedSite{manifest, config})
 	}
 	files := make([]string, 0, len(sites))
 	for i, site := range sites {
@@ -367,8 +363,17 @@ func (e *Executor) siteComposeFiles(policy []byte, req containerInput) ([]string
 				}
 			}
 		}
+		public, err := activeSitePublic(e.files, site.ID)
+		if err != nil {
+			return nil, err
+		}
+		bindSitePublic(&rendered[i].manifest, public)
+		content, err := yaml.Marshal(rendered[i].manifest)
+		if err != nil {
+			return nil, err
+		}
 		path := siteManifestPath(site.ID)
-		if err := atomicWrite(e.files, path, rendered[i].manifest, 0600); err != nil {
+		if err := atomicWrite(e.files, path, content, 0600); err != nil {
 			return nil, err
 		}
 		if _, keep := rendered[i].config[siteEnvPath(site.ID)]; !keep {

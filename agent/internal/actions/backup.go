@@ -487,7 +487,20 @@ func (e *Executor) backupSource(tenant string, asset backupAsset) (string, strin
 		if err != nil {
 			return "", "", err
 		}
-		parent, name = filepath.Join(home, tenant, "sites", asset.Name), "public"
+		siteID, err := strconv.ParseInt(asset.Name, 10, 64)
+		if err != nil || siteID <= 0 || strconv.FormatInt(siteID, 10) != asset.Name {
+			return "", "", fmt.Errorf("invalid backup site ID")
+		}
+		root, err := e.openTenant(tenant, false)
+		if err != nil {
+			return "", "", err
+		}
+		defer root.Close()
+		public, err := activeSitePublic(root, siteID)
+		if err != nil {
+			return "", "", err
+		}
+		parent, name = filepath.Join(home, tenant, filepath.Dir(public)), "public"
 	}
 	if asset.Kind == "mail" && filepath.IsAbs(parent) && filepath.Clean(parent) == parent && parent != "/" {
 		if err := trustedBackupDir(filepath.Dir(parent)); err != nil {

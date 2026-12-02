@@ -131,7 +131,7 @@ func TestV1RouteScopeAndTenantMatrix(t *testing.T) {
 		if other {
 			zone = "foreign.example.test"
 		}
-		path = strings.NewReplacer("{id}", strconv.FormatInt(id, 10), "{site}", strconv.FormatInt(site, 10), "{name}", "APP_ENV", "{domain}", zone, "{record}", strings.Repeat("a", 32)).Replace(path)
+		path = strings.NewReplacer("{id}", strconv.FormatInt(id, 10), "{site}", strconv.FormatInt(site, 10), "{dep}", strconv.FormatInt(job.ID, 10), "{name}", "APP_ENV", "{domain}", zone, "{record}", strings.Repeat("a", 32)).Replace(path)
 		if route.path == "/backups/snapshots" {
 			path += "?target=local"
 		}
@@ -141,6 +141,7 @@ func TestV1RouteScopeAndTenantMatrix(t *testing.T) {
 		return path
 	}
 	bodies := map[string]string{
+		"PUT /sites/{id}/deployment-settings":        `{"retain_releases":5}`,
 		"POST /sites/{id}/env":                       `{"name":"APP_ENV","value":"test","secret":false}`,
 		"PATCH /sites/{id}/env/{name}":               `{"value":"test","secret":false}`,
 		"POST /dns/zones/{domain}/records":           `{"type":"A","name":"@","content":"192.0.2.1","ttl":300}`,
