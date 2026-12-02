@@ -257,6 +257,8 @@ func TestWordPressCLICommands(t *testing.T) {
 			"POST", "/api/v1/sites/7/wordpress", `{"admin_email":"owner@example.test","admin_user":"site-admin","confirm_overwrite":true,"locale":"fr_FR","title":"Summer's blog"}`, true},
 		{[]string{"wordpress", "versions", "7"}, "GET", "/api/v1/sites/7/wordpress-versions", "", false},
 		{[]string{"wordpress", "status", "7"}, "GET", "/api/v1/sites/7/wordpress", "", false},
+		{[]string{"wordpress", "update", "7", "--major", "--plugins", "--themes", "--yes"}, "POST", "/api/v1/sites/7/wordpress/update",
+			`{"confirm":true,"core":"major","plugins":true,"themes":true}`, true},
 		{[]string{"wordpress", "resume", "7", "--yes"}, "POST", "/api/v1/sites/7/wordpress-resume", "", true},
 		{[]string{"wordpress", "password", "7", "--yes"}, "POST", "/api/v1/sites/7/wordpress-password", "", false},
 	} {

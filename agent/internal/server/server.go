@@ -163,7 +163,7 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Action == actions.ActionSetTenantSuspension || req.Action == actions.ActionTenantDeletionSuspend || req.Action == actions.ActionTenantErase || req.Action == actions.ActionWordPressInstall {
+	if req.Action == actions.ActionSetTenantSuspension || req.Action == actions.ActionTenantDeletionSuspend || req.Action == actions.ActionTenantErase || req.Action == actions.ActionWordPressInstall || actions.IsWordPressUpdateAction(req.Action) {
 		var input struct {
 			JobID int64 `json:"job_id"`
 		}
@@ -184,7 +184,7 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 			s.metrics.rejections.WithLabelValues("scope").Inc()
 		}
 		switch req.Action {
-		case actions.ActionWordPressPreflight, actions.ActionWordPressInstall, actions.ActionCronRun, actions.ActionSiteDeploy, actions.ActionSiteStop, actions.ActionSiteDelete, actions.ActionBackupRun, actions.ActionBackupRestore, actions.ActionSetDiskQuota, actions.ActionSetContainerLimits, actions.ActionDeployTenantStack, actions.ActionSetTenantSuspension, actions.ActionCreateLinuxUser, actions.ActionDeleteLinuxUser, actions.ActionRotateSFTPPassword, actions.ActionSetSFTPPasswordAuth, actions.ActionSyncAuthorizedKeys:
+		case actions.ActionWordPressSnapshot, actions.ActionWordPressUpdate, actions.ActionWordPressHealth, actions.ActionWordPressRestore, actions.ActionWordPressPreflight, actions.ActionWordPressInstall, actions.ActionCronRun, actions.ActionSiteDeploy, actions.ActionSiteStop, actions.ActionSiteDelete, actions.ActionBackupRun, actions.ActionBackupRestore, actions.ActionSetDiskQuota, actions.ActionSetContainerLimits, actions.ActionDeployTenantStack, actions.ActionSetTenantSuspension, actions.ActionCreateLinuxUser, actions.ActionDeleteLinuxUser, actions.ActionRotateSFTPPassword, actions.ActionSetSFTPPasswordAuth, actions.ActionSyncAuthorizedKeys:
 			slog.Warn("tenant host action failed", "action", req.Action, "job_id", req.JobID, "error", err)
 		}
 		detail := map[string]string{"error": err.Error()}

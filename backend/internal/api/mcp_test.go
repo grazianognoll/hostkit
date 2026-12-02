@@ -102,6 +102,8 @@ func TestMCPHTTP(t *testing.T) {
 		{"scope write without read", writeKey, "", POST, list, 200, `"name":"create_site"`, `"name":"list_sites"`},
 		{"own site", readKey, "", POST, mcpCall("get_site", fmt.Sprintf(`{"id":"%d"}`, owned.ID)), 200, "mcp-owned", "foreign"},
 		{"cross-tenant read", readKey, "", POST, mcpCall("get_site", fmt.Sprintf(`{"id":"%d"}`, f.foreignSite)), 200, "not_found", "foreign"},
+		{"WordPress update confirmation", writeKey, "", POST, mcpCall("update_wordpress", fmt.Sprintf(`{"id":"%d","core":"minor"}`, owned.ID)), 200, "confirmation_required", ""},
+		{"WordPress update scope", writeKey, "", POST, mcpCall("update_wordpress", fmt.Sprintf(`{"id":"%d","core":"minor","confirm":true,"wait_seconds":0}`, f.foreignSite)), 200, "not_found", "invalid_arguments"},
 		{"cross-tenant delete", writeKey, "", POST, mcpCall("delete_site", fmt.Sprintf(`{"id":"%d","confirm":true,"wait_seconds":0}`, f.foreignSite)), 200, "not_found", "foreign"},
 		{"scope call enforcement", writeKey, "", POST, mcpCall("list_sites", `{}`), 200, "scope_forbidden", "mcp-owned"},
 		{"create site", writeKey, "", POST, mcpCall("create_site", `{"name":"mcp-created","runtime":"static"}`), 200, "mcp-created", "isError\":true"},

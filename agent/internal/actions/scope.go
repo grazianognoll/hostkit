@@ -178,7 +178,7 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 		if action == ActionSiteFiles {
 			return scoped.siteFiles(ctx, tenant, payload)
 		}
-		if action == ActionWordPressInstall || action == ActionWordPressPreflight || action == ActionWordPressCoreVersion {
+		if action == ActionWordPressInstall || action == ActionWordPressPreflight || action == ActionWordPressCoreVersion || IsWordPressUpdateAction(action) {
 			return scoped.installWordPress(ctx, action, payload)
 		}
 		if action == ActionCronRun {

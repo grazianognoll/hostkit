@@ -7,6 +7,10 @@ import (
 )
 
 type WordPressInstall struct {
+	UpdateJobID    *int64    `json:"update_job_id,omitempty"`
+	UpdatePhase    int       `json:"update_phase"`
+	UpdateStatus   string    `json:"update_status,omitempty"`
+	UpdateReason   string    `json:"update_reason,omitempty"`
 	SiteID         int64     `json:"site_id"`
 	TenantID       int64     `json:"-"`
 	JobID          int64     `json:"job_id"`
@@ -28,6 +32,9 @@ type WordPressRepository interface {
 	Advance(context.Context, WordPressInstall, int, string) error
 	RemoveUnstarted(context.Context, WordPressInstall) error
 	ConsumeResult(context.Context, int64, int64) (string, error)
+	QueueUpdate(context.Context, WordPressInstall, int64) error
+	ResumeUpdateRollback(context.Context, WordPressInstall) error
+	CheckpointUpdate(context.Context, WordPressInstall, int, string, string, string) error
 }
 
 type SQLWordPress struct{ DB *sql.DB }
@@ -43,10 +50,10 @@ func (r SQLWordPress) Create(ctx context.Context, v WordPressInstall) error {
 func (r SQLWordPress) BySite(ctx context.Context, tenantID, siteID int64) (WordPressInstall, error) {
 	var v WordPressInstall
 	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT site_id, tenant_id, job_id, database_id,
-		database_user_id, grant_id, version, admin_user, hostname, status, phase, created_at, updated_at
+		database_user_id, grant_id, version, admin_user, hostname, status, phase, created_at, updated_at, update_job_id, update_phase, update_status, update_reason
 		FROM wordpress_installs WHERE tenant_id=$1 AND site_id=$2`, tenantID, siteID).
 		Scan(&v.SiteID, &v.TenantID, &v.JobID, &v.DatabaseID, &v.DatabaseUserID, &v.GrantID,
-			&v.Version, &v.AdminUser, &v.Hostname, &v.Status, &v.Phase, &v.CreatedAt, &v.UpdatedAt)
+			&v.Version, &v.AdminUser, &v.Hostname, &v.Status, &v.Phase, &v.CreatedAt, &v.UpdatedAt, &v.UpdateJobID, &v.UpdatePhase, &v.UpdateStatus, &v.UpdateReason)
 	return v, err
 }
 
@@ -88,4 +95,39 @@ func (r SQLWordPress) ConsumeResult(ctx context.Context, tenantID, siteID int64)
 	err = jobUpdated(conn.ExecContext(ctx, `UPDATE wordpress_installs SET encrypted_result=''
 		WHERE tenant_id=$1 AND site_id=$2 AND encrypted_result=$3`, tenantID, siteID, result))
 	return result, err
+}
+
+func (r SQLWordPress) QueueUpdate(ctx context.Context, v WordPressInstall, jobID int64) error {
+	return jobUpdated(DatabaseConn(ctx, r.DB).ExecContext(ctx, `UPDATE wordpress_installs
+		SET update_job_id=$1, update_phase=0, update_status='queued', update_reason='', updated_at=CURRENT_TIMESTAMP
+		WHERE tenant_id=$2 AND site_id=$3 AND status='installed'
+		AND update_status IN ('', 'succeeded', 'failed', 'rolled_back')
+		AND EXISTS (SELECT 1 FROM jobs WHERE id=$1 AND tenant_id=$2 AND type='wordpress_update')`,
+		jobID, v.TenantID, v.SiteID))
+}
+
+func (r SQLWordPress) CheckpointUpdate(ctx context.Context, v WordPressInstall, phase int, status, reason, version string) error {
+	if v.UpdateJobID == nil {
+		return ErrJobChanged
+	}
+	conn := DatabaseConn(ctx, r.DB)
+	if err := jobUpdated(conn.ExecContext(ctx, `UPDATE jobs SET worker_id=worker_id
+		WHERE id=$1 AND tenant_id=$2 AND status='running' AND worker_id=$3`, *v.UpdateJobID, v.TenantID, jobOwner(ctx))); err != nil {
+		return err
+	}
+	return jobUpdated(conn.ExecContext(ctx, `UPDATE wordpress_installs
+		SET update_phase=$1, update_status=$2, update_reason=$3, version=COALESCE(NULLIF($4,''), version), updated_at=CURRENT_TIMESTAMP
+		WHERE tenant_id=$5 AND site_id=$6 AND update_job_id=$7 AND update_phase=$8
+		AND update_status IN ('queued', 'running', 'rollback_failed')`,
+		phase, status, reason, version, v.TenantID, v.SiteID, *v.UpdateJobID, v.UpdatePhase))
+}
+
+func (r SQLWordPress) ResumeUpdateRollback(ctx context.Context, v WordPressInstall) error {
+	if v.UpdateJobID == nil {
+		return ErrJobChanged
+	}
+	return jobUpdated(DatabaseConn(ctx, r.DB).ExecContext(ctx, `UPDATE wordpress_installs
+		SET update_status='running', updated_at=CURRENT_TIMESTAMP
+		WHERE tenant_id=$1 AND site_id=$2 AND update_job_id=$3 AND update_status='rollback_failed'`,
+		v.TenantID, v.SiteID, *v.UpdateJobID))
 }

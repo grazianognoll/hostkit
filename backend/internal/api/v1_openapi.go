@@ -257,6 +257,8 @@ func v1Operation(route v1Route) v1Schema {
 		}
 		schema := v1FieldSchema(kind)
 		switch name {
+		case "core":
+			schema["enum"] = []string{"minor", "major", "none"}
 		case "confirm":
 			schema["const"] = true
 		case "backups":
@@ -362,7 +364,7 @@ var v1ResourceFields = map[string]string{
 	"deployment_settings":      "retain_releases:integer build_preset:string working_dir:string output_dir:string",
 	"release":                  "number:integer source:string git_url:string git_ref:string git_commit:string trigger_kind:string artifact_sha256:string status:string created_at:timestamp activated_at:timestamp size_bytes:integer pruned:boolean",
 	"cron_job":                 "tenant_id:id site_id:nullable_id schedule:string command:string timezone:string timeout_seconds:integer enabled:boolean next_at:timestamp requested_at:timestamp last_run_at:timestamp last_status:string last_exit_code:nullable_integer last_output:string created_at:timestamp updated_at:timestamp",
-	"wordpress":                "site_id:id job_id:id database_id:id database_user_id:id version:string admin_user:string hostname:string status:string phase:integer job_status:string error:string created_at:timestamp updated_at:timestamp",
+	"wordpress":                "site_id:id job_id:id update_job_id:id update_phase:integer update_status:string update_reason:string database_id:id database_user_id:id version:string admin_user:string hostname:string status:string phase:integer job_status:string error:string created_at:timestamp updated_at:timestamp",
 	"wordpress_versions":       "installed_version:string available_version:string check_failed:boolean plugin_updates:integer theme_updates:integer extension_check_failed:boolean",
 	"wordpress_password":       "password:string",
 	"site_php":                 "runtime_version:string settings:php_settings",

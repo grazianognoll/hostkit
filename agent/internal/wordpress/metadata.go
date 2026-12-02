@@ -16,9 +16,11 @@ const metadataLimit = 2 << 20
 // MetadataRelay lets a network-isolated WP-CLI invocation ask WordPress.org
 // for extension metadata over a private socket. It forwards only the form body.
 type MetadataRelay struct {
-	client *http.Client
-	failed atomic.Bool
-	calls  atomic.Int32
+	client   *http.Client
+	download *http.Client
+	bytes    atomic.Int64
+	failed   atomic.Bool
+	calls    atomic.Int32
 }
 
 func NewMetadataRelay(deniedCIDRs string) (*MetadataRelay, func(), error) {
@@ -33,6 +35,24 @@ func NewMetadataRelay(deniedCIDRs string) (*MetadataRelay, func(), error) {
 	return &MetadataRelay{client: client}, closeClient, nil
 }
 
+func NewUpdateRelay(deniedCIDRs string) (*MetadataRelay, func(), error) {
+	relay, closeAPI, err := NewMetadataRelay(deniedCIDRs)
+	if err != nil {
+		return nil, nil, err
+	}
+	download, closeDownload, err := guardedClient("downloads.wordpress.org", deniedCIDRs)
+	if err != nil {
+		closeAPI()
+		return nil, nil, err
+	}
+	download.Timeout = 70 * time.Second
+	relay.download = download
+	return relay, func() {
+		closeAPI()
+		closeDownload()
+	}, nil
+}
+
 func (m *MetadataRelay) Failed() bool { return m.failed.Load() }
 
 func (m *MetadataRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -42,12 +62,26 @@ func (m *MetadataRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 	}
 	kind := r.URL.Path
+	if m.download != nil {
+		switch {
+		case r.Method == http.MethodGet && !r.URL.IsAbs() && strings.HasPrefix(kind, "/package/"):
+			if err := m.servePackage(w, r); err != nil {
+				fail(http.StatusBadGateway)
+			}
+			return
+		case kind == "/core/version-check/1.7/", kind == "/core/checksums/1.0/":
+			if err := m.serveCoreMetadata(w, r); err != nil {
+				fail(http.StatusBadGateway)
+			}
+			return
+		}
+	}
 	if r.Method != http.MethodPost || r.URL.IsAbs() || r.URL.RawQuery != "" ||
 		(kind != "/plugins/update-check/1.1/" && kind != "/themes/update-check/1.1/") {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	if m.calls.Add(1) > 8 {
+	if m.calls.Add(1) > 8 && (m.download == nil || m.calls.Load() > 128) {
 		fail(http.StatusTooManyRequests)
 		return
 	}

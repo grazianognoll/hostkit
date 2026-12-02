@@ -80,7 +80,7 @@ func (s *Server) handleMeSiteSubpath(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if len(parts) == 2 || r.Method == http.MethodDelete {
+	if len(parts) == 2 || isWordPressUpdatePath(r, parts) || r.Method == http.MethodDelete {
 		s.handleSiteOperation(w, r, parts)
 		return
 	}
@@ -298,8 +298,12 @@ func (s *Server) queueSiteRouting(w http.ResponseWriter, r *http.Request, user r
 	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": id, "job_status": status})
 }
 
+func isWordPressUpdatePath(r *http.Request, parts []string) bool {
+	return r.Method == http.MethodPost && len(parts) == 3 && parts[1] == "wordpress" && parts[2] == "update"
+}
+
 func (s *Server) handleSiteOperation(w http.ResponseWriter, r *http.Request, parts []string) {
-	if len(parts) > 2 {
+	if len(parts) > 2 && !isWordPressUpdatePath(r, parts) {
 		http.NotFound(w, r)
 		return
 	}
@@ -313,6 +317,11 @@ func (s *Server) handleSiteOperation(w http.ResponseWriter, r *http.Request, par
 	site, err := s.store.Sites().ByID(ctx, id)
 	if err != nil || user.TenantID == nil || site.TenantID != *user.TenantID {
 		http.NotFound(w, r)
+		return
+	}
+
+	if isWordPressUpdatePath(r, parts) {
+		s.queueWordPressUpdate(w, r, site)
 		return
 	}
 

@@ -43,6 +43,7 @@ var commands = []command{
 	{"wordpress install", "POST", "/sites/{1}/wordpress", "title admin_user admin_email", "locale confirm-overwrite wait", true},
 	{"wordpress versions", "GET", "/sites/{1}/wordpress-versions", "", "", false},
 	{"wordpress status", "GET", "/sites/{1}/wordpress", "", "", false},
+	{"wordpress update", "POST", "/sites/{1}/wordpress/update", "", "major plugins themes wait", true},
 	{"wordpress resume", "POST", "/sites/{1}/wordpress-resume", "", "wait", true},
 	{"wordpress password", "POST", "/sites/{1}/wordpress-password", "", "", true},
 	{"php get", "GET", "/sites/{1}/php", "", "", false},
@@ -69,7 +70,7 @@ var commands = []command{
 	{"completion", "", "", "bash|zsh", "", false},
 }
 
-var switches = []string{"admin", "json", "yes", "wait", "f", "public", "create", "key-stdin", "purge-backups", "command-stdin", "tenant-wide", "confirm-overwrite"}
+var switches = []string{"admin", "json", "yes", "wait", "f", "public", "create", "key-stdin", "purge-backups", "command-stdin", "tenant-wide", "confirm-overwrite", "major", "plugins", "themes"}
 var fileRoute = regexp.MustCompile(`^/api/v1/sites/[1-9][0-9]{0,18}/files$`)
 var resourceID = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
@@ -216,6 +217,13 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		}
 	}
 	switch c.name {
+	case "wordpress update":
+		core := "minor"
+		if options["major"] != "" {
+			core = "major"
+		}
+		values["core"], values["confirm"] = core, true
+		values["plugins"], values["themes"] = options["plugins"] != "", options["themes"] != ""
 	case "wordpress install":
 		if locale := options["locale"]; locale != "" {
 			values["locale"] = locale

@@ -141,7 +141,8 @@ func TestV1RouteScopeAndTenantMatrix(t *testing.T) {
 		return path
 	}
 	bodies := map[string]string{
-		"POST /sites/{id}/wordpress": `{"title":"Example site","admin_user":"operator","admin_email":"operator@example.com"}`,
+		"POST /sites/{id}/wordpress/update": `{"core":"minor","confirm":true}`,
+		"POST /sites/{id}/wordpress":        `{"title":"Example site","admin_user":"operator","admin_email":"operator@example.com"}`,
 
 		"POST " + siteFilesPath:                      `{"operation":"list","path":"."}`,
 		"PATCH /notifications/preferences":           `{"quota":false}`,

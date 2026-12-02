@@ -138,6 +138,9 @@ func (w *Worker) processNext(ctx context.Context, claim func(context.Context) (r
 	if err := json.Unmarshal([]byte(job.Payload), &payload); err != nil {
 		return w.finish(ctx, job, repository.JobFailed, "invalid job payload")
 	}
+	if job.Type == WordPressUpdateAction && payload.Action == WordPressUpdateAction {
+		return w.updateWordPress(ctx, job, payload)
+	}
 	if job.Attempts > min(job.MaxAttempts, ActionMaxAttempts(payload.Action)) {
 		detail := "worker lease expired on the final attempt"
 		if job.Error != nil {
@@ -618,7 +621,7 @@ func ActionMaxAttempts(action string) int {
 	switch action {
 	case "collect_resource_usage", "collect_access_stats", "site_status", TenantInventoryAction, DatabaseQuotaRepairAction, postgresObjectRepairAction, PlanDatabaseQuotaAction, PlanMailQuotaAction:
 		return 5
-	case WordPressInstallAction, cpanel.SourcePullJob, cpanel.WebJob, "create_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys",
+	case WordPressInstallAction, WordPressUpdateAction, cpanel.SourcePullJob, cpanel.WebJob, "create_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys",
 		"set_disk_quota", "set_container_limits", "set_tenant_suspension", "site_start", "site_stop", "site_deploy", SiteApplyEnvironment, SiteApplyRuntime,
 		"mysql_create_database", "mysql_drop_database", "mysql_create_user", "mysql_set_password", "postgres_set_password", "mysql_drop_user", "mysql_grant", "mysql_revoke",
 		"postgres_create_database", "postgres_drop_database", "postgres_create_user", "postgres_drop_user", "postgres_grant", "postgres_revoke",

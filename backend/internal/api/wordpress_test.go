@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -39,6 +40,8 @@ func TestV1WordPressInstallResumesAndDeliversPasswordOnce(t *testing.T) {
 
 			var mu sync.Mutex
 			var requests []string
+			failUpdate, failHealth, failRestores := true, false, 0
+
 			var adminPassword, dbPassword string
 			failInstalls, refuseWebroot := 3, true
 			agent := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +56,39 @@ func TestV1WordPressInstallResumesAndDeliversPasswordOnce(t *testing.T) {
 				requests = append(requests, req.Action)
 				out := agentclient.ExecuteResponse{Status: "ok"}
 				switch req.Action {
+				case "wordpress_snapshot", jobs.WordPressUpdateAction, "wordpress_health", "wordpress_restore":
+					var fields struct {
+						jobs.WordPressUpdateInput
+						JobID  int64  `json:"job_id"`
+						DBName string `json:"db_name"`
+					}
+					if json.Unmarshal(req.Payload, &fields) != nil || fields.JobID != req.JobID || req.JobID <= 0 ||
+						fields.SiteID != site.ID || fields.Core != "minor" || !fields.Plugins ||
+						!strings.HasPrefix(fields.DBName, tenant.SystemID+"_") || strings.Contains(string(req.Payload), "password") {
+						t.Error("WordPress update carried unexpected scope or credentials")
+					}
+					switch req.Action {
+					case "wordpress_snapshot":
+						out.Output = "snapshot"
+					case jobs.WordPressUpdateAction:
+						out.Output = "updated"
+						if failUpdate {
+							out.Status = "error"
+							failUpdate = false
+						}
+					case "wordpress_health":
+						out.Output = "7.1.6"
+						if failHealth {
+							out.Status = "error"
+						}
+					case "wordpress_restore":
+						out.Output = "restored"
+						if failRestores > 0 {
+							failRestores--
+							out.Status = "error"
+						}
+					}
+
 				case "wordpress_core_version":
 					var fields struct {
 						SiteID   int64  `json:"site_id"`
@@ -213,6 +249,109 @@ func TestV1WordPressInstallResumesAndDeliversPasswordOnce(t *testing.T) {
 			if strings.Contains(job.Payload, savedAdminPassword) || strings.Contains(job.Payload, savedDBPassword) || strings.Contains(job.Payload, "enc:v1:") {
 				t.Fatal("terminal job retained credentials")
 			}
+			update := path + "/update"
+			options := `{"core":"minor","plugins":true,"confirm":true}`
+			call(POST, update, foreignKey, options, "", 404)
+			for _, invalid := range []string{
+				`{"core":"minor"}`, `{"core":"major","confirm":false}`,
+				`{"core":"none","confirm":true}`, `{"core":"--force","confirm":true}`,
+				`{"core":"major","confirm":true,"site_id":2}`, `{"core":"minor","confirm":"true"}`,
+			} {
+				call(POST, update, key, invalid, "", 400)
+			}
+
+			for _, tc := range []struct {
+				name    string
+				phase   int
+				status  string
+				actions []string
+			}{
+				{"update failure", 0, "rolled_back", []string{"wordpress_snapshot", "wordpress_update", "wordpress_restore"}},
+				{"resume after snapshot", 1, "succeeded", []string{"wordpress_update", "wordpress_health"}},
+				{"resume after update", 2, "succeeded", []string{"wordpress_health"}},
+				{"resume during rollback", 3, "rolled_back", []string{"wordpress_restore"}},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					call(POST, update, key, options, "", 202)
+					call(POST, update, key, options, "", 409)
+					if tc.phase > 0 {
+						claimed, err := f.store.Jobs().ClaimNextPending(ctx)
+						claimed = v1TestValue(t, claimed, err)
+						saved, err := f.store.WordPress().BySite(ctx, tenantID, site.ID)
+						saved = v1TestValue(t, saved, err)
+						reason := ""
+						if tc.phase == 3 {
+							reason = "WordPress health check failed after the update"
+						}
+						err = f.store.WithDatabaseTransaction(repository.WithJobOwner(ctx, claimed), tenantID, func(ctx context.Context) error {
+							return f.store.WordPress().CheckpointUpdate(ctx, saved, tc.phase, "running", reason, "")
+						})
+						if err != nil {
+							t.Fatal(err)
+						}
+						if _, err := f.db.ExecContext(ctx, "UPDATE jobs SET lease_until=NULL WHERE id=$1", claimed.ID); err != nil {
+							t.Fatal(err)
+						}
+					}
+					mu.Lock()
+					requests = nil
+					mu.Unlock()
+					if err := worker.ProcessOnce(ctx); err != nil {
+						t.Fatal(err)
+					}
+					mu.Lock()
+					actual := slices.Clone(requests)
+					mu.Unlock()
+					if !slices.Equal(actual, tc.actions) {
+						t.Fatalf("executed %v, want %v", actual, tc.actions)
+					}
+					got := call(GET, path, key, "", "", 200)["data"].(map[string]any)
+					if got["update_status"] != tc.status || got["status"] != "installed" || got["update_phase"] != float64(4) {
+						t.Fatalf("unexpected update status: %v", got)
+					}
+					if tc.status == "rolled_back" && got["update_reason"] == nil || tc.status == "succeeded" && got["version"] != "7.1.6" {
+						t.Fatalf("unexpected update outcome: %v", got)
+					}
+				})
+			}
+
+			mu.Lock()
+			failHealth, failRestores = true, 3
+			requests = nil
+			mu.Unlock()
+			call(POST, update, key, options, "", 202)
+			for range 3 {
+				if err := worker.ProcessOnce(ctx); err != nil {
+					t.Fatal(err)
+				}
+				install, err := f.store.WordPress().BySite(ctx, tenantID, site.ID)
+				install = v1TestValue(t, install, err)
+				if _, err := f.db.ExecContext(ctx, "UPDATE jobs SET next_run_at=CURRENT_TIMESTAMP WHERE id=$1", *install.UpdateJobID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			last := call(GET, path, key, "", "", 200)["data"].(map[string]any)
+			if last["update_status"] != "rollback_failed" {
+				t.Fatalf("expected failed rollback, got %v", last)
+			}
+			call(POST, update, key, options, "", 409)
+			call(POST, path+"-resume", foreignKey, "{}", "", 404)
+			call(POST, path+"-resume", key, "{}", "", 202)
+			if err := worker.ProcessOnce(ctx); err != nil {
+				t.Fatal(err)
+			}
+			mu.Lock()
+			got = slices.Clone(requests)
+			mu.Unlock()
+			want = []string{"wordpress_snapshot", "wordpress_update", "wordpress_health", "wordpress_restore", "wordpress_restore", "wordpress_restore", "wordpress_restore"}
+			if !slices.Equal(got, want) {
+				t.Fatalf("rollback retry replayed another phase: %v", got)
+			}
+			last = call(GET, path, key, "", "", 200)["data"].(map[string]any)
+			if last["update_status"] != "rolled_back" || last["update_reason"] != "WordPress health check failed after the update" {
+				t.Fatalf("retry did not complete rollback: %v", last)
+			}
+
 		})
 	}
 }

@@ -3424,8 +3424,8 @@ func (s *Server) enqueueAgentJob(ctx context.Context, user repository.User, tena
 		key = &value
 	}
 	jobType := "agent_action"
-	if payload.Action == jobs.WordPressInstallAction {
-		jobType = jobs.WordPressInstallAction
+	if payload.Action == jobs.WordPressInstallAction || payload.Action == jobs.WordPressUpdateAction {
+		jobType = payload.Action
 	}
 	return s.store.Jobs().Create(ctx, repository.Job{
 		IdempotencyKey: key,
