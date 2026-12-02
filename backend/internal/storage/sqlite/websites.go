@@ -186,3 +186,12 @@ func (r *siteRepository) DueRouting(ctx context.Context, now int64) ([]repositor
 func (r *siteRepository) ClaimRouting(ctx context.Context, siteID, now, retry int64) error {
 	return r.db.QueryRowContext(ctx, `UPDATE sites SET routing_retry_at=? WHERE id=? AND routing_retry_at<=? RETURNING id`, retry, siteID, now).Scan(&siteID)
 }
+
+func (r *siteRepository) PHPSettings(ctx context.Context, tenantID, siteID int64) (version, settings string, err error) {
+	err = repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `SELECT runtime_version, php_settings FROM sites WHERE tenant_id=$1 AND id=$2 AND runtime='php'`, tenantID, siteID).Scan(&version, &settings)
+	return version, settings, err
+}
+
+func (r *siteRepository) SetPHPSettings(ctx context.Context, tenantID, siteID int64, settings string) error {
+	return repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `UPDATE sites SET php_settings=$3, updated_at=CURRENT_TIMESTAMP WHERE tenant_id=$1 AND id=$2 AND runtime='php' RETURNING id`, tenantID, siteID, settings).Scan(&siteID)
+}

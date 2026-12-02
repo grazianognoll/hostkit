@@ -103,7 +103,19 @@ Route `/api/*`, `/llms.txt`, and `/mcp` to the Go API. The systemd production an
 | `sites:write` | `DELETE /sites/{id}/env/{name}?confirm=true` | Remove a variable |
 | `sites:write` | `PATCH /sites/{id}` | Queue a validated runtime change. Supported versions are PHP 8.2, 8.3 and 8.4, and Node 22 |
 | `deploy` | `POST /sites/{id}/restart` | Restart existing containers for an active site |
-| `read` | `GET /sites/{id}/logs?tail=200&stream=all` | Return recent logs in `data.text` |
+| `read` | `GET /sites/{id}/php` | Read the saved PHP version and overrides |
+| `sites:write` | `PATCH /sites/{id}/php` | Update the PHP version or overrides and queue an apply job |
+| `read` | `GET /sites/{id}/logs?tail=200&stream=access` | Return recent logs in `data.text` |
+
+PHP configuration accepts `runtime_version` and a `settings` object with string values. Use a JSON `null` value to restore the default for a setting. For example:
+
+```json
+{"runtime_version":"8.4","settings":{"memory_limit":"32M","max_execution_time":"60","extensions":"intl,gd","display_errors":null}}
+```
+
+Omitted settings retain their saved values. Check the apply job for the live result. [PHP settings and image setup](WEBSITES.md#php-settings)
+
+Site log streams are `access` (web stdout), `error` (web stderr), and `php` (FPM stderr). `all` is the default. Legacy `stdout` and `stderr` selectors still combine matching containers. Use `since` and `until` RFC3339 timestamps and `grep` for a case-sensitive literal substring of up to 256 UTF-8 bytes. Filtering runs after masking and applies within the bounded tail.
 
 Environment mutations return the apply job. Use the job status to confirm application. A successful job for a draft or stopped site saves the change for its next deployment or start. Secret values are write-only. Environment list results use `data.entries`. Read the [website operations guide](WEBSITES.md#environment-and-logs) for value limits, Compose requirements and log retention.
 

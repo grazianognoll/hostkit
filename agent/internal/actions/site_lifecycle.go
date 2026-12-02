@@ -475,7 +475,8 @@ func (site *siteDeployment) useDeployedRuntime(manifest siteManifest) error {
 			return nil
 		}
 		for version, image := range sitePHPImages {
-			if fpm.Image == image {
+			if fpm.Image == image || fpm.Image == extendedPHPImage(version) {
+				site.PHPSettings = manifest.PHPSettings
 				site.Runtime, site.Version = "php", version
 				return nil
 			}

@@ -16,7 +16,7 @@ export const routes = [
   ["/settings/password", "Change password", "client"],
   ["/settings/profile", "Profile", "client"],
   ["/settings/security", "Security", "client"],
-  ["/sites/domains", "Sites and domains", "client", undefined, ["Environment", "Logs", "Deployments"]],
+  ["/sites/domains", "Sites and domains", "client", undefined, ["Environment", "PHP", "Logs", "Deployments"]],
   ["/mfa/passkey", "Passkeys", "client"],
   ["/mfa/totp", "Set up an authenticator", "client"],
   ["/admin/api-keys", "Admin API keys", "admin"],

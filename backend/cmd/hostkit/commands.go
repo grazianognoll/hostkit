@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type command struct {
@@ -32,7 +33,9 @@ var commands = []command{
 	{"sites show", "GET", "/sites/{1}", "", "", false},
 	{"sites delete", "DELETE", "/sites/{1}", "", "wait", true},
 	{"deploy", "POST", "/sites/{1}/deploy", "", "git ref tar wait", false},
-	{"logs", "GET", "/sites/{1}/logs", "", "f deployment tail", false},
+	{"logs", "GET", "/sites/{1}/logs", "", "f deployment tail stream since until grep", false},
+	{"php get", "GET", "/sites/{1}/php", "", "", false},
+	{"php set", "PATCH", "/sites/{1}/php", "key=value ...", "wait", false},
 	{"rollback", "POST", "/sites/{1}/rollback", "", "release wait", true},
 	{"env set", "PATCH", "/sites/{1}/env/{2}", "", "public create wait", false},
 	{"env unset", "DELETE", "/sites/{1}/env/{2}", "", "wait", true},
@@ -171,7 +174,12 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		op.path = strings.ReplaceAll(op.path, placeholder, args[index])
 	}
 	fields := strings.Fields(c.fields)
-	if len(args) != numPath+len(fields) {
+	if c.name == "php set" {
+		if len(args) <= numPath {
+			return op, errors.New("provide at least one PHP key=value")
+		}
+		fields = nil
+	} else if len(args) != numPath+len(fields) {
 		return op, errors.New("wrong number of arguments")
 	}
 	for i, field := range fields {
@@ -244,12 +252,54 @@ func (c command) operation(args []string, options map[string]string, readInput f
 			op.path = strings.TrimSuffix(op.path, "/deploy") + "/deployments"
 			op.archive = archive
 		}
+	case "php set":
+		settings := map[string]any{}
+		for _, pair := range args[numPath:] {
+			key, value, ok := strings.Cut(pair, "=")
+			if !ok || key == "" {
+				return op, errors.New("expected a PHP key=value pair")
+			}
+			if key == "runtime_version" {
+				if values[key] != nil || value == "" {
+					return op, errors.New("provide one PHP runtime_version")
+				}
+				values[key] = value
+				continue
+			}
+			if _, exists := settings[key]; exists {
+				return op, errors.New("duplicate PHP setting")
+			}
+			settings[key] = value
+			if value == "" && key != "extensions" {
+				settings[key] = nil
+			}
+		}
+		if len(settings) > 0 {
+			values["settings"] = settings
+		}
 	case "logs":
 		if deployment := options["deployment"]; deployment != "" {
-			if !resourceID.MatchString(deployment) || options["tail"] != "" {
-				return op, errors.New("deployment logs require a numeric ID and do not accept --tail")
+			if !resourceID.MatchString(deployment) {
+				return op, errors.New("deployment logs require a numeric ID")
+			}
+			for _, name := range []string{"tail", "stream", "since", "until", "grep"} {
+				if _, ok := options[name]; ok {
+					return op, errors.New("site log filters cannot be used with --deployment")
+				}
 			}
 			op.path = strings.TrimSuffix(op.path, "/logs") + "/deployments/" + deployment + "/logs"
+		}
+		for _, name := range []string{"stream", "since", "until", "grep"} {
+			value, present := options[name]
+			if !present {
+				continue
+			}
+			if name == "since" || name == "until" {
+				if duration, err := time.ParseDuration(value); err == nil && duration > 0 {
+					value = time.Now().UTC().Add(-duration).Format(time.RFC3339)
+				}
+			}
+			query.Set(name, value)
 		}
 	case "notifications set":
 		for _, name := range []string{"quota", "certificate"} {

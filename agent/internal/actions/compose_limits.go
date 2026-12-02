@@ -12,6 +12,8 @@ import (
 )
 
 type containerInput struct {
+	adjustPHPBudget bool
+	validatePHP     bool
 	TotalCPU        int `json:"total_cpu_cores"`
 	TotalMemory     int `json:"total_memory_mb"`
 	TotalPIDs       int `json:"total_pids"`

@@ -73,10 +73,11 @@ export async function mockApi(page, role) {
       "GET /api/admin/tenants/1/billing/outbox",
     ].includes(key);
     const keyRequest = /^\/api\/(?:me|admin)\/api-keys(?:\/\d+|\/revoke-all)?$/.test(url.pathname);
+    const phpMutation = key === "PATCH /api/me/sites/1/php";
     const envMutation = method !== "GET" && /^\/api\/me\/sites\/1\/env(?:\/[A-Z0-9_]+)?$/.test(url.pathname);
     const cronItem = url.pathname.match(/^\/api\/me\/cron\/(\d+)(\/run)?$/);
     const mutation = mutations[key] ?? mutations[template];
-    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || cronItem || mutation || envMutation || loginFinish || keyRequest)) {
+    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || cronItem || mutation || envMutation || phpMutation || loginFinish || keyRequest)) {
       unmocked.push(`${key}${url.search}`);
       return send(404, { error: "Unmocked API call" });
     }
@@ -127,6 +128,22 @@ export async function mockApi(page, role) {
       if (method === "PATCH") Object.assign(job, request.postDataJSON());
       if (method === "POST") Object.assign(job, { last_status: "succeeded", last_exit_code: 0, last_output: "Command complete", last_run_at: 1767355200 });
       return send(mutation[0], safe(job));
+    }
+    if (phpMutation) {
+      const input = request.postDataJSON();
+      call.body = input;
+      const php = data["GET /api/me/sites/1/php"];
+      if (input.runtime_version) php.runtime_version = input.runtime_version;
+      for (const [name, value] of Object.entries(input.settings || {})) {
+        if (value === null) delete php.settings[name];
+        else php.settings[name] = value;
+      }
+      return send(202, { job_id: 8, job_status: "queued" });
+    }
+    if (key === "GET /api/me/sites/1/logs") {
+      const log = data[key].text;
+      const grep = url.searchParams.get("grep");
+      return send(200, { text: grep ? log.split("\n").filter((line) => line.includes(grep)).join("\n") : log });
     }
     if (envMutation) {
       const entries = data["GET /api/me/sites/1/env"].entries;

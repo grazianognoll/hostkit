@@ -12,13 +12,18 @@ hostkit sites show 42
 hostkit domains add 42 docs.example.com
 hostkit domains verify 16 --wait
 hostkit deploy 42 --git https://git.example.com/team/docs.git --ref main --wait
+hostkit logs 42 --stream php --since 1h --grep "Fatal error"
 hostkit logs 42 --deployment 91 -f
+hostkit php get 42
+hostkit php set 42 runtime_version=8.4 memory_limit=32M display_errors=off --wait
 hostkit rollback 42 --release 2 --yes --wait
 ```
 
 Use numeric resource IDs from the API. `deploy SITE` deploys existing site content. `deploy SITE --tar FILE` streams a gzip-compressed tar archive. Supply `--wait` for up to 60 seconds of inline job waiting. A queued response includes its identifier. Resume with `hostkit jobs wait JOB` using a key with `read` scope. For deployment status with a deploy-only key, use `hostkit api GET /sites/42/deployments/91`.
 
-`logs SITE` reads recent runtime logs. `-f` polls every five seconds. Runtime logs are bounded text snapshots and may overlap between polls. Deployment logs use API event cursors and finish when the deployment ends.
+`logs SITE` reads recent runtime logs. `-f` polls every five seconds. Runtime logs are bounded text snapshots and may overlap between polls. Use `--stream access|error|php`, `--since` and `--until` with RFC3339 timestamps or relative durations such as `1h`, and `--grep` for literal matching. Redirect the command output to save a text file. Deployment logs use API event cursors and finish when the deployment ends.
+
+`php set SITE key=value ...` updates the listed overrides. Leave the value empty to reset an override, for example `hostkit php set 42 memory_limit=`. Use `extensions=intl,gd,zip` to set the optional module list and `extensions=` to clear it. `--wait` can return a pending job if application takes longer than the wait window. Check the job before assuming a live site has changed. [PHP settings](WEBSITES.md#php-settings)
 
 | Area | Commands |
 | --- | --- |

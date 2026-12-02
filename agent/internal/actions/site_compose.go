@@ -2,6 +2,7 @@ package actions
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"syscall"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -18,6 +20,7 @@ const siteWebRoot = "/srv/site"
 const siteEdgeNetwork = "hostkit-edge"
 
 type siteDeployment struct {
+	PHPSettings         map[string]string        `json:"php_settings,omitempty"`
 	ID                  int64                    `json:"id"`
 	Runtime             string                   `json:"runtime"`
 	Version             string                   `json:"version"`
@@ -29,8 +32,9 @@ type siteDeployment struct {
 }
 
 type siteManifest struct {
-	Services map[string]siteService `yaml:"services"`
-	Networks map[string]siteNetwork `yaml:"networks"`
+	PHPSettings map[string]string      `yaml:"x-hostkit-php-settings,omitempty"`
+	Services    map[string]siteService `yaml:"services"`
+	Networks    map[string]siteNetwork `yaml:"networks"`
 }
 
 type siteService struct {
@@ -43,6 +47,7 @@ type siteService struct {
 	DependsOn      []string          `yaml:"depends_on,omitempty"`
 	Environment    map[string]string `yaml:"environment,omitempty"`
 	EnvFile        []siteEnvFile     `yaml:"env_file,omitempty"`
+	PullPolicy     string            `yaml:"pull_policy,omitempty"`
 	Init           bool              `yaml:"init,omitempty"`
 	Healthcheck    *siteHealthcheck  `yaml:"healthcheck,omitempty"`
 }
@@ -159,28 +164,46 @@ func renderSite(tenant string, site siteDeployment, uid string, cpu float64, mem
 		if !ok {
 			return siteManifest{}, nil, fmt.Errorf("unsupported PHP version")
 		}
+		if err := validatePHP(site.PHPSettings, memory, pids); err != nil {
+			return siteManifest{}, nil, err
+		}
+		manifest.PHPSettings = site.PHPSettings
+		if site.PHPSettings["extensions"] != "" {
+			image = extendedPHPImage(site.Version)
+		}
 		fpmName := prefix + "-fpm"
 		fpm := siteService{
 			composeService: limitedService(image, uid, cpu, memory, pids),
 			Restart:        "unless-stopped",
 			Networks:       []string{prefix + "-db"}, Volumes: []siteBind{bind},
 		}
+		if site.PHPSettings["extensions"] != "" {
+			fpm.PullPolicy = "never"
+		}
 		socket := readOnlySiteBind(siteSocketPath(site.ID), "/run/hostkit-fpm")
 		web.Volumes = append(web.Volumes, socket)
 		socket.ReadOnly = false
 		fpm.Volumes = append(fpm.Volumes, socket)
-		children := max(1, min(4, memory/64))
-		ini := mountConfig(&fpm, "php.ini", fmt.Sprintf(sitePHPIni, max(8, min(128, memory/children/2))))
-		poolConfig := fmt.Sprintf(siteFPMConfig, children)
+		iniContent, poolConfig, post, timeout := renderPHP(site.PHPSettings, memory)
+		ini := mountConfig(&fpm, "php.ini", iniContent)
+		if post > 10 {
+			web.Tmpfs = []string{fmt.Sprintf("/tmp:rw,noexec,nosuid,nodev,mode=1777,size=%dm", max(64, post+16))}
+			fpm.Tmpfs = []string{fmt.Sprintf("/tmp:rw,noexec,nosuid,nodev,mode=1777,size=%dm", max(64, post+16))}
+		}
 		for _, name := range names {
 			poolConfig += fmt.Sprintf("env[%s] = $%s\n", name, name)
 		}
 		pool := mountConfig(&fpm, "fpm.conf", poolConfig)
 		setEnv(&fpm)
+		fpm.Environment = map[string]string{"PHP_INI_SCAN_DIR": ""}
 		fpm.Entrypoint = []string{"php-fpm", "-F", "-c", ini, "-y", pool}
+		fpm.Healthcheck = &siteHealthcheck{
+			Test:     []string{"CMD", "php", "-n", "-r", `exit(@stream_socket_client("unix:///run/hostkit-fpm/site.sock") === false ? 1 : 0);`},
+			Interval: "2s", Timeout: "2s", Retries: 10,
+		}
 		manifest.Services[fpmName] = fpm
 		web.DependsOn = []string{fpmName}
-		index, phpHandler = "index.php index.html", sitePHPHandler
+		index, phpHandler = "index.php index.html", fmt.Sprintf(sitePHPHandler, post, timeout+5)
 	case "node":
 		if site.Version != "22" {
 			return siteManifest{}, nil, fmt.Errorf("unsupported Node version")
@@ -325,6 +348,9 @@ func (e *Executor) siteComposeFiles(policy []byte, req containerInput) ([]string
 		if i > 0 && sites[i-1].ID == site.ID {
 			return nil, fmt.Errorf("duplicate tenant site ID")
 		}
+		if req.adjustPHPBudget && site.Runtime == "php" {
+			site.PHPSettings = phpSettingsForBudget(site.PHPSettings, memory, pids)
+		}
 		manifest, config, err := renderSite(req.Tenant, site, uid, cpu, memory, pids)
 		if err != nil {
 			return nil, err
@@ -368,6 +394,17 @@ func (e *Executor) siteComposeFiles(policy []byte, req containerInput) ([]string
 			return nil, err
 		}
 		bindSitePublic(&rendered[i].manifest, public)
+		if site.Runtime == "php" && (len(site.PHPSettings) > 0 || req.validatePHP) {
+			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+			home, err := e.trustedTenantPath(req.Tenant)
+			if err == nil {
+				err = e.checkPHPConfig(ctx, home, rendered[i].manifest.Services[fmt.Sprintf("site-%d-fpm", site.ID)], rendered[i].manifest.PHPSettings["extensions"])
+			}
+			cancel()
+			if err != nil {
+				return nil, err
+			}
+		}
 		content, err := yaml.Marshal(rendered[i].manifest)
 		if err != nil {
 			return nil, err

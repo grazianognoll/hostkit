@@ -19,6 +19,8 @@ for (const { url, heading, role, tabs } of routes) {
           await page.getByRole("tab", { name: tab, exact: true }).click();
           if (tab === "Environment") {
             await expect(page.getByRole("region", { name: "Environment variables" })).toBeVisible();
+          } else if (tab === "PHP") {
+            await expect(page.getByLabel("PHP version")).toBeVisible();
           } else if (tab === "Logs") {
             await expect(page.getByRole("region", { name: "Site logs" })).toBeVisible();
           } else if (tab === "Cron jobs") {

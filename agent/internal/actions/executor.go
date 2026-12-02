@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -133,7 +134,7 @@ func (e *Executor) execute(action string, payload json.RawMessage) (string, erro
 	}
 }
 
-func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate, targeted bool) (string, error) {
+func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate, targeted bool) (_ string, resultErr error) {
 	var req containerInput
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
@@ -165,6 +166,7 @@ func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate, 
 			return "", err
 		}
 	}
+	req.adjustPHPBudget = update && !targeted
 	const composePath = "compose.yml"
 	original, err := e.files.ReadFile(composePath)
 	if os.IsNotExist(err) && (len(req.Sites) > 0 || req.HasPanelSites) {
@@ -211,6 +213,62 @@ func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate, 
 			retiring[fpm] = true
 		}
 	}
+	startedPHPTransition := false
+	waitTimeout := "100"
+	if targeted && !update && req.Sites[0].Runtime == "php" {
+		exists, err := e.siteManifestExists(req.SiteID)
+		if err != nil {
+			return "", err
+		}
+		var previous siteManifest
+		if exists {
+			previous, err = e.readSiteManifest(req.SiteID)
+		}
+		if err != nil {
+			return "", err
+		}
+		if _, php := previous.Services[fmt.Sprintf("site-%d-fpm", req.SiteID)]; php {
+			req.validatePHP = true
+			if _, err := e.files.Lstat(siteStopPath(req.SiteID)); os.IsNotExist(err) {
+				manifestPath := siteManifestPath(req.SiteID)
+				priorManifest, err := e.files.ReadFile(manifestPath)
+				if err != nil {
+					return "", err
+				}
+				envPath := siteEnvPath(req.SiteID)
+				priorEnv, envErr := e.files.ReadFile(envPath)
+				if envErr != nil && !os.IsNotExist(envErr) {
+					return "", envErr
+				}
+				// Leave time for rollback within the worker's three-minute agent call.
+				waitTimeout = "55"
+				defer func() {
+					if resultErr == nil {
+						return
+					}
+					current, err := e.files.ReadFile(manifestPath)
+					var restoreErr error
+					if err != nil || !bytes.Equal(current, priorManifest) {
+						restoreErr = atomicWrite(e.files, manifestPath, priorManifest, 0600)
+					}
+					if restoreErr == nil {
+						restoreErr = e.restorePHPEnvironment(envPath, priorEnv, envErr == nil, req.UID)
+					}
+					if restoreErr == nil && startedPHPTransition {
+						service := fmt.Sprintf("site-%d-", req.SiteID)
+						rollbackCtx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
+						defer cancel()
+						restoreErr = e.recreateSite(rollbackCtx, req.Tenant, tenantDir, req.SiteID, []string{service + "web", service + "fpm"})
+					}
+					if restoreErr != nil {
+						resultErr = errors.Join(resultErr, fmt.Errorf("PHP configuration rollback failed: %w", restoreErr))
+					}
+				}()
+			} else if err != nil {
+				return "", err
+			}
+		}
+	}
 	var stop []string
 	if len(req.Sites) > 0 {
 		req.allocated, stop, err = e.allocateRuntime(ctx, tenantDir, req, replacingSiteServices(req.Sites), retiring, 0)
@@ -237,6 +295,7 @@ func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate, 
 	if err := atomicWrite(e.files, composePath, content, 0600); err != nil {
 		return "", err
 	}
+	startedPHPTransition = req.validatePHP
 	if err := e.stopRuntimeTransition(ctx, stop); err != nil {
 		return "", err
 	}
@@ -247,7 +306,7 @@ func (e *Executor) deployTenantStack(payload json.RawMessage, update, recreate, 
 	for _, file := range files {
 		args = append(args, "-f", file)
 	}
-	args = append(args, "--project-directory", tenantDir, "up", "-d", "--wait", "--wait-timeout", "100")
+	args = append(args, "--project-directory", tenantDir, "up", "-d", "--wait", "--wait-timeout", waitTimeout)
 	if req.SiteID == 0 && len(req.Sites) == 0 && !req.HasPanelSites {
 		args = append(args, "--remove-orphans")
 	}

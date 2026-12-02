@@ -308,6 +308,10 @@ func (s *Server) handleSiteOperation(w http.ResponseWriter, r *http.Request, par
 		s.siteLogs(w, r, site)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "php" && (r.Method == http.MethodGet || r.Method == http.MethodPatch) {
+		s.sitePHP(w, r, site)
+		return
+	}
 	var action string
 	if len(parts) == 1 && r.Method == http.MethodDelete {
 		action = "site_delete"
