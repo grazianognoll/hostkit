@@ -236,7 +236,7 @@ func (s *Server) serveV1(w http.ResponseWriter, r *http.Request, route v1Route) 
 		}
 	}
 
-	if route.path == siteFilesPath && r.Header.Get("Idempotency-Key") != "" {
+	if (route.path == siteFilesPath || route.path == wordpressPasswordPath) && len(r.Header.Values("Idempotency-Key")) != 0 {
 		writeV1Error(w, 400, "invalid_request", map[string]any{"param": "Idempotency-Key"})
 		return
 	}

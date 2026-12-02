@@ -94,6 +94,17 @@ hostkit notifications set --quota=false --certificate=true
 
 Use a customer key with `read` for retrieval and `notifications:write` for updates. Supply at least one flag to `set`. [Customer notifications](NOTIFICATIONS.md)
 
+### WordPress
+
+```sh
+hostkit wordpress install 42 "My blog" site-admin operator@example.com --locale fr_FR --yes
+hostkit wordpress status 42
+hostkit wordpress password 42 --yes
+hostkit wordpress resume 42 --yes
+```
+
+Pass `--confirm-overwrite` when intentionally replacing a non-empty webroot. Use `password` only when ready to save the credential, since it consumes the saved result. [WordPress setup and recovery](WORDPRESS.md)
+
 ## Stripe billing
 
 `hostkit billing invoices` uses a customer key with `billing:read`. Pass `--offset` with the preceding response’s `next_offset` for more history. Values in each invoice use the indicated currency’s minor units.

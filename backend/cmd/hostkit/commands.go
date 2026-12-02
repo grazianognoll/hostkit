@@ -40,6 +40,10 @@ var commands = []command{
 	{"sites delete", "DELETE", "/sites/{1}", "", "wait", true},
 	{"deploy", "POST", "/sites/{1}/deploy", "", "git ref tar wait", false},
 	{"logs", "GET", "/sites/{1}/logs", "", "f deployment tail stream since until grep", false},
+	{"wordpress install", "POST", "/sites/{1}/wordpress", "title admin_user admin_email", "locale confirm-overwrite wait", true},
+	{"wordpress status", "GET", "/sites/{1}/wordpress", "", "", false},
+	{"wordpress resume", "POST", "/sites/{1}/wordpress-resume", "", "wait", true},
+	{"wordpress password", "POST", "/sites/{1}/wordpress-password", "", "", true},
 	{"php get", "GET", "/sites/{1}/php", "", "", false},
 	{"php set", "PATCH", "/sites/{1}/php", "key=value ...", "wait", false},
 	{"rollback", "POST", "/sites/{1}/rollback", "", "release wait", true},
@@ -64,7 +68,7 @@ var commands = []command{
 	{"completion", "", "", "bash|zsh", "", false},
 }
 
-var switches = []string{"admin", "json", "yes", "wait", "f", "public", "create", "key-stdin", "purge-backups", "command-stdin", "tenant-wide"}
+var switches = []string{"admin", "json", "yes", "wait", "f", "public", "create", "key-stdin", "purge-backups", "command-stdin", "tenant-wide", "confirm-overwrite"}
 var fileRoute = regexp.MustCompile(`^/api/v1/sites/[1-9][0-9]{0,18}/files$`)
 var resourceID = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
@@ -161,6 +165,7 @@ func genericOperation(args []string) (operation, error) {
 	op.path = path
 	endpoint, _, _ := strings.Cut(path, "?")
 	op.idempotent = op.destructive && !fileRoute.MatchString(endpoint) &&
+		!strings.HasSuffix(endpoint, "/wordpress-password") &&
 		!(op.method == "PUT" && strings.HasSuffix(endpoint, "/deploy-webhook"))
 	return op, nil
 }
@@ -210,6 +215,13 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		}
 	}
 	switch c.name {
+	case "wordpress install":
+		if locale := options["locale"]; locale != "" {
+			values["locale"] = locale
+		}
+		if options["confirm-overwrite"] != "" {
+			values["confirm_overwrite"] = true
+		}
 	case "billing invoices", "admin coupons list":
 		for _, name := range []string{"offset", "starting-after"} {
 			if value := options[name]; value != "" {
@@ -396,7 +408,7 @@ func (c command) operation(args []string, options map[string]string, readInput f
 			query.Set("target", target)
 		}
 	}
-	if op.destructive && c.name != "rollback" {
+	if op.destructive && c.name != "rollback" && !strings.HasPrefix(c.name, "wordpress ") {
 		query.Set("confirm", "true")
 	}
 	if options["wait"] != "" {
@@ -406,7 +418,7 @@ func (c command) operation(args []string, options map[string]string, readInput f
 		op.path += "?" + query.Encode()
 	}
 	op.path = "/api/v1" + op.path
-	op.idempotent = op.method != "GET" && c.name != "tenants delete"
+	op.idempotent = op.method != "GET" && c.name != "tenants delete" && c.name != "wordpress password"
 	if len(values) > 0 {
 		op.body, _ = json.Marshal(values)
 	}

@@ -12,3 +12,12 @@ RUN set -eux; \
     rm -f /usr/local/etc/php/conf.d/docker-php-ext-*.ini; \
     rm -rf /tmp/pear; \
     apk del .php-build
+
+RUN set -eux; \
+    apk add --no-cache --virtual .wp-cli-download curl; \
+    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 90 \
+      https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar \
+      --output /usr/local/lib/wp-cli.phar; \
+    printf '%s  %s\n' 'be928f6b8ca1e8dfb9d2f4b75a13aa4aee0896f8a9a0a1c45cd5d2c98605e6172e6d014dda2e27f88c98befc16c040cbb2bd1bfa121510ea5cdf5f6a30fe8832' /usr/local/lib/wp-cli.phar | sha512sum -c -; \
+    chmod 0444 /usr/local/lib/wp-cli.phar; \
+    apk del .wp-cli-download

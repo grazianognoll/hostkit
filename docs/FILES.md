@@ -17,3 +17,5 @@ The file transfer limit is 2 MiB per file. Uploads and downloads use buffered ba
 Send `POST /api/v1/sites/{id}/files` with a customer key carrying `sites:write`. The request includes `operation` and a webroot-relative `path`. Use `.` for the root listing. Move and copy take `destination`, chmod takes an octal `mode` string, and delete requires `confirm: true`. Send base64 `data` for uploads and text writes. Read and download return base64 `data`. File content can include credentials, so keep request and response bodies out of integration logs. The endpoint rejects idempotency keys to keep file bodies out of the replay store.
 
 The generated MCP tool is `post_sites_id_files`. The MCP request limit is 1 MiB including JSON and base64 overhead. Use the HTTP API for larger transfers. [Versioned API](API-V1.md) · [CLI](CLI.md)
+
+Managed WordPress uses release 0. Its writable media files live in the site’s separate `wordpress-uploads` directory, mounted at `wp-content/uploads` in its containers. [WordPress setup and recovery](WORDPRESS.md)

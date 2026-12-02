@@ -186,9 +186,12 @@ func (s *Server) v1Render(w http.ResponseWriter, r *http.Request, route v1Route,
 			data = item
 		}
 	}
-	jobID, _ := strconv.ParseInt(v1String(normalized["job_id"]), 10, 64)
-	delete(data, "job_id")
-	delete(data, "job_status")
+	var jobID int64
+	if route.object != "wordpress" || r.Method != GET {
+		jobID, _ = strconv.ParseInt(v1String(normalized["job_id"]), 10, 64)
+		delete(data, "job_id")
+		delete(data, "job_status")
+	}
 	id := v1String(data["id"])
 	if dep := r.PathValue("dep"); dep != "" {
 		id = dep

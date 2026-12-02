@@ -276,3 +276,5 @@ The panel exposes a stateless bearer-authenticated MCP endpoint at `/mcp`. It de
 ## Customer notification email
 
 The panel sends multipart notification email through authenticated TLS SMTP. An idempotent, leased outbox stores templates and parameters and encrypts sensitive links before persistence. Clients manage quota and certificate email preferences. An administrator assigns trusted account email addresses and monitors delivery. A public, rate-limited reset request queues a one-time password link without revealing account existence. Redemption atomically revokes sessions and maintains MFA policy. [Notification behavior and configuration](docs/NOTIFICATIONS.md)
+
+The panel supports [one-click WordPress installation](docs/WORDPRESS.md) on a published PHP site with a verified domain and active release 0. Installation uses a leased job, a managed MySQL database and user, a confined WP-CLI runner, and one-time delivery of the generated administrator password. Managed updates, rollback, and staging are separate work.

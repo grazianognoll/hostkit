@@ -1,0 +1,31 @@
+import { expect } from "@playwright/test";
+import { test } from "./mock-api.mjs";
+
+test("installs WordPress with explicit replacement and claims the password once", async ({ page, apiMock }) => {
+  const mock = await apiMock("client");
+  await page.goto("/sites/domains");
+  await page.getByRole("tab", { name: "WordPress" }).click();
+  await page.getByLabel("Site title").fill("Summer's blog");
+  await page.getByLabel("Administrator username").fill("blog-admin");
+  await page.getByLabel("Administrator email").fill("owner+blog@example.test");
+  await page.getByLabel("Locale").fill("fr_FR");
+  await page.getByLabel("Replace a non-empty webroot").check();
+  await page.getByRole("button", { name: "Install WordPress" }).click();
+  const dialog = page.getByRole("dialog", { name: "Replace existing website files?" });
+  await expect(dialog).toBeVisible();
+  expect(mock.calls.some(({ path, method }) => path.endsWith("/wordpress") && method === "POST")).toBe(false);
+  await dialog.getByRole("button", { name: "Replace and install" }).click();
+  await expect(page.getByRole("progressbar", { name: "WordPress installation progress" })).toBeVisible();
+  await expect(page.getByText("WordPress 7.1.5 is installed.", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Show administrator password" }).click();
+  await expect(page.getByText("fixture-wordpress-admin-secret", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "PHP", exact: true }).click();
+  await page.getByRole("tab", { name: "WordPress", exact: true }).click();
+  await expect(page.getByText("fixture-wordpress-admin-secret", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Show administrator password" }).click();
+  await expect(page.getByText("Password is unavailable or has already been shown")).toBeVisible();
+  expect(mock.calls.find(({ path, method }) => path.endsWith("/wordpress") && method === "POST").body).toEqual({
+    title: "Summer's blog", admin_user: "blog-admin", admin_email: "owner+blog@example.test",
+    locale: "fr_FR", confirm_overwrite: true,
+  });
+});

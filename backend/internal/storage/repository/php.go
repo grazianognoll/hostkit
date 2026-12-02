@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"slices"
@@ -99,4 +100,22 @@ func IsPHPSetting(key string) bool {
 		return true
 	}
 	return false
+}
+
+// PHPBudget returns the plan's per-service share used to validate saved site
+// overrides before asking the agent to apply them.
+func PHPBudget(ctx context.Context, store Store, tenantID int64) (int, int, error) {
+	limits, err := TenantResourceLimits(ctx, store, tenantID)
+	if err != nil {
+		return 0, 0, err
+	}
+	sites, err := store.Sites().ListByTenantID(ctx, tenantID)
+	if err != nil {
+		return 0, 0, err
+	}
+	capacity := min(max(limits.RuntimeSlots, SiteServiceCount(sites)), limits.TotalCPU*100, limits.TotalMemory/16, limits.TotalPIDs/16)
+	if capacity < 2 {
+		return 0, 0, nil
+	}
+	return min(limits.MemoryMB, limits.TotalMemory/capacity), min(limits.PIDs, limits.TotalPIDs/capacity), nil
 }

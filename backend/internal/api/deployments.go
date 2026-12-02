@@ -166,6 +166,11 @@ func (s *Server) queueDeploymentTx(ctx context.Context, user repository.User, ke
 	if err := s.ownsDeploymentSite(ctx, tenantID, d.SiteID); err != nil {
 		return err
 	}
+	if _, err := s.store.WordPress().BySite(ctx, tenantID, d.SiteID); err == nil {
+		return repository.ErrJobChanged
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	if err := repo.Admit(ctx, tenantID, d.SiteID, d.CreatedAt-60); err != nil {
 		return err
 	}

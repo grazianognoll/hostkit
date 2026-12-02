@@ -4,6 +4,7 @@ import { useId, useMemo, useState } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { CustomerStatus, Identifier, Query, Rows, Section, Updated, useCustomerOperation } from "../../../components/customer-ui";
 import { SiteDeployments } from "../../../components/site-deployments";
+import { SiteWordPress } from "../../../components/site-wordpress";
 import { SiteFiles } from "../../../components/site-files";
 import { SiteEnvironment, SiteLogs, SitePHP } from "../../../components/site-operations";
 import { Button } from "../../../components/ui/button";
@@ -208,7 +209,10 @@ function SiteDetails({ site, refresh, edit, lastFailure }) {
             <Updated request={status} />
           </Query>
         </div> },
-        ...(site.Runtime === "php" ? [{ label: "PHP", content: <SitePHP base={base} active={tab === "PHP"} onSaved={refresh} /> }] : []),
+        ...(site.Runtime === "php" ? [
+          { label: "PHP", content: <SitePHP base={base} active={tab === "PHP"} onSaved={refresh} /> },
+          { label: "WordPress", content: tab === "WordPress" && <SiteWordPress base={base} live={live} /> },
+        ] : []),
       ]} />
     </Section>
     {adding && <Dialog open title="Add domain" onClose={() => { setAdding(false); setHostname(""); }}>

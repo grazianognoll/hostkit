@@ -36,6 +36,9 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
   data["GET /api/admin/tenants/1/billing/invoices"] = data["GET /api/me/billing/invoices"];
   data["GET /api/admin/tenants/2/billing/invoices"] = { items: [], next_offset: null };
   let tenantDeletion;
+  let wordpress;
+  let wordpressPolls = 0;
+  let wordpressPasswordClaimed = false;
   const files = new Map([["index.html", "aGVsbG8K"]]);
   const keys = structuredClone(keyFixture.items);
   const origin = `http://127.0.0.1:${Number(process.env.HOSTKIT_E2E_PORT ?? 3111)}`;
@@ -86,13 +89,14 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
       "GET /api/admin/tenants/1/billing/outbox",
     ].includes(key);
     const keyRequest = /^\/api\/(?:me|admin)\/api-keys(?:\/\d+|\/revoke-all)?$/.test(url.pathname);
+    const wordpressRequest = /^\/api\/me\/sites\/1\/wordpress(?:-password)?$/.test(url.pathname);
     const phpMutation = key === "PATCH /api/me/sites/1/php";
     const envMutation = method !== "GET" && /^\/api\/me\/sites\/1\/env(?:\/[A-Z0-9_]+)?$/.test(url.pathname);
     const tenantDeletionRequest = url.pathname === "/api/admin/tenants/1/deletion";
     const fileOperation = key === "POST /api/me/sites/1/files";
     const cronItem = url.pathname.match(/^\/api\/me\/cron\/(\d+)(\/run)?$/);
     const mutation = mutations[key] ?? mutations[template];
-    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || cronItem || mutation || fileOperation || envMutation || phpMutation || loginFinish || keyRequest || tenantDeletionRequest)) {
+    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || cronItem || mutation || fileOperation || envMutation || phpMutation || wordpressRequest || loginFinish || keyRequest || tenantDeletionRequest)) {
       unmocked.push(`${key}${url.search}`);
       return send(404, { error: "Unmocked API call" });
     }
@@ -177,6 +181,27 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
       if (method === "PATCH") Object.assign(job, request.postDataJSON());
       if (method === "POST") Object.assign(job, { last_status: "succeeded", last_exit_code: 0, last_output: "Command complete", last_run_at: 1767355200 });
       return send(mutation[0], safe(job));
+    }
+    if (wordpressRequest) {
+      if (key === "GET /api/me/sites/1/wordpress") {
+        if (!wordpress) return send(200, { status: "not_installed" });
+        if (++wordpressPolls > 1) {
+          Object.assign(wordpress, { status: "installed", phase: 7, job_status: "succeeded" });
+        }
+        return send(200, wordpress);
+      }
+      if (key === "POST /api/me/sites/1/wordpress-password") {
+        if (wordpress?.status !== "installed" || wordpressPasswordClaimed) {
+          return send(404, { error: "Password is unavailable or has already been shown" });
+        }
+        wordpressPasswordClaimed = true;
+        return send(200, { password: "fixture-wordpress-admin-secret" });
+      }
+      const input = request.postDataJSON();
+      call.body = input;
+      wordpress = { job_id: 19, status: "installing", job_status: "running", phase: 4,
+        version: "7.1.5", admin_user: input.admin_user };
+      return send(202, { job_id: 19, job_status: "pending" });
     }
     if (phpMutation) {
       const input = request.postDataJSON();

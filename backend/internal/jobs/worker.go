@@ -146,6 +146,9 @@ func (w *Worker) processNext(ctx context.Context, claim func(context.Context) (r
 		return w.finish(ctx, job, repository.JobDead, detail)
 	}
 
+	if job.Type == WordPressInstallAction && payload.Action == WordPressInstallAction {
+		return w.installWordPress(ctx, job, payload)
+	}
 	if payload.Action == DeployReleaseAction || payload.Action == RollbackReleaseAction {
 		return w.deployRelease(ctx, job, payload)
 	}
@@ -484,6 +487,12 @@ func (w *Worker) finish(ctx context.Context, job repository.Job, status reposito
 	payload, _, _ := redactPayload(job.Payload)
 	var metadata JobPayload
 	_ = json.Unmarshal([]byte(job.Payload), &metadata)
+	if job.Type == WordPressInstallAction && metadata.Action == WordPressInstallAction &&
+		metadata.SealedSecrets && status == repository.JobDead {
+		// Keep encrypted input available to resume the same install. API
+		// reads still redact it and successful completion scrubs it.
+		payload = job.Payload
+	}
 	finish := func(ctx context.Context) error {
 		var err error
 		if metadata.Database != nil {
@@ -609,7 +618,7 @@ func ActionMaxAttempts(action string) int {
 	switch action {
 	case "collect_resource_usage", "collect_access_stats", "site_status", TenantInventoryAction, DatabaseQuotaRepairAction, postgresObjectRepairAction, PlanDatabaseQuotaAction, PlanMailQuotaAction:
 		return 5
-	case cpanel.SourcePullJob, cpanel.WebJob, "create_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys",
+	case WordPressInstallAction, cpanel.SourcePullJob, cpanel.WebJob, "create_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys",
 		"set_disk_quota", "set_container_limits", "set_tenant_suspension", "site_start", "site_stop", "site_deploy", SiteApplyEnvironment, SiteApplyRuntime,
 		"mysql_create_database", "mysql_drop_database", "mysql_create_user", "mysql_set_password", "postgres_set_password", "mysql_drop_user", "mysql_grant", "mysql_revoke",
 		"postgres_create_database", "postgres_drop_database", "postgres_create_user", "postgres_drop_user", "postgres_grant", "postgres_revoke",

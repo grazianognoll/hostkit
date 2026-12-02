@@ -163,6 +163,15 @@ With `deploy`, `GET /sites/{id}/deploy-webhook` returns webhook configuration, `
 
 `GET /api/v1/notifications/preferences` requires `read`. `PATCH /api/v1/notifications/preferences` requires `notifications:write` and accepts at least one of `quota` and `certificate` as Boolean fields. The authenticated key owner determines whose preferences are used. [Customer notifications](NOTIFICATIONS.md)
 
+### WordPress
+
+- `POST /sites/{id}/wordpress` (`sites:write`) queues installation. The JSON body requires `title`, `admin_user`, and `admin_email`. Optional `locale` selects a localized build, and `confirm_overwrite: true` allows replacement of a non-empty webroot.
+- `GET /sites/{id}/wordpress` (`read`) returns the WordPress and job states, saved phase, version, and administrator username when available.
+- `POST /sites/{id}/wordpress-resume` (`sites:write`) resumes a failed install that reached provisioning and has exhausted automatic retries.
+- `POST /sites/{id}/wordpress-password` (`sites:write`) consumes the encrypted administrator password once after success. It returns 404 when unavailable and rejects `Idempotency-Key`.
+
+[WordPress setup and recovery](WORDPRESS.md)
+
 ## Stripe billing
 
 | Method and path | Scope | Behavior |
