@@ -3,7 +3,6 @@ services:
   agent:
     cap_add: [SYS_ADMIN]
     security_opt:
-      - no-new-privileges:true
       - seccomp:unconfined
       - apparmor:unconfined
     devices:
