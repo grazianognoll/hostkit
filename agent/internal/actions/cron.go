@@ -222,7 +222,10 @@ func (e *Executor) runCron(ctx context.Context, payload json.RawMessage) (string
 		bind := filepath.Clean(volume.Source)
 		rel, err := filepath.Rel(siteReleaseBase(req.SiteID), bind)
 		number, valid := parseReleaseTarget(rel)
-		if err != nil || !valid || volume != readOnlySiteBind(bind, siteWebRoot) || webroot.Source != "" {
+		expected := readOnlySiteBind(bind, siteWebRoot)
+		expectedRslave := expected
+		expectedRslave.Bind.Propagation = "rslave"
+		if err != nil || !valid || (volume != expected && volume != expectedRslave) || webroot.Source != "" {
 			return "", fmt.Errorf("invalid cron webroot")
 		}
 		for _, path := range []string{"sites", siteReleaseBase(req.SiteID)} {
