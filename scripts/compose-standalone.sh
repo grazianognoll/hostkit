@@ -58,7 +58,7 @@ compose_files() {
     {
         printf '%s\n' 'services:' '  agent:' '    devices:'
         for i in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-            if [ -c "/dev/loop$i" ]; then
+            if [ -b "/dev/loop$i" ]; then
                 printf '      - /dev/loop%s\n' "$i"
             fi
         done
