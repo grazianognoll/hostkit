@@ -383,9 +383,13 @@ func (e *Executor) healthWordPress(ctx context.Context, req wordpressInstallInpu
 	}
 	probe, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	request := strings.NewReader("GET / HTTP/1.1\r\nHost: " + req.Hostname + "\r\nConnection: close\r\n\r\n")
+	// BusyBox nc (the nginx-unprivileged Alpine image) exits as soon as its
+	// stdin reaches EOF, which closes the connection before nginx answers and
+	// makes every probe look failed. curl reads the status without stdin.
 	var response wordpressHTTPStatus
-	err = e.host.runStream(probe, request, &response, "docker", "exec", "-i", "--", web.ID, "nc", "-w", "8", "127.0.0.1", "8080")
+	err = e.host.runStream(probe, nil, &response, "docker", "exec", "--", web.ID,
+		"curl", "-sS", "-o", "/dev/null", "-D", "-", "--max-time", "8",
+		"-H", "Host: "+req.Hostname, "http://127.0.0.1:8080/")
 	if (err != nil && !response.complete) || response.code < 200 || response.code >= 500 {
 		return "", errors.New("WordPress home page health check failed")
 	}
