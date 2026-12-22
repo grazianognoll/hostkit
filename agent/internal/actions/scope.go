@@ -67,7 +67,8 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 	}
 
 	lock := &e.operations[crc32.ChecksumIEEE([]byte(tenant))%uint32(len(e.operations))]
-	shared := action == ActionSiteStatus || action == ActionSiteLogs || action == ActionBackupList || action == ActionBackupUsage || action == ActionWordPressCoreVersion
+	shared := action == ActionSiteStatus || action == ActionSiteLogs || action == ActionBackupList || action == ActionBackupUsage || action == ActionWordPressCoreVersion ||
+		action == ActionCollectResourceUsage || action == ActionCollectAccessStats
 	if action == ActionSiteFiles {
 		var files struct {
 			Operation string `json:"operation"`
