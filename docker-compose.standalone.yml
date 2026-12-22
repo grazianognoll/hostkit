@@ -83,8 +83,10 @@ services:
       COOKIE_INSECURE: "${HOSTKIT_STANDALONE_COOKIE_INSECURE:-1}"
       WEBAUTHN_RPID: "${HOSTKIT_PANEL_HOST:-localhost}"
       WEBAUTHN_ORIGIN: "${HOSTKIT_PANEL_ORIGIN:-http://localhost:3000}"
+      HOSTKIT_DEPLOY_SPOOL: /var/lib/hostkit/deploy-spool
     networks: [default, agent-control]
-    volumes: !reset []
+    volumes: !override
+      - deploy-spool:/var/lib/hostkit/deploy-spool
 
   frontend:
     build:
@@ -111,3 +113,4 @@ volumes:
   sftp-host-keys:
   tenant-volumes:
   standalone-backups:
+  deploy-spool:
