@@ -75,7 +75,7 @@ hk -X POST -H 'Idempotency-Key: deploy-docs-site-1' \
 
 For a database, create it via `POST /databases` with a name, engine and optional `size_limit_mb`. Create a user via `POST /database-users` with the same engine and a supplied password. Submit `database_id`, `user_id` and `privilege` to `POST /database-grants` after both jobs succeed. The returned database and user names include the tenant prefix.
 
-For mail, verify a hostname, provision it with `POST /mail-domains`, and call `POST /mail-domains/{id}/dns` with `publish: false` for DNS expectations or `publish: true` for a configured publishing provider. Create a mailbox with `POST /mailboxes`, passing `mailcow_domain_id`, `local_part`, and a supplied password. Use the existing mail provider and ownership setup. [Mail setup](EMAIL.md)
+For mail, verify a hostname, provision it with `POST /mail-domains`, and call `POST /mail-domains/{id}/dns` with `publish: false` for DNS expectations or `publish: true` for a configured publishing provider. Create a mailbox with `POST /mailboxes`, passing `mailcow_domain_id`, `local_part`, and a supplied password. Open webmail with `POST /mailboxes/{id}/webmail`. Roundcube SSO returns a one-time token; Mailcow returns the SOGo login URL. Use the existing mail provider and ownership setup. [Mail setup](EMAIL.md)
 
 ```sh
 hk -X POST -H 'Idempotency-Key: backup-before-upgrade-1' "$PANEL/api/v1/backups/runs"

@@ -98,9 +98,10 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
     const envMutation = method !== "GET" && /^\/api\/me\/sites\/1\/env(?:\/[A-Z0-9_]+)?$/.test(url.pathname);
     const tenantDeletionRequest = url.pathname === "/api/admin/tenants/1/deletion";
     const fileOperation = key === "POST /api/me/sites/1/files";
+    const webmailLaunch = key === "POST /api/me/mailcow/webmail";
     const cronItem = url.pathname.match(/^\/api\/me\/cron\/(\d+)(\/run)?$/);
     const mutation = mutations[key] ?? mutations[template];
-    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || cronItem || mutation || fileOperation || envMutation || phpMutation || wordpressRequest || loginFinish || keyRequest || tenantDeletionRequest)) {
+    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || cronItem || mutation || fileOperation || envMutation || phpMutation || wordpressRequest || loginFinish || keyRequest || tenantDeletionRequest || webmailLaunch)) {
       unmocked.push(`${key}${url.search}`);
       return send(404, { error: "Unmocked API call" });
     }
@@ -136,6 +137,16 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
     if (method === "POST" && /^\/api\/admin\/(?:billing\/(?:coupons|promotion-codes)|tenants\/\d+\/billing\/apply-coupon)/.test(url.pathname)) {
       call.body = request.postDataJSON();
       if (!request.headers()["idempotency-key"]) violations.push(`Missing Stripe mutation idempotency key: ${key}`);
+    }
+    if (webmailLaunch) {
+      const input = request.postDataJSON();
+      call.body = input;
+      if (input?.mailbox_id !== 1) return send(404, { error: "mailbox not found" });
+      return send(200, {
+        sso: false, method: "GET", action: "https://webmail.example.test/?_user=hello%40fixture.example.test",
+        mailbox: "hello@fixture.example.test",
+        hint: "Roundcube SSO is not configured. Sign in with this mailbox address and its password.",
+      });
     }
     if (fileOperation) {
       const input = request.postDataJSON();

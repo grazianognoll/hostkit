@@ -53,6 +53,7 @@ func (d *dmsBackend) Health(ctx context.Context, host string) mailcow.Health {
 	}
 	if os.Getenv("HOSTKIT_WEBMAIL_HOST") != "" {
 		check("webmail_container", d.webmailHealthy(ctx))
+		check("webmail_sso", d.webmailSSOReady())
 	}
 	return report
 }
@@ -61,6 +62,20 @@ func (d *dmsBackend) webmailHealthy(ctx context.Context) bool {
 	raw, err := d.host.run(ctx, "", nil, nil, "docker", "inspect", "--type=container",
 		"--format", "{{.State.Health.Status}} {{index .Config.Labels \"org.hostkit.service\"}}", "--", "hostkit-webmail")
 	return err == nil && strings.TrimSpace(string(raw)) == "healthy webmail"
+}
+
+func (d *dmsBackend) webmailSSOReady() bool {
+	raw, err := os.ReadFile(d.config + "/dovecot-masters.cf")
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		login, hash, ok := strings.Cut(strings.TrimSpace(line), "|")
+		if ok && login == "hostkit-webmail" && strings.HasPrefix(hash, "{BLF-CRYPT}") && len(hash) > len("{BLF-CRYPT}") {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *dmsBackend) EnsureDKIM(ctx context.Context, domain string) (mailcow.DKIM, error) {

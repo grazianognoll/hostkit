@@ -16,6 +16,7 @@
 - [x] WordPress staging clone, scoped push with automatic rollback, and confirmed deletion.
 - [x] Managed MySQL and PostgreSQL, quota enforcement, and opt-in remote MySQL.
 - [x] Optional Roundcube for Docker Mailserver, Mailcow SOGo links, and webmail diagnostics.
+- [x] One-click Roundcube SSO from the panel, with a documented Mailcow SOGo login fallback.
 - [x] Mailcow and Docker Mailserver lifecycle, managed aliases and manual or Cloudflare DNS.
 - [x] Control-plane follow-ups for tenant webhooks, credential revocation, impersonation, MFA rate limits, DNS ownership expiry and Mailcow deletion.
 - [x] Tenant restic backup, asset-level restore, history and retention, database staging and resumable mailbox import.

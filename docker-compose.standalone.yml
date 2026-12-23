@@ -84,6 +84,9 @@ services:
       WEBAUTHN_RPID: "${HOSTKIT_PANEL_HOST:-localhost}"
       WEBAUTHN_ORIGIN: "${HOSTKIT_PANEL_ORIGIN:-http://localhost:3000}"
       HOSTKIT_DEPLOY_SPOOL: /var/lib/hostkit/deploy-spool
+      HOSTKIT_WEBMAIL_HOST: "${HOSTKIT_WEBMAIL_HOST:-}"
+      HOSTKIT_WEBMAIL_SSO_SECRET: "${HOSTKIT_WEBMAIL_SSO_SECRET:-}"
+      HOSTKIT_PANEL_HOST: "${HOSTKIT_PANEL_HOST:-}"
     networks: [default, agent-control]
     volumes: !override
       - deploy-spool:/var/lib/hostkit/deploy-spool
