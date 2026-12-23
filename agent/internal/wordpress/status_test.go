@@ -12,9 +12,14 @@ func TestParseVersionOffers(t *testing.T) {
 		fail             bool
 	}{
 		{"upgrade", `{"offers":[{"response":"upgrade","version":"7.2"}]}`, "7.2", false},
-		{"latest", `{"offers":[{"response":"latest","version":"7.2"}]}`, "", false},
+		{"latest", `{"offers":[{"response":"latest","version":"7.2"}]}`, "7.2", false},
+		{"latest current fallback", `{"offers":[{"response":"latest","current":"7.1.5"}]}`, "7.1.5", false},
+		{"already current live payload", `{"offers":[{"response":"latest","download":"https://downloads.wordpress.org/release/wordpress-7.2.zip","locale":false,"current":"7.2","version":"7.2"}]}`, "7.2", false},
+		{"upgrade preferred", `{"offers":[{"response":"upgrade","version":"7.2"},{"response":"autoupdate","version":"7.2"}]}`, "7.2", false},
 		{"option injection", `{"offers":[{"response":"upgrade","version":"--force"}]}`, "", true},
+		{"latest injection", `{"offers":[{"response":"latest","version":"--force"}]}`, "", true},
 		{"missing offers", `{}`, "", true},
+		{"unrecognized offers", `{"offers":[{"response":"development","version":"7.3"}]}`, "", true},
 		{"oversized", strings.Repeat(" ", 1<<17), "", true},
 	}
 	for _, tc := range tests {
