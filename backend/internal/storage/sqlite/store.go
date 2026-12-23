@@ -107,6 +107,10 @@ func (s *Store) MailcowMailboxes() repository.MailcowMailboxRepository {
 	return &mailcowMailboxRepository{db: s.db}
 }
 
+func (s *Store) WebmailSSO() repository.WebmailSSORepository {
+	return repository.SQLWebmailSSO{DB: s.db}
+}
+
 type userRepository struct{ db *sql.DB }
 type tenantRepository struct{ db *sql.DB }
 type authFactorRepository struct{ db *sql.DB }

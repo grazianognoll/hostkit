@@ -40,6 +40,9 @@ func (s *Store) MailcowDomains() repository.MailcowDomainRepository {
 func (s *Store) MailcowMailboxes() repository.MailcowMailboxRepository {
 	return &mailcowMailboxRepo{db: s.db}
 }
+func (s *Store) WebmailSSO() repository.WebmailSSORepository {
+	return repository.SQLWebmailSSO{DB: s.db}
+}
 func (s *Store) PasswordResetTokens() repository.PasswordResetTokenRepository {
 	return repository.SQLResetTokens{DB: s.db}
 }

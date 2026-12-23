@@ -3,6 +3,7 @@ package actions
 import (
 	"context"
 	"io"
+	"os"
 	"slices"
 	"testing"
 )
@@ -20,6 +21,20 @@ func TestWebmailContainerHealth(t *testing.T) {
 		if got := backend.webmailHealthy(t.Context()); got != (status == "healthy webmail\n") {
 			t.Errorf("health for %q = %v", status, got)
 		}
+	}
+}
+
+func TestWebmailSSOMasterAccount(t *testing.T) {
+	dir := t.TempDir()
+	backend := dmsBackend{config: dir}
+	if backend.webmailSSOReady() {
+		t.Fatal("accepted a missing master account file")
+	}
+	if err := os.WriteFile(dir+"/dovecot-masters.cf", []byte("hostkit-webmail|{BLF-CRYPT}$2y$05$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUV\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !backend.webmailSSOReady() {
+		t.Fatal("rejected a provisioned hostkit-webmail master account")
 	}
 }
 
