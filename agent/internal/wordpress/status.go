@@ -15,6 +15,7 @@ type CoreStatus struct {
 	ExtensionCheckFailed bool   `json:"extension_check_failed,omitempty"`
 	InstalledVersion     string `json:"installed_version"`
 	AvailableVersion     string `json:"available_version,omitempty"`
+	LatestVersion        string `json:"latest_version,omitempty"`
 	CheckFailed          bool   `json:"check_failed,omitempty"`
 }
 
@@ -51,6 +52,7 @@ func parseVersionOffers(body io.Reader) (string, error) {
 		Offers []struct {
 			Response string `json:"response"`
 			Version  string `json:"version"`
+			Current  string `json:"current"`
 		} `json:"offers"`
 	}
 	const maxBytes = 64 << 10
@@ -58,13 +60,27 @@ func parseVersionOffers(body io.Reader) (string, error) {
 	if err != nil || len(raw) > maxBytes || json.Unmarshal(raw, &result) != nil || len(result.Offers) == 0 {
 		return "", errors.New("invalid WordPress version response")
 	}
+	latest := ""
 	for _, offer := range result.Offers {
-		if offer.Response == "upgrade" || offer.Response == "autoupdate" {
-			if !ValidVersion(offer.Version) {
+		version := offer.Version
+		if version == "" {
+			version = offer.Current
+		}
+		switch offer.Response {
+		case "upgrade", "autoupdate", "latest":
+			if !ValidVersion(version) {
 				return "", errors.New("invalid WordPress version offer")
 			}
-			return offer.Version, nil
+			if offer.Response == "upgrade" || offer.Response == "autoupdate" {
+				return version, nil
+			}
+			if latest == "" {
+				latest = version
+			}
 		}
 	}
-	return "", nil
+	if latest == "" {
+		return "", errors.New("WordPress version response did not include a core offer")
+	}
+	return latest, nil
 }

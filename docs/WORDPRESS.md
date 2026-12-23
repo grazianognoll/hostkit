@@ -20,7 +20,7 @@ PHP-FPM mounts only the site's dedicated `wordpress-uploads` directory read-writ
 
 ## Checking available updates
 
-On an active managed WordPress site, select **Check for updates** in the WordPress tab. HostKit runs pinned `wp core version` in a temporary read-only container with networking disabled. The agent sends the installed version to `api.wordpress.org` over HTTPS using the same DNS pinning and address restrictions as release downloads. Permit outbound HTTPS to that hostname on the agent host. A connectivity failure leaves the installed version visible and reports that the update check is unavailable.
+On an active managed WordPress site, select **Check for updates** in the WordPress tab. HostKit runs pinned `wp core version` in a temporary read-only container with networking disabled. The agent sends the installed version to `api.wordpress.org` over HTTPS using the same DNS pinning and address restrictions as release downloads. Permit outbound HTTPS to that hostname on the agent host. A successful check returns `installed_version` and the latest WordPress.org core version in both `available_version` and `latest_version`, including when the site is already up to date. A connectivity failure leaves the installed version visible and reports that the update check is unavailable.
 
 A second read-only WP-CLI runner uses the site’s internal MySQL network to count available plugin and theme updates. A private socket relays extension metadata requests to the official WordPress.org endpoints using pinned HTTPS. The count covers updates reported by WordPress.org. A failed extension check displays an unavailable message and preserves any count already returned. The API, CLI, and MCP expose the same results.
 

@@ -155,7 +155,7 @@ func (e *Executor) installWordPress(ctx context.Context, action string, payload 
 		status := wordpress.CoreStatus{InstalledVersion: version}
 		status.ExtensionCheckFailed = e.wordpressExtensionCounts(ctx, req, home, public, site, manifest, &status) != nil
 		result := <-core
-		status.AvailableVersion, status.CheckFailed = result.available, result.err != nil
+		status.AvailableVersion, status.LatestVersion, status.CheckFailed = result.available, result.available, result.err != nil
 		body, marshalErr := json.Marshal(status)
 		return string(body), marshalErr
 	}

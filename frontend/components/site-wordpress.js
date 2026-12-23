@@ -110,9 +110,10 @@ export function SiteWordPress({ base, live, siteName }) {
           {versions.error && <Alert tone="danger">{versions.error.message}</Alert>}
           {versions.data && <p role="status">{versions.data.check_failed
             ? "WordPress.org version check unavailable."
-            : versions.data.available_version
-              ? `WordPress ${versions.data.available_version} is available.`
-              : "WordPress.org reports no core update."}</p>}
+            : (versions.data.latest_version || versions.data.available_version) &&
+                (versions.data.latest_version || versions.data.available_version) !== versions.data.installed_version
+              ? `WordPress ${versions.data.latest_version || versions.data.available_version} is available.`
+              : `WordPress ${versions.data.latest_version || versions.data.available_version || versions.data.installed_version} is the latest version.`}</p>}
           {versions.data?.plugin_updates != null && <p role="status">Plugin updates available: {versions.data.plugin_updates}</p>}
           {versions.data?.theme_updates != null && <p role="status">Theme updates available: {versions.data.theme_updates}</p>}
           {versions.data?.extension_check_failed && <p role="status">WordPress.org extension check unavailable.</p>}
