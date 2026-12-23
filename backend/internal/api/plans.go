@@ -39,11 +39,15 @@ func (s *Server) handlePlans(w http.ResponseWriter, r *http.Request) {
 			if writeQuotaError(w, err, "list plans failed") {
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"plans": list})
+			writeJSON(w, http.StatusOK, map[string]any{"plans": s.operatorPlans(ctx, list)})
 			return
 		}
 		plan, err := plans.ByID(ctx, id)
 		if writePlanError(w, err) {
+			return
+		}
+		if s.planOwner(ctx, plan.ID) != repository.OperatorResellerID {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "plan not found"})
 			return
 		}
 		writeJSON(w, http.StatusOK, plan)
@@ -107,7 +111,17 @@ func (s *Server) handlePlans(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	plan := repository.Plan{ID: id, Name: input.Name, Slug: input.Slug, Active: *input.Active, PriceCents: input.PriceCents, Currency: input.Currency, Interval: input.Interval, Limits: repository.DefaultLimits()}
+	if id > 0 {
+		existing, err := plans.ByID(ctx, id)
+		if writePlanError(w, err) {
+			return
+		}
+		if s.planOwner(ctx, existing.ID) != repository.OperatorResellerID {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "plan not found"})
+			return
+		}
+	}
+	plan := repository.Plan{ID: id, Name: input.Name, Slug: input.Slug, Active: *input.Active, PriceCents: input.PriceCents, Currency: input.Currency, Interval: input.Interval, Limits: repository.DefaultLimits(), ResellerID: repository.OperatorResellerID}
 	for key, value := range input.Limits {
 		if value == nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "plan limits cannot be null"})
@@ -469,6 +483,29 @@ type usageMetric struct {
 	Samples int     `json:"samples"`
 	Peak    int64   `json:"peak"`
 	Average float64 `json:"average"`
+}
+
+func (s *Server) planOwner(ctx context.Context, planID int64) string {
+	plans, err := s.store.Resellers().ListPlans(ctx, repository.OperatorResellerID)
+	if err != nil {
+		return repository.OperatorResellerID
+	}
+	for _, plan := range plans {
+		if plan.ID == planID {
+			return repository.OperatorResellerID
+		}
+	}
+	return "reseller"
+}
+
+func (s *Server) operatorPlans(ctx context.Context, plans []repository.Plan) []repository.Plan {
+	out := make([]repository.Plan, 0, len(plans))
+	for _, plan := range plans {
+		if s.planOwner(ctx, plan.ID) == repository.OperatorResellerID {
+			out = append(out, plan)
+		}
+	}
+	return out
 }
 
 func summarizeUsage(records []repository.UsageRecord) map[string]usageMetric {
