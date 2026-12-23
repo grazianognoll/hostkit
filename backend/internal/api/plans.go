@@ -136,7 +136,7 @@ func (s *Server) handlePlans(w http.ResponseWriter, r *http.Request) {
 		linkingPrice := plan.StripePriceID == "" && input.StripePriceID != nil && *input.StripePriceID != ""
 		if linkingPrice {
 			plan.StripePriceID = *input.StripePriceID
-			if s.cfg.Stripe == nil {
+			if s.stripe() == nil {
 				return mailRequestError{http.StatusServiceUnavailable, "enable Stripe billing to link a price"}
 			}
 			if _, err := plans.ByStripePrice(ctx, plan.StripePriceID); err == nil {
@@ -144,7 +144,7 @@ func (s *Server) handlePlans(w http.ResponseWriter, r *http.Request) {
 			} else if !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
-			if err := s.cfg.Stripe.ValidatePrice(ctx, plan); err != nil {
+			if err := s.stripe().ValidatePrice(ctx, plan); err != nil {
 				if errors.Is(err, billing.ErrPriceMismatch) {
 					return mailRequestError{http.StatusBadRequest, "Stripe price does not match plan metadata"}
 				}

@@ -183,7 +183,7 @@ func (s *Server) serveV1(w http.ResponseWriter, r *http.Request, route v1Route) 
 		writeV1Error(w, 405, "method_not_allowed", nil)
 		return
 	}
-	if route.stripeRequired && s.cfg.Stripe == nil {
+	if route.stripeRequired && s.stripe() == nil {
 		writeV1Error(w, http.StatusNotFound, "not_found", nil)
 		return
 	}

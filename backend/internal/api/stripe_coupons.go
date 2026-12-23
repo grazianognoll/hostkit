@@ -100,7 +100,7 @@ func (s *Server) couponProducts(ctx context.Context, ids []string) ([]*string, e
 		if prices[plan.StripePriceID] {
 			continue
 		}
-		price, err := s.cfg.Stripe.Client.V1Prices.Retrieve(ctx, plan.StripePriceID, nil)
+		price, err := s.stripe().Client.V1Prices.Retrieve(ctx, plan.StripePriceID, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -117,7 +117,7 @@ func (s *Server) couponProducts(ctx context.Context, ids []string) ([]*string, e
 	// selection to another Price, including inactive Prices on existing subscriptions.
 	for _, product := range result {
 		for _, active := range []bool{true, false} {
-			for price, err := range s.cfg.Stripe.Client.V1Prices.List(ctx, &stripe.PriceListParams{Product: product, Active: stripe.Bool(active)}).All(ctx) {
+			for price, err := range s.stripe().Client.V1Prices.List(ctx, &stripe.PriceListParams{Product: product, Active: stripe.Bool(active)}).All(ctx) {
 				if err != nil {
 					return nil, err
 				}
@@ -134,7 +134,7 @@ const couponFields = "name:string percent_off:number amount_off:integer currency
 const promotionFields = "!coupon_id:string code:string expires_at:integer max_redemptions:integer"
 
 func (s *Server) handleStripeOffers(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.Stripe == nil {
+	if s.stripe() == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -163,13 +163,13 @@ func (s *Server) handleStripeOffers(w http.ResponseWriter, r *http.Request) {
 		}
 		var result any
 		if promotions {
-			list := s.cfg.Stripe.Client.V1PromotionCodes.List(ctx, &stripe.PromotionCodeListParams{ListParams: page})
+			list := s.stripe().Client.V1PromotionCodes.List(ctx, &stripe.PromotionCodeListParams{ListParams: page})
 			if writeStripeError(w, list.Err()) {
 				return
 			}
 			result = map[string]any{"items": list.Data(), "has_more": list.Meta().HasMore}
 		} else {
-			list := s.cfg.Stripe.Client.V1Coupons.List(ctx, &stripe.CouponListParams{ListParams: page})
+			list := s.stripe().Client.V1Coupons.List(ctx, &stripe.CouponListParams{ListParams: page})
 			if writeStripeError(w, list.Err()) {
 				return
 			}
@@ -214,9 +214,9 @@ func (s *Server) handleStripeOffers(w http.ResponseWriter, r *http.Request) {
 		if promotions {
 			p := &stripe.PromotionCodeUpdateParams{Active: stripe.Bool(false)}
 			p.SetIdempotencyKey(key)
-			_, err = s.cfg.Stripe.Client.V1PromotionCodes.Update(ctx, in.ID, p)
+			_, err = s.stripe().Client.V1PromotionCodes.Update(ctx, in.ID, p)
 		} else {
-			_, err = s.cfg.Stripe.Client.V1Coupons.Delete(ctx, in.ID, nil)
+			_, err = s.stripe().Client.V1Coupons.Delete(ctx, in.ID, nil)
 			var upstream *stripe.Error
 			if errors.As(err, &upstream) && upstream.Code == stripe.ErrorCodeResourceMissing {
 				err = nil
@@ -250,7 +250,7 @@ func (s *Server) handleStripeOffers(w http.ResponseWriter, r *http.Request) {
 		if writeStripeError(w, s.auditOffer(ctx, user, action, in.Coupon, "requested")) {
 			return
 		}
-		result, err := s.cfg.Stripe.Client.V1PromotionCodes.Create(ctx, p)
+		result, err := s.stripe().Client.V1PromotionCodes.Create(ctx, p)
 		id := ""
 		if result != nil {
 			id = result.ID
@@ -278,7 +278,7 @@ func (s *Server) handleStripeOffers(w http.ResponseWriter, r *http.Request) {
 		if writeStripeError(w, s.auditOffer(ctx, user, action, "coupons", "requested")) {
 			return
 		}
-		result, err := s.cfg.Stripe.Client.V1Coupons.Create(ctx, p)
+		result, err := s.stripe().Client.V1Coupons.Create(ctx, p)
 		id := ""
 		if result != nil {
 			id = result.ID
@@ -353,7 +353,7 @@ func (s *Server) applyStripeCoupon(ctx context.Context, r *http.Request, key str
 		params := &stripe.CouponRetrieveParams{}
 		params.AddExpand("applies_to")
 		params.AddExpand("currency_options")
-		coupon, err := s.cfg.Stripe.Client.V1Coupons.Retrieve(ctx, in.Coupon, params)
+		coupon, err := s.stripe().Client.V1Coupons.Retrieve(ctx, in.Coupon, params)
 		if err != nil {
 			return err
 		}
@@ -373,7 +373,7 @@ func (s *Server) applyStripeCoupon(ctx context.Context, r *http.Request, key str
 		}
 		p.Discounts = append(p.Discounts, &stripe.SubscriptionUpdateDiscountParams{Coupon: stripe.String(in.Coupon)})
 		p.SetIdempotencyKey(key)
-		_, err = s.cfg.Stripe.Client.V1Subscriptions.Update(ctx, sub.ID, p)
+		_, err = s.stripe().Client.V1Subscriptions.Update(ctx, sub.ID, p)
 		if err != nil {
 			return err
 		}

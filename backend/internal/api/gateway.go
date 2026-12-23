@@ -17,7 +17,7 @@ import (
 )
 
 func (s *Server) hostedBillingEnabled() bool {
-	return s.cfg.Stripe != nil || s.cfg.PaymentGateway != nil
+	return s.stripe() != nil || s.cfg.PaymentGateway != nil
 }
 
 func (s *Server) startGatewayCheckout(ctx context.Context, user repository.User, tenantID, planID int64) (string, error) {
