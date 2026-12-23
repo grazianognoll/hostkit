@@ -19,6 +19,7 @@ The panel provides self-service tools for clients and management/provisioning to
 - Admin provisioning of new client accounts and feature toggles
 - Administrator customer deletion with typed confirmation, tenant-scoped cleanup including cron and notification data, backup retention, and audit-preserving tombstones
 - Admin-managed plans and tenant overrides, daily usage snapshots and signed billing events
+- Reseller accounts with operator-managed allocations, scoped customer lifecycle, reseller plans and a reservation ledger. [Resellers](docs/RESELLERS.md)
 - Optional Stripe Checkout and Customer Portal with subscription plan assignment and billing-specific suspension, plus an optional payment-gateway adapter. [Billing](docs/BILLING.md)
 - Tenant-scoped Stripe invoice history and admin resync, Stripe Tax or manual rates, and audited Stripe coupon and promotion-code administration. [Stripe billing](docs/BILLING.md)
 - Self-hosted email forwarding management
@@ -29,7 +30,7 @@ The panel provides self-service tools for clients and management/provisioning to
 ### Out of Scope (v1)
 
 - Customer self-service account deletion
-- Reseller accounts, reseller billing and managed multi-server placement and migration. See the [reseller and multi-server design](docs/design/RESELLERS-MULTISERVER.md).
+- Reseller billing, branding and managed multi-server placement and migration. Phase 1 reseller ownership, customer lifecycle and allocation ledger are implemented. See [Resellers](docs/RESELLERS.md) and the [reseller and multi-server design](docs/design/RESELLERS-MULTISERVER.md).
 - HostKit-generated invoices and metered payments
 - Domain ownership blocking, approval and periodic DNS revalidation
 - Multi-user client accounts (exactly one panel user per client in v1)
@@ -42,6 +43,9 @@ The panel provides self-service tools for clients and management/provisioning to
   - Access all tenants
   - Can impersonate any client user
   - Can run all provisioning and management actions
+- `reseller`
+  - Manage customers, plans and allocation for the reseller resolved from membership storage
+  - MFA is required on the same terms as administrator sign-in
 
 Tenant isolation is mandatory in every API query and mutation.
 

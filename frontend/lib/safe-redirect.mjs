@@ -11,5 +11,5 @@ export function safeRedirect(value) {
 export function loginDestination(next, role) {
   const path = safeRedirect(next);
   return path && !/^\/(?:login|auth)(?:[/?#]|$)/i.test(path)
-    ? path : role === "admin" ? "/admin/dashboard" : "/";
+    ? path : role === "admin" ? "/admin/dashboard" : role === "reseller" ? "/reseller" : "/";
 }

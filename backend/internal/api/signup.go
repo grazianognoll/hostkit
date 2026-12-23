@@ -284,6 +284,7 @@ func (s *Server) signupPlans(r *http.Request) []repository.Plan {
 	if err != nil {
 		return nil
 	}
+	catalog = s.operatorPlans(r.Context(), catalog)
 	allowed := map[int64]bool{}
 	for _, part := range strings.Split(s.setting(panelsettings.SignupPlans), ",") {
 		id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)

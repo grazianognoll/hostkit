@@ -34,6 +34,7 @@ type Store interface {
 	Drift() DriftRepository
 	Operations() OperationsRepository
 	Plans() PlanRepository
+	Resellers() ResellerRepository
 	Billing() BillingRepository
 	FeatureToggles() FeatureToggleRepository
 	MailcowDomains() MailcowDomainRepository
@@ -75,6 +76,7 @@ type TenantRepository interface {
 	ByID(context.Context, int64) (Tenant, error)
 	ByClientName(context.Context, string) (Tenant, error)
 	List(context.Context) ([]Tenant, error)
+	ListByReseller(context.Context, string) ([]Tenant, error)
 }
 
 type SessionRepository interface {
@@ -82,6 +84,7 @@ type SessionRepository interface {
 	ByTokenID(context.Context, string) (Session, error)
 	TouchByTokenID(context.Context, string) error
 	DeleteByTokenID(context.Context, string) error
+	DeleteByUserID(context.Context, int64) error
 	DeleteExpired(context.Context) (int64, error)
 }
 

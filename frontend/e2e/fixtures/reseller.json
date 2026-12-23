@@ -1,0 +1,13 @@
+{
+  "GET /api/reseller/overview": {
+    "reseller": {"id":"northwind","slug":"northwind","display_name":"Northwind Hosting","status":"active","max_tenants":10,"max_disk_mb":102400,"max_ram_mb":16384,"allowed_features":["mysql","mailcow"]},
+    "usage": {"tenants":1,"sites":2,"disk_mb":1024,"ram_mb":512,"customer_count":1},
+    "customer_count": 1
+  },
+  "GET /api/reseller/customers": {
+    "customers": [{"ID":31,"ClientName":"Northwind customer","Status":"active","ResellerID":"northwind"}]
+  },
+  "GET /api/reseller/plans": {
+    "plans": [{"id":11,"name":"Northwind starter","slug":"northwind-starter","active":true,"price_cents":0,"currency":"USD","interval":"monthly"}]
+  }
+}

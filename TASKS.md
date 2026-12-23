@@ -51,7 +51,8 @@
 
 ## Open engineering work
 
-- [ ] Implement reseller accounts and managed multi-server hosting in phases. See the [design and implementation sequence](docs/design/RESELLERS-MULTISERVER.md).
+- [x] Reseller tenancy Phase 1: operator backfill, scoped customer lifecycle, reseller plans and allocation ledger. See [Resellers](docs/RESELLERS.md).
+- [ ] Branding, reseller billing, reseller keys/MCP, and managed multi-server hosting. See the [design and implementation sequence](docs/design/RESELLERS-MULTISERVER.md).
 
 - [x] Agent-mediated PostgreSQL cleanup windows for hard-blocked databases.
 - [ ] General database credential rotation and table-level PostgreSQL ACL drift.

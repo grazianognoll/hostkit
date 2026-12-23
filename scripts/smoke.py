@@ -65,6 +65,10 @@ class API:
         raise RuntimeError(f"job {job} did not complete")
 
 
+def panel_password():
+    return "Aa1" + secrets.token_hex(16)
+
+
 def totp(secret):
     key = base64.b32decode(secret + "=" * (-len(secret) % 8))
     counter = (int(time.time()) // 30).to_bytes(8, "big")
@@ -110,7 +114,7 @@ def main():
     if STANDALONE:
         admin.request("/api/admin/plans/1", 200, "PUT",
                       {"name": "Default", "slug": "default", "limits": {"max_disk_mb": 32}})
-    tenant_password = secrets.token_hex(24)
+    tenant_password = panel_password()
     tenant_name = "ci-smoke"
     created = admin.request("/api/admin/tenants", 202, "POST",
                             {"client_name": tenant_name, "password": tenant_password})
@@ -163,7 +167,7 @@ def main():
         if STANDALONE:
             from smoke_standalone_sftp import verify_sftp
             other = admin.request("/api/admin/tenants", 202, "POST",
-                                  {"client_name": "ci-other", "password": secrets.token_hex(24)})
+                                  {"client_name": "ci-other", "password": panel_password()})
             admin.poll("admin", other["job_id"])
             verify_sftp(admin, client, tenant_id, system_id, other["tenant"]["SystemID"],
                         readiness, container)

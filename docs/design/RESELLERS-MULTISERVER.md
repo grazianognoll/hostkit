@@ -1,6 +1,6 @@
 # Resellers and multi-server hosting
 
-**Status** — Proposed. HostKit has agent registration and tenant assignment. Reseller accounts, capacity-aware placement and managed node migrations are unimplemented. This proposal adds no configuration, migrations or runtime changes.
+**Status** — Phase 1 implemented. Reseller ownership, operator backfill, scoped customer inventory and lifecycle, and the reseller plan and quota allocation ledger are in place. Branding, commercial billing, reseller keys/MCP, and multi-server placement remain unimplemented.
 
 ## Goals and scope
 

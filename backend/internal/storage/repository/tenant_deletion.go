@@ -287,6 +287,7 @@ func (r SQLDeletion) Finalize(ctx context.Context, job Job, d TenantDeletion, re
 			"DELETE FROM password_reset_tokens WHERE user_id IN (SELECT id FROM users WHERE tenant_id=$1)",
 			"DELETE FROM recovery_codes WHERE user_id IN (SELECT id FROM users WHERE tenant_id=$1)",
 			"UPDATE jobs SET payload='{}',error=NULL WHERE tenant_id=$1 AND type<>'tenant_deletion'",
+			"UPDATE reseller_allocation_reservations SET status='released',updated_at=CURRENT_TIMESTAMP WHERE tenant_id=$1 AND status='active'",
 			"UPDATE tenants SET status='deleted',updated_at=CURRENT_TIMESTAMP WHERE id=$1",
 		} {
 			if _, err := db.ExecContext(ctx, query, id); err != nil {
