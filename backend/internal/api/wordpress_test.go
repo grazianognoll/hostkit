@@ -226,7 +226,7 @@ func TestV1WordPressInstallResumesAndDeliversPasswordOnce(t *testing.T) {
 				t.Fatalf("unexpected WordPress status: %v", status)
 			}
 			versions := call(GET, path+"-versions", key, "", "", 200)["data"].(map[string]any)
-			if versions["installed_version"] != "7.1.6" || versions["available_version"] != "7.2" ||
+			if versions["installed_version"] != "7.1.6" || versions["available_version"] != "7.2" || versions["latest_version"] != "7.2" ||
 				versions["plugin_updates"] != float64(2) || versions["theme_updates"] != float64(0) {
 				t.Fatalf("unexpected live WordPress versions: %v", versions)
 			}

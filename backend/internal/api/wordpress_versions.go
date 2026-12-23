@@ -20,6 +20,7 @@ type wordpressVersions struct {
 	ExtensionCheckFailed bool   `json:"extension_check_failed,omitempty"`
 	Installed            string `json:"installed_version"`
 	Available            string `json:"available_version,omitempty"`
+	Latest               string `json:"latest_version,omitempty"`
 	CheckFailed          bool   `json:"check_failed,omitempty"`
 }
 
@@ -59,12 +60,33 @@ func (s *Server) siteWordPressVersions(w http.ResponseWriter, r *http.Request, s
 	}
 	result, err := client.Execute(ctx, agentclient.ExecuteRequest{Action: "wordpress_core_version", Tenant: tenant.SystemID, Payload: raw})
 	var versions wordpressVersions
-	if err != nil || result.Status != "ok" || json.Unmarshal([]byte(result.Output), &versions) != nil ||
-		!wordpressCoreVersion.MatchString(versions.Installed) ||
-		(versions.PluginUpdates != nil && *versions.PluginUpdates < 0) || (versions.ThemeUpdates != nil && *versions.ThemeUpdates < 0) ||
-		(versions.Available != "" && !wordpressCoreVersion.MatchString(versions.Available)) {
+	if err != nil || result.Status != "ok" || json.Unmarshal([]byte(result.Output), &versions) != nil {
 		unavailable()
 		return
 	}
-	writeJSON(w, 200, versions)
+	normalized, ok := normalizeWordPressVersions(versions)
+	if !ok {
+		unavailable()
+		return
+	}
+	writeJSON(w, 200, normalized)
+}
+
+func normalizeWordPressVersions(versions wordpressVersions) (wordpressVersions, bool) {
+	if !wordpressCoreVersion.MatchString(versions.Installed) ||
+		(versions.PluginUpdates != nil && *versions.PluginUpdates < 0) || (versions.ThemeUpdates != nil && *versions.ThemeUpdates < 0) ||
+		(versions.Available != "" && !wordpressCoreVersion.MatchString(versions.Available)) ||
+		(versions.Latest != "" && !wordpressCoreVersion.MatchString(versions.Latest)) {
+		return versions, false
+	}
+	if versions.Latest == "" {
+		versions.Latest = versions.Available
+	}
+	if versions.Available == "" {
+		versions.Available = versions.Latest
+	}
+	if !versions.CheckFailed && (!wordpressCoreVersion.MatchString(versions.Available) || !wordpressCoreVersion.MatchString(versions.Latest)) {
+		return versions, false
+	}
+	return versions, true
 }

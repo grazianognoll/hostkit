@@ -17,6 +17,7 @@ import (
 
 const maxDiskMB = 1048576
 const quotaTimeout = 30 * time.Second
+const loopQuotaTimeout = 2 * time.Minute
 
 var quotaDirs = []string{"web", "logs", "tmp"}
 
@@ -137,7 +138,11 @@ func (e *Executor) setDiskQuota(payload json.RawMessage) (string, error) {
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), quotaTimeout)
+	timeout := quotaTimeout
+	if containerMode() {
+		timeout = loopQuotaTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	if err := e.requireAccount(ctx, req); err != nil {
 		return "", err

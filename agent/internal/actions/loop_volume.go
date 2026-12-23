@@ -99,6 +99,9 @@ func (e *Executor) PrepareHost(ctx context.Context) error {
 		err := e.host.checkChroot(home)
 		if err == nil && q.status == "ok" {
 			err = q.ensureMounted(ctx, e.host, home, image)
+			if err == nil {
+				err = q.growFilesystemToImage(ctx, e.host, home, image)
+			}
 		} else if err == nil {
 			// Preserve existing hard limits if the filesystem is still visible.
 			var device string
@@ -283,25 +286,115 @@ func (e *Executor) prepareTenantVolume(ctx context.Context, a AccountInput, limi
 		return err
 	}
 	if create {
-		return nil
+		return q.growFilesystemToImage(ctx, e.host, home, image)
 	}
 	if limit*1024*1024 < info.Size() {
 		return fmt.Errorf("reducing a loop quota requires an offline filesystem migration")
 	}
-	dev, err := q.mounted(ctx, e.host, home, image)
+	if limit*1024*1024 > info.Size() {
+		if err := q.allocate(ctx, e.host, image, limit); err != nil {
+			return fmt.Errorf("loop quota resize: grow image: %w", err)
+		}
+	}
+	if err := q.growFilesystemToImage(ctx, e.host, home, image); err != nil {
+		return err
+	}
+	info, err = loopImageInfo(image)
+	if err != nil {
+		return err
+	}
+	if info.Size() < limit*1024*1024 {
+		return fmt.Errorf("loop quota resize: image is %d bytes after grow, want at least %d", info.Size(), limit*1024*1024)
+	}
+	return nil
+}
+
+func (q *loopVolumes) growFilesystemToImage(ctx context.Context, host hostCommand, home, image string) error {
+	info, err := loopImageInfo(image)
+	if err != nil {
+		return err
+	}
+	dev, err := q.mounted(ctx, host, home, image)
 	if err != nil || dev == "" {
 		return fmt.Errorf("tenant loop mount unavailable")
 	}
-	if limit*1024*1024 > info.Size() {
-		if err := q.allocate(ctx, e.host, image, limit); err != nil {
-			return err
+	if _, err := host.run(ctx, "", nil, nil, "losetup", "--set-capacity", dev); err != nil {
+		return fmt.Errorf("loop quota resize: refresh loop device capacity: %w", err)
+	}
+	deviceBytes, err := q.deviceBytes(ctx, host, dev)
+	if err != nil {
+		return fmt.Errorf("loop quota resize: read loop device size: %w", err)
+	}
+	if deviceBytes < info.Size() {
+		return fmt.Errorf("loop quota resize: device %s is %d bytes but image is %d bytes", dev, deviceBytes, info.Size())
+	}
+	fsBytes, err := q.filesystemBytes(ctx, host, dev)
+	if err != nil {
+		return fmt.Errorf("loop quota resize: read ext4 size: %w", err)
+	}
+	if fsBytes < deviceBytes {
+		if _, err := host.run(ctx, "", nil, nil, "resize2fs", "--", dev); err != nil {
+			return fmt.Errorf("loop quota resize: grow ext4 filesystem: %w", err)
+		}
+		fsBytes, err = q.filesystemBytes(ctx, host, dev)
+		if err != nil {
+			return fmt.Errorf("loop quota resize: verify ext4 size: %w", err)
 		}
 	}
-	if _, err := e.host.run(ctx, "", nil, nil, "losetup", "--set-capacity", dev); err != nil {
-		return err
+	if fsBytes < info.Size() {
+		return fmt.Errorf("loop quota resize: ext4 filesystem is %d bytes but image is %d bytes", fsBytes, info.Size())
 	}
-	_, err = e.host.run(ctx, "", nil, nil, "resize2fs", "--", dev)
-	return err
+	return nil
+}
+
+func (q *loopVolumes) deviceBytes(ctx context.Context, host hostCommand, dev string) (int64, error) {
+	if !loopDevice.MatchString(dev) {
+		return 0, fmt.Errorf("invalid loop device")
+	}
+	out, err := host.run(ctx, "", nil, nil, "blockdev", "--getsize64", dev)
+	if err != nil {
+		return 0, err
+	}
+	size, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	if err != nil || size <= 0 {
+		return 0, fmt.Errorf("invalid loop device size")
+	}
+	return size, nil
+}
+
+func (q *loopVolumes) filesystemBytes(ctx context.Context, host hostCommand, dev string) (int64, error) {
+	if !loopDevice.MatchString(dev) {
+		return 0, fmt.Errorf("invalid loop device")
+	}
+	out, err := host.run(ctx, "", nil, []string{"LC_ALL=C"}, "tune2fs", "-l", dev)
+	if err != nil {
+		return 0, err
+	}
+	return parseExt4Size(out)
+}
+
+func parseExt4Size(raw []byte) (int64, error) {
+	var blocks, size int64
+	for _, line := range strings.Split(string(raw), "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+		if err != nil {
+			continue
+		}
+		switch strings.TrimSpace(key) {
+		case "Block count":
+			blocks = n
+		case "Block size":
+			size = n
+		}
+	}
+	if blocks <= 0 || size <= 0 || blocks > (1<<62)/size {
+		return 0, fmt.Errorf("unable to read ext4 filesystem size")
+	}
+	return blocks * size, nil
 }
 
 func (e *Executor) checkTenantVolume(ctx context.Context, tenant string) error {
@@ -309,6 +402,8 @@ func (e *Executor) checkTenantVolume(ctx context.Context, tenant string) error {
 	if q == nil {
 		return fmt.Errorf("container volume manager is not initialized")
 	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	image := filepath.Join(q.root, tenant+".img")
 	if _, err := loopImageInfo(image); os.IsNotExist(err) {
 		return nil
@@ -319,6 +414,9 @@ func (e *Executor) checkTenantVolume(ctx context.Context, tenant string) error {
 	dev, err := q.mounted(ctx, e.host, home, image)
 	if err != nil || dev == "" {
 		return fmt.Errorf("tenant hard quota volume is unavailable")
+	}
+	if err := q.growFilesystemToImage(ctx, e.host, home, image); err != nil {
+		return fmt.Errorf("tenant hard quota volume is incomplete: %w", err)
 	}
 	return nil
 }
