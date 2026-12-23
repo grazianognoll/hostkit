@@ -50,7 +50,7 @@ func (s *Server) handleClientBilling(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		plans := []repository.Plan{}
-		if s.cfg.Stripe != nil {
+		if s.stripe() != nil {
 			catalog, err := s.store.Plans().List(ctx)
 			if writePlanError(w, err) {
 				return
@@ -62,14 +62,14 @@ func (s *Server) handleClientBilling(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"stripe_enabled": s.cfg.Stripe != nil, "plan": current.Plan, "billing": state, "plans": plans,
-			"portal_available":   s.cfg.Stripe != nil && state.CustomerID != "",
-			"checkout_available": s.cfg.Stripe != nil && (state.Provider != "stripe" || state.Status == "canceled" || state.Status == "incomplete_expired"),
+			"stripe_enabled": s.stripe() != nil, "plan": current.Plan, "billing": state, "plans": plans,
+			"portal_available":   s.stripe() != nil && state.CustomerID != "",
+			"checkout_available": s.stripe() != nil && (state.Provider != "stripe" || state.Status == "canceled" || state.Status == "incomplete_expired"),
 			"publishable_key":    s.stripePublicKey(),
 		})
 		return
 	}
-	if s.cfg.Stripe == nil {
+	if s.stripe() == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "Stripe billing is disabled"})
 		return
 	}
@@ -98,7 +98,7 @@ func (s *Server) handleClientBilling(w http.ResponseWriter, r *http.Request) {
 			if state.CustomerID == "" {
 				err = mailRequestError{http.StatusConflict, "no Stripe customer"}
 			} else {
-				destination, err = s.cfg.Stripe.Portal(ctx, state.CustomerID, rand.Text())
+				destination, err = s.stripe().Portal(ctx, state.CustomerID, rand.Text())
 			}
 		}
 	}
@@ -107,11 +107,17 @@ func (s *Server) handleClientBilling(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Server) stripe() *billing.Stripe {
+	s.runtimeMu.RLock()
+	defer s.runtimeMu.RUnlock()
+	return s.cfg.Stripe
+}
+
 func (s *Server) stripePublicKey() string {
-	if s.cfg.Stripe == nil {
-		return ""
+	if stripe := s.stripe(); stripe != nil {
+		return stripe.PublishableKey
 	}
-	return s.cfg.Stripe.PublishableKey
+	return ""
 }
 
 func writeStripeError(w http.ResponseWriter, err error) bool {
@@ -155,7 +161,7 @@ func (s *Server) startStripeCheckout(ctx context.Context, user repository.User, 
 			return nil
 		}
 		if state.CustomerID != "" {
-			open, err := s.cfg.Stripe.HasOpenSubscription(ctx, state.CustomerID)
+			open, err := s.stripe().HasOpenSubscription(ctx, state.CustomerID)
 			if err != nil {
 				return err
 			}
@@ -195,7 +201,7 @@ func (s *Server) startStripeCheckout(ctx context.Context, user repository.User, 
 			return mailRequestError{http.StatusConflict, "plan is unavailable for checkout"}
 		}
 		if state.CustomerID == "" {
-			state.CustomerID, err = s.cfg.Stripe.Customer(ctx, key)
+			state.CustomerID, err = s.stripe().Customer(ctx, key)
 			if err != nil {
 				return err
 			}
@@ -206,7 +212,7 @@ func (s *Server) startStripeCheckout(ctx context.Context, user repository.User, 
 				return err
 			}
 		}
-		destination, err = s.cfg.Stripe.Checkout(ctx, state, plan.StripePriceID)
+		destination, err = s.stripe().Checkout(ctx, state, plan.StripePriceID)
 		return err
 	})
 	return destination, err
@@ -218,7 +224,7 @@ func (s *Server) handleStripePlanSync(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if s.cfg.Stripe == nil {
+	if s.stripe() == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "Stripe billing is disabled"})
 		return
 	}
@@ -244,7 +250,7 @@ func (s *Server) handleStripePlanSync(w http.ResponseWriter, r *http.Request) {
 		if billing.RecurringInterval(plan.Interval) == "" {
 			return mailRequestError{http.StatusConflict, "plan must have a recurring price"}
 		}
-		plan.StripePriceID, err = s.cfg.Stripe.SyncPlan(ctx, plan, key)
+		plan.StripePriceID, err = s.stripe().SyncPlan(ctx, plan, key)
 		if err != nil {
 			return err
 		}
@@ -261,7 +267,7 @@ func (s *Server) handleStripePlanSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.Stripe == nil {
+	if s.stripe() == nil {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -273,7 +279,7 @@ func (s *Server) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only stable object references are read from snapshots. Subscription state is read
 	// through the pinned SDK API, so a delayed event cannot roll back a newer state.
-	event, err := verifyStripeEvent(body, r.Header.Get("Stripe-Signature"), s.cfg.Stripe.WebhookSecret, time.Now())
+	event, err := verifyStripeEvent(body, r.Header.Get("Stripe-Signature"), s.stripe().WebhookSecret, time.Now())
 	if err != nil || event.ID == "" || event.Data == nil {
 		s.countStripeWebhookFailure("verification")
 		w.WriteHeader(http.StatusBadRequest)
@@ -382,7 +388,7 @@ func (s *Server) processStripeEvent(ctx context.Context, event stripe.Event) err
 			if !bound && (state.CheckoutKey == "" || state.SubscriptionID == subscription) {
 				return nil
 			}
-			sub, err := s.cfg.Stripe.Client.V1Subscriptions.Retrieve(ctx, subscription, nil)
+			sub, err := s.stripe().Client.V1Subscriptions.Retrieve(ctx, subscription, nil)
 			if err != nil {
 				return err
 			}
@@ -400,7 +406,7 @@ func (s *Server) processStripeEvent(ctx context.Context, event stripe.Event) err
 func (s *Server) allowSuspendedBilling(r *http.Request, tenant repository.Tenant) bool {
 	switch r.URL.Path {
 	case "/api/me/billing", "/api/me/billing/checkout", "/api/me/billing/portal", "/api/me/billing/invoices", "/api/me/billing/details", "/api/v1/billing/invoices":
-		if s.cfg.Stripe != nil {
+		if s.stripe() != nil {
 			state, err := s.store.Billing().StripeState(r.Context(), tenant.ID)
 			return err == nil && state.BillingSuspended(tenant)
 		}
@@ -427,5 +433,5 @@ func (s *Server) handleAdminStripeBilling(w http.ResponseWriter, r *http.Request
 		}
 		rows = append(rows, billingRow{tenant.ID, tenant.ClientName, state})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"subscriptions": rows, "stripe_enabled": s.cfg.Stripe != nil})
+	writeJSON(w, http.StatusOK, map[string]any{"subscriptions": rows, "stripe_enabled": s.stripe() != nil})
 }

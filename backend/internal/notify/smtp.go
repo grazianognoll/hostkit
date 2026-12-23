@@ -93,6 +93,46 @@ func smtpFault(step string, err error, ambiguous bool) Fault {
 	return Fault{"SMTP " + step + " failed", true}
 }
 
+func (s *smtpTransport) Probe(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(s.host, s.port))
+	if err != nil {
+		return smtpFault("connect", err, false)
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return smtpFault("connection deadline", err, false)
+	}
+	tlsConfig := &tls.Config{ServerName: s.host, MinVersion: tls.VersionTLS12}
+	var stream net.Conn = conn
+	if s.implicitTLS {
+		client := tls.Client(conn, tlsConfig)
+		if err := client.HandshakeContext(ctx); err != nil {
+			return smtpFault("TLS", err, false)
+		}
+		stream = client
+	}
+	client, err := smtp.NewClient(stream, s.host)
+	if err != nil {
+		return smtpFault("greeting", err, false)
+	}
+	defer client.Close()
+	if !s.implicitTLS {
+		if ok, _ := client.Extension("STARTTLS"); !ok {
+			return Fault{"SMTP server did not offer STARTTLS", false}
+		}
+		if err := client.StartTLS(tlsConfig); err != nil {
+			return smtpFault("STARTTLS", err, false)
+		}
+	}
+	if err := client.Auth(smtp.PlainAuth("", s.username, s.password, s.host)); err != nil {
+		return smtpFault("authentication", err, false)
+	}
+	return client.Quit()
+}
+
 func (s *smtpTransport) Send(ctx context.Context, recipient string, message []byte) error {
 	if !ValidAddress(recipient) || len(message) > maxMessage {
 		return Fault{"invalid SMTP envelope or message size", false}

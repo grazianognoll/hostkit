@@ -53,6 +53,8 @@ type Store interface {
 	Backups() BackupRepository
 	CPanelImports() CPanelImports
 	CPanelSources() CPanelSources
+	Setup() SetupRepository
+	PanelSettings() PanelSettingsRepository
 }
 
 type UserRepository interface {

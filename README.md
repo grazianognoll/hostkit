@@ -32,6 +32,18 @@ See [feature status](FEATURES_MISSING.md) for operator prerequisites and remaini
 
 Create a scoped customer key in **Settings → API keys**. Connect over the panel's `/mcp` endpoint or build a local stdio client with `make mcp`. Build the customer CLI with `make cli`. [Agent setup](docs/AGENTS.md) · [CLI](docs/CLI.md)
 
+## Install on a fresh server
+
+On a new Ubuntu or Debian machine, including 64-bit Raspberry Pi, run:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/grazianognoll/hostkit/main/scripts/install.sh | sudo bash
+```
+
+The installer detects the OS and architecture, installs Docker if needed, writes secrets, starts the stack, and prints a one-time setup URL such as `https://panel.example.com/setup?token=...`. Open that URL to create the administrator, set the panel hostname, and optionally connect mail, DNS, Stripe, backups, and customer signup. Re-running the installer keeps existing secrets and data.
+
+For unattended installs, pass `--yes`, `--domain`, `--email`, and `--profile pi` or set `HOSTKIT_NONINTERACTIVE=1`. Headless deployments that already seed an administrator from `HOSTKIT_ADMIN_PASSWORD` skip the wizard.
+
 ## Run locally
 
 From the repository root, run `scripts/gen-env.sh`, set `HOSTKIT_ACME_EMAIL` and `HOSTKIT_ALLOW_UNQUOTAED=1` in the development `.env`, and create the shared network once with `docker network create hostkit-edge`. Then run `docker compose up -d --build --wait`. Open `http://localhost:3000` and sign in as `admin` with `HOSTKIT_ADMIN_PASSWORD`. Enroll TOTP and sign in again. The development stack explicitly enables cleartext agent HTTP and unverified database transport. The development agent provisions test directories and skips host account, quota and sshd changes.

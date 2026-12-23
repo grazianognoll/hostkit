@@ -170,6 +170,10 @@ func main() {
 		WebAuthnDisplayName:     envOrDefault("WEBAUTHN_DISPLAY_NAME", "HostKit"),
 	})
 	srv.SetDBPinger(db)
+	if err := srv.BootstrapSetup(context.Background()); err != nil {
+		slog.Error("first-run setup bootstrap failed", "error", err)
+		os.Exit(1)
+	}
 	if err := srv.ConfigureDomainDNS(envOrDefault("HOSTKIT_DNS_RESOLVERS", "1.1.1.1,8.8.8.8"), os.Getenv("HOSTKIT_PUBLIC_IPS")); err != nil {
 		slog.Error("website DNS configuration", "error", err)
 		os.Exit(1)

@@ -20,6 +20,7 @@ func main() {
 		os.Exit(actions.SiteFilesWorker())
 	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	actions.ApplyRuntimeEnv()
 
 	addr := envOrDefault("AGENT_ADDR", ":8081")
 	sharedToken := os.Getenv("AGENT_SHARED_TOKEN")

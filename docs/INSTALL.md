@@ -1,5 +1,32 @@
 # Install HostKit on Debian or Ubuntu
 
+## One-line install and first-run wizard
+
+The fastest path on a fresh Ubuntu or Debian server, including Raspberry Pi `arm64`, is:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/grazianognoll/hostkit/main/scripts/install.sh | sudo bash
+```
+
+Optional flags and environment variables:
+
+| Flag / variable | Purpose |
+| --- | --- |
+| `--domain` / `HOSTKIT_DOMAIN` | Public panel hostname. Enables HTTPS with Let's Encrypt. |
+| `--email` / `HOSTKIT_ACME_EMAIL` | ACME and operator contact address. |
+| `--profile pi` / `HOSTKIT_PROFILE=pi` | Force the low-memory Raspberry Pi profile. The installer selects it automatically on low-RAM ARM boards. |
+| `--yes` / `HOSTKIT_NONINTERACTIVE=1` | Unattended install. |
+| `--dry-run` | Check OS, architecture, and profile without changing the host. |
+| `--dir` / `HOSTKIT_INSTALL_DIR` | Install location. Default `/opt/hostkit`. |
+
+The script installs Docker Engine and the Compose plugin when they are missing, enables memory cgroups on Raspberry Pi when needed, checks loop-device support, generates `.env` secrets with mode `0600`, creates internal TLS certificates, starts the standalone stack, and runs `hostkit-doctor`. It then prints the first-run setup URL.
+
+Open `/setup?token=...` to create the administrator account, confirm hostname and plan defaults, and optionally configure SMTP, mail/webmail, Cloudflare, Stripe, S3 backups, and customer self-signup. The token is compared in constant time, rate-limited, and permanently disabled when setup finishes. If an administrator already exists, or `HOSTKIT_ADMIN_PASSWORD` seeded one, HostKit skips the wizard.
+
+Customers can self-register at `/signup` when an administrator enables that option in the wizard or **Admin → Settings**.
+
+The remainder of this guide covers the manual systemd and Compose-only installs.
+
 Use a dedicated, updated Linux host with systemd, Docker Engine and Docker Compose v2.24.4 or later. The production overlay runs the panel API, Next.js, Traefik, control PostgreSQL 16, customer PostgreSQL 16 and MySQL 8.4 in Compose. Build and install the privileged agent from the same HostKit revision as a root systemd service. The source-mounted default Compose configuration is for development. Its container agent provisions test directories without adding host accounts, setting kernel quotas or configuring sshd.
 
 ## 1. Prepare the host

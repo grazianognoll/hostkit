@@ -107,6 +107,7 @@ func trustedBackupDir(path string) error {
 func backupRepositories(tenant, passwordFile string, createLocal bool) []resticRepository {
 	var repos []resticRepository
 	base := []string{"RESTIC_PASSWORD_FILE=" + passwordFile, "RESTIC_PASSWORD=", "RESTIC_PASSWORD_COMMAND=", "RESTIC_REPOSITORY_FILE="}
+	applyRuntimeEnv()
 	if root := os.Getenv("BACKUP_ROOT"); root != "" {
 		location, err := localBackupRepository(root, tenant, createLocal)
 		repos = append(repos, resticRepository{target: "local", env: append(slices.Clone(base), "RESTIC_REPOSITORY="+location), setupErr: err})

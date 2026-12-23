@@ -26,6 +26,7 @@ services:
       BACKUP_S3_SECRET_KEY: "${BACKUP_S3_SECRET_KEY:-}"
       BACKUP_S3_PREFIX: "${BACKUP_S3_PREFIX:-}"
       CLIENTS_ROOT: "${HOSTKIT_CLIENTS_ROOT:-/srv/clients}"
+      HOSTKIT_RUNTIME_ENV: /var/lib/hostkit-runtime/runtime.env
     networks: !override
       agent-control:
       agent-egress:
@@ -43,6 +44,7 @@ services:
       - sftp-status:/run/hostkit-sftp:ro
       - "${HOSTKIT_VOLUME_STORAGE:-tenant-volumes}:${HOSTKIT_VOLUME_ROOT:-/var/lib/hostkit/volumes}"
       - standalone-backups:/var/lib/hostkit-backups
+      - hostkit-runtime:/var/lib/hostkit-runtime:ro
 
   sftp:
     build: ./deploy/sftp
@@ -84,9 +86,13 @@ services:
       WEBAUTHN_RPID: "${HOSTKIT_PANEL_HOST:-localhost}"
       WEBAUTHN_ORIGIN: "${HOSTKIT_PANEL_ORIGIN:-http://localhost:3000}"
       HOSTKIT_DEPLOY_SPOOL: /var/lib/hostkit/deploy-spool
+      HOSTKIT_FIRST_RUN: "${HOSTKIT_FIRST_RUN:-0}"
+      HOSTKIT_SETUP_TOKEN: "${HOSTKIT_SETUP_TOKEN:-}"
+      HOSTKIT_RUNTIME_ENV: /var/lib/hostkit-runtime/runtime.env
     networks: [default, agent-control]
     volumes: !override
       - deploy-spool:/var/lib/hostkit/deploy-spool
+      - hostkit-runtime:/var/lib/hostkit-runtime
 
   frontend:
     build:
@@ -114,3 +120,4 @@ volumes:
   tenant-volumes:
   standalone-backups:
   deploy-spool:
+  hostkit-runtime:

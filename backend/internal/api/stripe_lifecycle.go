@@ -22,7 +22,7 @@ func (s *Server) applyStripeSubscription(ctx context.Context, state repository.S
 	if !bound {
 		state.CheckoutKey, state.CheckoutPlan, state.CheckoutUntil = "", 0, 0
 	}
-	updateStripeGrace(&state, previous, now, s.cfg.Stripe.Grace)
+	updateStripeGrace(&state, previous, now, s.stripe().Grace)
 	state.RenewalAt = 0
 	var item *stripe.SubscriptionItem
 	if sub.Items != nil && !sub.Items.HasMore && len(sub.Items.Data) == 1 {
@@ -177,14 +177,13 @@ func (s *Server) reconcileStripeTenant(ctx context.Context, state repository.Str
 }
 
 func (s *Server) RunStripeBilling(ctx context.Context) {
-	if s.cfg.Stripe == nil {
-		return
-	}
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
-		if err := s.reconcileStripeBilling(ctx, time.Now()); err != nil && ctx.Err() == nil {
-			slog.Error("Stripe service reconciliation failed", "error", err)
+		if s.stripe() != nil {
+			if err := s.reconcileStripeBilling(ctx, time.Now()); err != nil && ctx.Err() == nil {
+				slog.Error("Stripe service reconciliation failed", "error", err)
+			}
 		}
 		select {
 		case <-ctx.Done():

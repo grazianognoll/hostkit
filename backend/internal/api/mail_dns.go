@@ -263,7 +263,7 @@ func (s *Server) handleMailDNS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) publishMailRecords(ctx context.Context, domain repository.MailcowDomain, records []dnsprovider.Record) []string {
-	token := os.Getenv("HOSTKIT_CLOUDFLARE_TOKEN")
+	token := s.cloudflareToken()
 	if domain.DNSToken != "" {
 		plaintext, err := s.cfg.JobSecrets.Open(domain.DNSToken, mailTokenAAD(domain))
 		if err != nil {

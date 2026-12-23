@@ -104,6 +104,12 @@ type Server struct {
 	challengeMu            sync.Mutex
 	registrationChallenges map[string]pendingPasskeyLogin
 	loginChallenges        map[string]pendingPasskeyLogin
+
+	runtimeMu       sync.RWMutex
+	runtimeSettings map[string]string
+	envLocked       map[string]bool
+	setupLimiter    *auth.APIRateLimiter
+	signupLimiter   *auth.APIRateLimiter
 }
 
 type pendingPasskeyLogin struct {
@@ -227,6 +233,10 @@ func NewServer(store repository.Store, cfg Config) *Server {
 		webauthn:               wa,
 		registrationChallenges: map[string]pendingPasskeyLogin{},
 		loginChallenges:        map[string]pendingPasskeyLogin{},
+		runtimeSettings:        map[string]string{},
+		envLocked:              map[string]bool{},
+		setupLimiter:           auth.NewAPIRateLimiter(8, 1.0/30),
+		signupLimiter:          auth.NewAPIRateLimiter(6, 1.0/20),
 	}
 }
 
@@ -237,6 +247,8 @@ func (s *Server) routes() *routeMux {
 	registerFunc("GET /healthz", s.handleHealth, sessionOnly)
 	registerFunc("GET /readyz", s.handleReadiness, sessionOnly)
 	register("/api/admin/health", s.withBrowserOrigin(s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminHealth), repository.RoleAdmin)), http.MethodGet), keyMethods(GET, apikeys.AdminRead))
+	s.registerSetup(mux)
+	s.registerSignup(mux)
 	register("/api/auth/login", s.withAuthBrowserOrigin(http.HandlerFunc(s.handleLogin)), sessionOnly)
 	register("/api/auth/login/passkey/finish", s.withAuthBrowserOrigin(http.HandlerFunc(s.handlePasskeyLoginFinish)), sessionOnly)
 	register("/api/auth/logout", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleLogout)))), sessionOnly)

@@ -72,6 +72,10 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
 
     const call = { method, path: url.pathname, query: url.search };
     calls.push(call);
+    if (key === "GET /api/setup/status") return send(200, { required: false, completed: true, signup_enabled: false });
+    if (key === "GET /api/signup/status") return send(200, { enabled: true, setup_required: false, plans: [{ ID: 1, Name: "Default" }], allow_free: true });
+    if (key === "GET /api/admin/settings") return send(200, { signup_enabled: false, hostkit_signup_enabled: "0", hostkit_signup_allow_free: "1", plans: [] });
+    if (key === "PATCH /api/admin/settings") return send(200, { signup_enabled: false, hostkit_signup_enabled: "0" });
     if (key === "POST /api/auth/login") {
       const { username, password: supplied, totp_code } = request.postDataJSON();
       call.hasTotp = Boolean(totp_code);
@@ -85,7 +89,7 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
       return send(200, { user: accounts[role].identity, csrf_token: csrf });
     }
 
-    const publicMutation = ["POST /api/auth/forgot-password", "POST /api/auth/reset-password"].includes(key);
+    const publicMutation = ["POST /api/auth/forgot-password", "POST /api/auth/reset-password", "POST /api/setup/unlock", "POST /api/signup"].includes(key);
     const loginFinish = key === "POST /api/auth/login/passkey/finish";
     const identityRequest = key === "GET /api/me" || key === "GET /api/me/profile";
     const dynamicRead = [
@@ -109,7 +113,8 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
       role = "admin";
       return send(200, { user: accounts.admin.identity, csrf_token: csrf });
     }
-    if (!role && !publicMutation) return send(401, { error: "Unauthorized" });
+    const publicRead = ["GET /api/setup/status", "GET /api/signup/status"].includes(key);
+    if (!role && !publicMutation && !publicRead) return send(401, { error: "Unauthorized" });
     if (url.pathname.startsWith("/api/admin/") && role !== "admin" && key !== "POST /api/admin/impersonation/stop") {
       violations.push(`Unexpected admin API call as ${role}: ${key}`);
       return send(403, { error: "Forbidden" });

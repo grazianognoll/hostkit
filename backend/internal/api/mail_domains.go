@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
@@ -169,7 +168,7 @@ func (s *Server) mailboxQuota(ctx context.Context, domain repository.MailcowDoma
 func (s *Server) setMailDNSSettings(domain *repository.MailcowDomain, provider, token string) *mailRequestError {
 	if (provider != "manual" && provider != "cloudflare") || (provider == "manual" && token != "") ||
 		len(token) > 512 || strings.ContainsAny(token, " \t\r\n") ||
-		(provider == "cloudflare" && token == "" && os.Getenv("HOSTKIT_CLOUDFLARE_TOKEN") == "") {
+		(provider == "cloudflare" && token == "" && s.cloudflareToken() == "") {
 		return &mailRequestError{http.StatusBadRequest, "choose manual DNS or Cloudflare with an API token"}
 	}
 	domain.DNSProvider = provider
