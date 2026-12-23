@@ -129,7 +129,7 @@ export function paginate(rows, requested, size) {
 }
 
 export function agentHealth(agent, now = Date.now()) {
-  if (agent.status !== "active") return "disabled";
+  if (agent.state === "quarantined" || agent.status !== "active") return "disabled";
   if (!agent.last_seen_at || !Number.isFinite(Date.parse(agent.last_seen_at))) return "unknown";
   return now - Date.parse(agent.last_seen_at) < 120000 ? "ok" : "degraded";
 }

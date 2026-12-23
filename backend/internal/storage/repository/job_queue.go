@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -13,31 +14,57 @@ const JobLease = 5 * time.Minute
 var ErrJobChanged = errors.New("job state or lease changed")
 
 type SQLJobs struct {
-	DB       *sql.DB
-	Postgres bool
+	DB              *sql.DB
+	Postgres        bool
+	NodeConcurrency int
 }
 
-const jobColumns = "id,type,attempts,max_attempts,actor_id,tenant_id,payload,status,next_run_at,started_at,finished_at,error,created_at,updated_at,worker_id,lease_until,idempotency_key"
+const jobColumns = "id,type,attempts,max_attempts,actor_id,tenant_id,payload,status,next_run_at,started_at,finished_at,error,created_at,updated_at,worker_id,lease_until,idempotency_key,node_id,placement_generation"
 
 func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	var j Job
 	var worker *string
-	err := row.Scan(&j.ID, &j.Type, &j.Attempts, &j.MaxAttempts, &j.ActorID, &j.TenantID, &j.Payload, &j.Status, &j.NextRunAt, &j.StartedAt, &j.FinishedAt, &j.Error, &j.CreatedAt, &j.UpdatedAt, &worker, &j.LeaseUntil, &j.IdempotencyKey)
+	var nodeID, generation sql.NullInt64
+	err := row.Scan(&j.ID, &j.Type, &j.Attempts, &j.MaxAttempts, &j.ActorID, &j.TenantID, &j.Payload, &j.Status, &j.NextRunAt, &j.StartedAt, &j.FinishedAt, &j.Error, &j.CreatedAt, &j.UpdatedAt, &worker, &j.LeaseUntil, &j.IdempotencyKey, &nodeID, &generation)
 	if worker != nil {
 		j.WorkerID = *worker
 	}
+	if nodeID.Valid {
+		j.NodeID = &nodeID.Int64
+	}
+	if generation.Valid {
+		j.PlacementGeneration = &generation.Int64
+	}
 	return j, err
+}
+
+func (r SQLJobs) stampPlacement(ctx context.Context, j *Job) {
+	if j.TenantID == nil || (j.NodeID != nil && j.PlacementGeneration != nil) {
+		return
+	}
+	placement, err := SQLPlacements{DB: r.DB}.ByTenantID(ctx, *j.TenantID)
+	if err != nil {
+		return
+	}
+	if j.NodeID == nil {
+		j.NodeID = placement.WebNodeID
+	}
+	if j.PlacementGeneration == nil {
+		generation := placement.Generation
+		j.PlacementGeneration = &generation
+	}
 }
 
 func (r SQLJobs) Create(ctx context.Context, j Job) (Job, error) {
 	if j.MaxAttempts < 1 {
 		j.MaxAttempts = 3
 	}
+	r.stampPlacement(ctx, &j)
 	db := DatabaseConn(ctx, r.DB)
-	out, err := scanJob(db.QueryRowContext(ctx, `INSERT INTO jobs(type,attempts,max_attempts,actor_id,tenant_id,payload,status,next_run_at,started_at,finished_at,error,idempotency_key)
-		VALUES($1,$2,$3,$4,$5,$6,$7,COALESCE($8,CURRENT_TIMESTAMP),$9,$10,$11,$12)
+	out, err := scanJob(db.QueryRowContext(ctx, `INSERT INTO jobs(type,attempts,max_attempts,actor_id,tenant_id,payload,status,next_run_at,started_at,finished_at,error,idempotency_key,node_id,placement_generation)
+		VALUES($1,$2,$3,$4,$5,$6,$7,COALESCE($8,CURRENT_TIMESTAMP),$9,$10,$11,$12,$13,$14)
 		ON CONFLICT(idempotency_key) DO NOTHING RETURNING `+jobColumns,
-		j.Type, j.Attempts, j.MaxAttempts, j.ActorID, j.TenantID, j.Payload, j.Status, j.NextRunAt, j.StartedAt, j.FinishedAt, j.Error, j.IdempotencyKey))
+		j.Type, j.Attempts, j.MaxAttempts, j.ActorID, j.TenantID, j.Payload, j.Status, j.NextRunAt, j.StartedAt, j.FinishedAt, j.Error, j.IdempotencyKey, j.NodeID, j.PlacementGeneration))
 	if errors.Is(err, sql.ErrNoRows) && j.IdempotencyKey != nil {
 		return scanJob(db.QueryRowContext(ctx, "SELECT "+jobColumns+" FROM jobs WHERE idempotency_key=$1", j.IdempotencyKey))
 	}
@@ -73,6 +100,15 @@ func (r SQLJobs) claim(ctx context.Context, lane string) (Job, error) {
 		earlierLeaseAge = "COALESCE(julianday(earlier.lease_until),julianday(substr(earlier.lease_until,1,19))) <= julianday('now')"
 		lock = ""
 	}
+	budget := r.NodeConcurrency
+	if budget < 1 {
+		budget = 4
+	}
+	runningLeaseAge := "running.lease_until <= CURRENT_TIMESTAMP"
+	if !r.Postgres {
+		runningLeaseAge = "COALESCE(julianday(running.lease_until),julianday(substr(running.lease_until,1,19))) <= julianday('now')"
+	}
+	nodeBudget := fmt.Sprintf(` AND (jobs.node_id IS NULL OR (SELECT COUNT(*) FROM jobs running WHERE running.node_id=jobs.node_id AND running.status='running' AND running.id<>jobs.id AND (running.lease_until IS NULL OR NOT (%s))) < %d)`, runningLeaseAge, budget)
 	sourceOrder := ""
 	if lane == "cpanel_pull" {
 		sourceOrder = `
@@ -96,7 +132,7 @@ func (r SQLJobs) claim(ctx context.Context, lane string) (Job, error) {
 			AND NOT EXISTS (SELECT 1 FROM jobs earlier WHERE earlier.tenant_id=jobs.tenant_id
 				AND earlier.id<>jobs.id
 				AND ((earlier.status='running' AND ((earlier.lease_until IS NOT NULL AND NOT (`+earlierLeaseAge+`)) OR jobs.status='pending' OR earlier.id<jobs.id))
-				OR (earlier.status='pending' AND jobs.status='pending' AND earlier.id<jobs.id))) `+sourceOrder+`
+				OR (earlier.status='pending' AND jobs.status='pending' AND earlier.id<jobs.id))) `+nodeBudget+sourceOrder+`
 			ORDER BY id LIMIT 1`+lock+`) RETURNING `+jobColumns, rand.Text(), r.timestamp(now.Add(JobLease)), lane))
 }
 

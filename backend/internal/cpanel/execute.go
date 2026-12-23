@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/auth"
+	"github.com/emanuele/hostkit/backend/internal/placement"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
 
@@ -89,6 +90,9 @@ func Confirm(ctx context.Context, store repository.Store, actor int64, id string
 		}
 		tenant, err := store.Tenants().Create(ctx, repository.Tenant{ClientName: plan.TenantSuggestion + " " + strings.ToLower(strings.TrimPrefix(id, "import-")[:10]), Status: "provisioning"})
 		if err != nil {
+			return err
+		}
+		if _, err := placement.PlaceTenant(ctx, store, tenant.ID, nil); err != nil {
 			return err
 		}
 		plan.Conflicts = nil

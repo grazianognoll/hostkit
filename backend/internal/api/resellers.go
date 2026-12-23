@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/emanuele/hostkit/backend/internal/auth"
+	"github.com/emanuele/hostkit/backend/internal/placement"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
 
@@ -380,6 +381,9 @@ func (s *Server) createResellerCustomer(w http.ResponseWriter, r *http.Request, 
 		var createErr error
 		tenant, createErr = s.store.Tenants().Create(ctx, repository.Tenant{ClientName: clientName, Status: "provisioning", ResellerID: p.ResellerID})
 		if createErr != nil {
+			return createErr
+		}
+		if _, createErr = placement.PlaceTenant(ctx, s.store, tenant.ID, nil); createErr != nil {
 			return createErr
 		}
 		user, createErr = s.store.Users().Create(ctx, repository.User{TenantID: &tenant.ID, Role: repository.RoleClient, Username: clientName, PasswordHash: hash, Status: "active"})

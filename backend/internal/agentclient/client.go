@@ -26,6 +26,9 @@ type Client struct {
 	httpClient    *http.Client
 	configErr     error
 	hostReadiness atomic.Pointer[map[string]string]
+	keyID         string
+	nodeID        string
+	generation    string
 }
 
 type ExecuteRequest struct {
@@ -49,9 +52,13 @@ func New(baseURL, sharedToken string) *Client {
 	key := hmac.New(sha256.New, []byte(secret))
 	key.Write([]byte("hostkit-agent-execute-v1"))
 	transport, err := agentTransport(baseURL)
+	return newClient(baseURL, sharedToken, key.Sum(nil), transport, err)
+}
+
+func newClient(baseURL, sharedToken string, signingKey []byte, transport http.RoundTripper, configErr error) *Client {
 	return &Client{
-		configErr:   err,
-		signingKey:  key.Sum(nil),
+		configErr:   configErr,
+		signingKey:  signingKey,
 		baseURL:     strings.TrimRight(baseURL, "/"),
 		sharedToken: sharedToken,
 		httpClient: &http.Client{
@@ -60,6 +67,23 @@ func New(baseURL, sharedToken string) *Client {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
+}
+
+func NewForNode(baseURL, sharedToken, keyID, nodeID string, generation int64, tlsSAN string, spkiPins []string) *Client {
+	secret := os.Getenv("AGENT_SIGNING_KEY")
+	if secret == "" {
+		secret = sharedToken
+	}
+	key := hmac.New(sha256.New, []byte(secret))
+	key.Write([]byte("hostkit-agent-execute-v1"))
+	transport, err := agentTransportPinned(baseURL, tlsSAN, spkiPins)
+	client := newClient(baseURL, sharedToken, key.Sum(nil), transport, err)
+	client.keyID = keyID
+	client.nodeID = nodeID
+	if generation > 0 {
+		client.generation = strconv.FormatInt(generation, 10)
+	}
+	return client
 }
 
 func (c *Client) Execute(ctx context.Context, req ExecuteRequest) (ExecuteResponse, error) {
@@ -139,14 +163,62 @@ func (c *Client) sign(httpReq *http.Request, body []byte) error {
 	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
 	requestID := hex.EncodeToString(nonce[:])
 	// Sign the exact JSON bytes transmitted, including action, tenant and payload.
+	if c.keyID != "" {
+		httpReq.Header.Set("X-HostKit-Key-ID", c.keyID)
+	}
+	if c.nodeID != "" {
+		httpReq.Header.Set("X-HostKit-Node-ID", c.nodeID)
+	}
+	if c.generation != "" {
+		httpReq.Header.Set("X-HostKit-Placement-Generation", c.generation)
+	}
 	mac := hmac.New(sha256.New, c.signingKey)
-	fmt.Fprintf(mac, "%s\n%s\n", timestamp, requestID)
+	if c.keyID != "" || c.nodeID != "" || c.generation != "" {
+		fmt.Fprintf(mac, "%s\n%s\n%s\n%s\n%s\n", timestamp, requestID, c.keyID, c.nodeID, c.generation)
+	} else {
+		fmt.Fprintf(mac, "%s\n%s\n", timestamp, requestID)
+	}
 	mac.Write(body)
 	httpReq.Header.Set("X-Agent-Timestamp", timestamp)
 	httpReq.Header.Set("X-Agent-Request-ID", requestID)
 	httpReq.Header.Set("X-Agent-Signature", hex.EncodeToString(mac.Sum(nil)))
 
 	return nil
+}
+
+type CapabilityReport struct {
+	HostMode        string   `json:"host_mode"`
+	ProtocolVersion string   `json:"protocol_version"`
+	AgentBuild      string   `json:"agent_build"`
+	Arch            string   `json:"arch"`
+	AllowedActions  []string `json:"allowed_actions"`
+}
+
+func (c *Client) Capabilities(ctx context.Context) (CapabilityReport, error) {
+	if c.configErr != nil {
+		return CapabilityReport{}, c.configErr
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/capabilities", nil)
+	if err != nil {
+		return CapabilityReport{}, err
+	}
+	if err := c.sign(req, nil); err != nil {
+		return CapabilityReport{}, err
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return CapabilityReport{}, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil || resp.StatusCode != http.StatusOK {
+		return CapabilityReport{}, fmt.Errorf("agent capabilities unavailable")
+	}
+	var report CapabilityReport
+	if err := json.Unmarshal(raw, &report); err != nil {
+		return CapabilityReport{}, err
+	}
+	return report, nil
 }
 
 func (c *Client) Ping(ctx context.Context) error {

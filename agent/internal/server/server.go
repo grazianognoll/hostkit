@@ -110,6 +110,7 @@ func (s *Server) CheckBackupTools(ctx context.Context) error { return s.executor
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("GET /capabilities", s.handleCapabilities)
 	mux.HandleFunc("/actions", s.handleActions)
 	mux.HandleFunc("/v1/execute", s.handleExecute)
 	mux.HandleFunc("POST /v1/deployment", s.handleDeployment)
@@ -120,8 +121,25 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status": "ok", "host_mode": actions.HostMode(), "protocol_version": "2",
+		"agent_build": envOrEmpty("HOSTKIT_AGENT_BUILD"), "node_id": os.Getenv("AGENT_NODE_ID"),
+	})
 }
+
+func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
+	if !s.isAuthorized(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"host_mode": actions.HostMode(), "protocol_version": "2",
+		"agent_build": envOrEmpty("HOSTKIT_AGENT_BUILD"), "arch": envOrEmpty("HOSTKIT_AGENT_ARCH"),
+		"allowed_actions": strings.Split(s.registry.String(), ","),
+	})
+}
+
+func envOrEmpty(name string) string { return os.Getenv(name) }
 
 func (s *Server) handleActions(w http.ResponseWriter, r *http.Request) {
 	if !s.isAuthorized(r) {
@@ -207,8 +225,18 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) isAuthorized(r *http.Request) bool {
+	if !s.tokenConfigured {
+		return false
+	}
 	digest := sha256.Sum256([]byte(r.Header.Get("X-Agent-Token")))
-	return subtle.ConstantTimeCompare(digest[:], s.sharedToken[:]) == 1 && s.tokenConfigured
+	if subtle.ConstantTimeCompare(digest[:], s.sharedToken[:]) == 1 {
+		return true
+	}
+	if secondary := os.Getenv("AGENT_SECONDARY_SHARED_TOKEN"); secondary != "" {
+		want := sha256.Sum256([]byte(secondary))
+		return subtle.ConstantTimeCompare(digest[:], want[:]) == 1
+	}
+	return false
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
@@ -238,7 +266,7 @@ func (s *Server) writeSigned(w http.ResponseWriter, r *http.Request, status int,
 		}
 		w.Header().Set("Content-Type", "application/json")
 	}
-	mac := hmac.New(sha256.New, s.signatures.key)
+	mac := hmac.New(sha256.New, s.signatures.responseKey())
 	fmt.Fprintf(mac, "hostkit-agent-response-v1\n%s\n%d\n", r.Header.Get("X-Agent-Request-ID"), status)
 	mac.Write(body)
 	w.Header().Set("X-Agent-Response-Signature", hex.EncodeToString(mac.Sum(nil)))

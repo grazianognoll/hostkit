@@ -64,7 +64,12 @@ func (s *Store) ResourceUsages() repository.ResourceUsageRepository {
 }
 func (s *Store) Webhooks() repository.WebhookRepository     { return &webhookRepo{db: s.db} }
 func (s *Store) BackupLogs() repository.BackupLogRepository { return &backupLogRepo{db: s.db} }
-func (s *Store) Agents() repository.AgentRepository         { return &agentRepo{db: s.db} }
+func (s *Store) Agents() repository.AgentRepository {
+	return repository.SQLAgents{DB: s.db, Postgres: true}
+}
+func (s *Store) Placements() repository.PlacementRepository {
+	return repository.SQLPlacements{DB: s.db}
+}
 
 type userRepo struct{ db *sql.DB }
 type agentRepo struct{ db *sql.DB }
