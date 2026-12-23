@@ -19,6 +19,10 @@ func (s *Store) Users() repository.UserRepository {
 	return &userRepository{db: s.db}
 }
 
+func (s *Store) OIDC() repository.OIDCRepository {
+	return repository.SQLOIDC{DB: s.db}
+}
+
 func (s *Store) Tenants() repository.TenantRepository {
 	return &tenantRepository{db: s.db}
 }

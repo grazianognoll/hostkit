@@ -14,12 +14,12 @@ The panel provides self-service tools for clients and management/provisioning to
 
 ### In Scope
 
-- Authentication with password + optional TOTP + optional WebAuthn passkeys
+- Authentication with password + optional TOTP + optional WebAuthn passkeys, plus optional OIDC SSO that bridges to existing local accounts. [OIDC SSO](docs/OIDC.md)
 - Client self-service for SFTP password/auth mode, SSH keys, domains, email forwarding
 - Admin provisioning of new client accounts and feature toggles
 - Administrator customer deletion with typed confirmation, tenant-scoped cleanup including cron and notification data, backup retention, and audit-preserving tombstones
 - Admin-managed plans and tenant overrides, daily usage snapshots and signed billing events
-- Optional Stripe Checkout and Customer Portal with subscription plan assignment and billing-specific suspension
+- Optional Stripe Checkout and Customer Portal with subscription plan assignment and billing-specific suspension, plus an optional payment-gateway adapter. [Billing](docs/BILLING.md)
 - Tenant-scoped Stripe invoice history and admin resync, Stripe Tax or manual rates, and audited Stripe coupon and promotion-code administration. [Stripe billing](docs/BILLING.md)
 - Self-hosted email forwarding management
 - Audit logs with 30-day retention

@@ -41,6 +41,7 @@ type BillingRepository interface {
 	SaveStripeState(context.Context, StripeState) error
 	StripeEventClaimed(context.Context, string) (bool, error)
 	ClaimStripeEvent(context.Context, string, int64) (bool, error)
+	ClaimGatewayEvent(context.Context, string, int64) (bool, error)
 	StripeReconcileIDs(context.Context, int64) ([]int64, error)
 	Deliveries(context.Context, int64, int) ([]BillingDelivery, error)
 	RetryDelivery(context.Context, int64, string, time.Time) (bool, error)

@@ -9,7 +9,7 @@ import { Field } from "../../../components/ui/field";
 import { Input } from "../../../components/ui/input";
 import { CopyButton } from "../../../components/ui/password-input";
 import { RecoveryCodes } from "../../../components/ui/recovery-codes";
-import { api, storeCsrf } from "../../../lib/api";
+import { api, readCsrf, storeCsrf } from "../../../lib/api";
 import { safeRedirect } from "../../../lib/safe-redirect.mjs";
 
 export default function TotpMfaPage() {
@@ -28,7 +28,7 @@ export default function TotpMfaPage() {
     setError("");
     try {
       setFactor(await api("/api/auth/mfa/totp/enroll", {
-        method: "POST", csrf: sessionStorage.getItem("hostkit_enrollment_csrf"), redirectOnUnauthorized: false,
+        method: "POST", csrf: sessionStorage.getItem("hostkit_enrollment_csrf") || readCsrf(), redirectOnUnauthorized: false,
       }));
     } catch (failure) {
       setExpired(failure.status === 401);
@@ -38,7 +38,7 @@ export default function TotpMfaPage() {
 
   async function verify(event) {
     event.preventDefault();
-    const csrf = sessionStorage.getItem("hostkit_enrollment_csrf");
+    const csrf = sessionStorage.getItem("hostkit_enrollment_csrf") || readCsrf();
     setBusy(true);
     setError("");
     try {

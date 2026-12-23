@@ -177,7 +177,7 @@ func (s *Server) reconcileStripeTenant(ctx context.Context, state repository.Str
 }
 
 func (s *Server) RunStripeBilling(ctx context.Context) {
-	if s.cfg.Stripe == nil {
+	if s.cfg.Stripe == nil && s.cfg.PaymentGateway == nil {
 		return
 	}
 	ticker := time.NewTicker(time.Minute)

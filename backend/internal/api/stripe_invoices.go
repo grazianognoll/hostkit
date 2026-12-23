@@ -140,7 +140,7 @@ func billingOffset(r *http.Request) (int, error) {
 }
 
 func (s *Server) handleStripeInvoices(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.Stripe == nil {
+	if s.cfg.Stripe == nil && s.cfg.PaymentGateway == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -173,6 +173,10 @@ func (s *Server) handleStripeInvoices(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if r.Method == http.MethodPost {
+		if s.cfg.Stripe == nil {
+			http.NotFound(w, r)
+			return
+		}
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(95 * time.Second))
 		ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()
@@ -213,7 +217,12 @@ func (s *Server) handleStripeInvoices(w http.ResponseWriter, r *http.Request) {
 	if writePlanError(w, err) {
 		return
 	}
-	items, err := s.store.Billing().StripeInvoices(ctx, tenant, offset, 51)
+	var items []repository.StripeInvoice
+	if s.cfg.PaymentGateway != nil {
+		items, err = s.gatewayInvoices(ctx, tenant)
+	} else {
+		items, err = s.store.Billing().StripeInvoices(ctx, tenant, offset, 51)
+	}
 	if writePlanError(w, err) {
 		return
 	}

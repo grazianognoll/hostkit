@@ -50,27 +50,38 @@ func (s *Server) handleClientBilling(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		plans := []repository.Plan{}
-		if s.cfg.Stripe != nil {
+		if s.hostedBillingEnabled() {
 			catalog, err := s.store.Plans().List(ctx)
 			if writePlanError(w, err) {
 				return
 			}
 			for _, plan := range catalog {
-				if plan.Active && plan.StripePriceID != "" {
+				if !plan.Active {
+					continue
+				}
+				if s.cfg.Stripe != nil && plan.StripePriceID != "" || s.cfg.PaymentGateway != nil && plan.PriceCents > 0 {
 					plans = append(plans, plan)
 				}
 			}
 		}
+		provider := "manual"
+		if s.cfg.Stripe != nil {
+			provider = "stripe"
+		} else if s.cfg.PaymentGateway != nil {
+			provider = "payment_gateway"
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"stripe_enabled": s.cfg.Stripe != nil, "plan": current.Plan, "billing": state, "plans": plans,
-			"portal_available":   s.cfg.Stripe != nil && state.CustomerID != "",
-			"checkout_available": s.cfg.Stripe != nil && (state.Provider != "stripe" || state.Status == "canceled" || state.Status == "incomplete_expired"),
-			"publishable_key":    s.stripePublicKey(),
+			"stripe_enabled": s.cfg.Stripe != nil, "payment_gateway_enabled": s.cfg.PaymentGateway != nil,
+			"billing_provider": provider, "plan": current.Plan, "billing": state, "plans": plans,
+			"portal_available": s.hostedBillingEnabled() && (state.CustomerID != "" || state.SubscriptionID != ""),
+			"checkout_available": s.cfg.Stripe != nil && (state.Provider != "stripe" || state.Status == "canceled" || state.Status == "incomplete_expired") ||
+				s.cfg.PaymentGateway != nil && (state.Provider != "payment_gateway" || state.Status == "canceled" || state.Status == "incomplete" || state.Status == ""),
+			"publishable_key": s.stripePublicKey(),
 		})
 		return
 	}
-	if s.cfg.Stripe == nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "Stripe billing is disabled"})
+	if !s.hostedBillingEnabled() {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "hosted billing is disabled"})
 		return
 	}
 	if p.Session.Impersonate {
@@ -90,12 +101,18 @@ func (s *Server) handleClientBilling(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provide a valid plan_id"})
 			return
 		}
-		destination, err = s.startStripeCheckout(ctx, p.User, id, input.PlanID)
+		if s.cfg.PaymentGateway != nil {
+			destination, err = s.startGatewayCheckout(ctx, p.User, id, input.PlanID)
+		} else {
+			destination, err = s.startStripeCheckout(ctx, p.User, id, input.PlanID)
+		}
 	case "/api/me/billing/portal":
 		state, loadErr := s.store.Billing().StripeState(ctx, id)
 		err = loadErr
 		if err == nil {
-			if state.CustomerID == "" {
+			if s.cfg.PaymentGateway != nil {
+				destination, err = s.cfg.PaymentGateway.Portal(ctx, state.SubscriptionID)
+			} else if state.CustomerID == "" {
 				err = mailRequestError{http.StatusConflict, "no Stripe customer"}
 			} else {
 				destination, err = s.cfg.Stripe.Portal(ctx, state.CustomerID, rand.Text())
@@ -400,7 +417,7 @@ func (s *Server) processStripeEvent(ctx context.Context, event stripe.Event) err
 func (s *Server) allowSuspendedBilling(r *http.Request, tenant repository.Tenant) bool {
 	switch r.URL.Path {
 	case "/api/me/billing", "/api/me/billing/checkout", "/api/me/billing/portal", "/api/me/billing/invoices", "/api/me/billing/details", "/api/v1/billing/invoices":
-		if s.cfg.Stripe != nil {
+		if s.hostedBillingEnabled() {
 			state, err := s.store.Billing().StripeState(r.Context(), tenant.ID)
 			return err == nil && state.BillingSuspended(tenant)
 		}
@@ -427,5 +444,5 @@ func (s *Server) handleAdminStripeBilling(w http.ResponseWriter, r *http.Request
 		}
 		rows = append(rows, billingRow{tenant.ID, tenant.ClientName, state})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"subscriptions": rows, "stripe_enabled": s.cfg.Stripe != nil})
+	writeJSON(w, http.StatusOK, map[string]any{"subscriptions": rows, "stripe_enabled": s.cfg.Stripe != nil, "payment_gateway_enabled": s.cfg.PaymentGateway != nil})
 }
