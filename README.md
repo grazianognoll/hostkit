@@ -26,7 +26,7 @@ HostKit is a multi-tenant hosting panel with a Go API, a Next.js frontend, and a
 - Admin health, jobs, audit, tenant drift with opt-in recreation of missing resources, a plan catalog and tenant overrides, daily usage summaries, and a retryable billing webhook outbox. [Operations](docs/OPERATIONS.md)
 - Optional Stripe Checkout and Customer Portal, subscription-based plan assignment, and billing-specific suspension and recovery. An optional payment-gateway adapter can replace Stripe while standalone installs keep native billing defaults. [Billing](docs/BILLING.md)
 
-See [feature status](FEATURES_MISSING.md) for operator prerequisites and remaining work.
+See [feature status](FEATURES_MISSING.md) for operator prerequisites and remaining work. The `v1.0.0` acceptance record is [docs/ACCEPTANCE-v1.0.0.md](docs/ACCEPTANCE-v1.0.0.md). Release tagging and checksum steps are in [docs/RELEASE.md](docs/RELEASE.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Agent and command-line access
 
@@ -40,7 +40,7 @@ On a new Ubuntu or Debian machine, including 64-bit Raspberry Pi, run:
 curl -fsSL https://raw.githubusercontent.com/grazianognoll/hostkit/main/scripts/install.sh | sudo bash
 ```
 
-The installer detects the OS and architecture, installs Docker if needed, writes secrets, starts the stack, and prints `https://panel.example.com/setup` plus the one-time setup token on a separate line. Open `/setup`, paste the token, and create the administrator, set the panel hostname, and optionally connect mail, DNS, Stripe, backups, and customer signup. Re-running the installer keeps existing secrets and data.
+The installer detects the OS and architecture, installs Docker if needed, writes secrets, starts the stack, and prints `https://panel.example.com/setup` plus the one-time setup token on a separate line. Open `/setup`, paste the token, and create the administrator, set the panel hostname, and optionally connect mail, DNS, Stripe, backups, and customer signup. Re-running the installer keeps existing secrets and data. For production, download a release tag, verify the published SHA-256, and install with `HOSTKIT_REF=v1.0.0`. [Release checklist](docs/RELEASE.md)
 
 For unattended installs, pass `--yes`, `--domain`, `--email`, and `--profile pi` or set `HOSTKIT_NONINTERACTIVE=1`. Headless deployments that already seed an administrator from `HOSTKIT_ADMIN_PASSWORD` skip the wizard.
 
@@ -50,9 +50,9 @@ From the repository root, run `scripts/gen-env.sh`, set `HOSTKIT_ACME_EMAIL` and
 
 Use `make lint`, `make test`, `make test-integration` and `make dev`. Run `make doctor` with the API environment exported, or `docker compose exec backend go run ./backend/cmd/doctor` in the development stack.
 
-## Planned hosting features
+## Hosting features in v1.0.0
 
-Reseller accounts and managed multi-server hosting are planned. HostKit currently supports agent registration and tenant assignment. See the [reseller and multi-server design](docs/design/RESELLERS-MULTISERVER.md).
+Reseller Phase 1 provides operator-managed allocations, scoped customer lifecycle, reseller plans and a reservation ledger. Multi-server Phase 1 provides a node registry, capacity placement, job generation fencing and signing-key rotation. Branding, reseller billing, failover and managed tenant migration remain later work. [Resellers](docs/RESELLERS.md) · [Multi-server hosting](docs/MULTI-SERVER.md)
 
 ## Production
 

@@ -1,6 +1,7 @@
 # Resellers and multi-server hosting
 
-**Status** — Phase 1 and Phase 2 implemented. Reseller ownership, branding, commercial usage, and reseller keys/MCP are in place. Multi-server node registry and placement landed separately. Tenant migration remains unimplemented.
+**Status** — Phase 1 and Phase 2 implemented. Reseller ownership, branding, commercial usage, and reseller keys/MCP are in place, along with multi-server node placement and job fencing. Failover and managed tenant migration remain unimplemented.
+
 
 ## Goals and scope
 

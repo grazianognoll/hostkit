@@ -26,14 +26,20 @@ The panel provides self-service tools for clients and management/provisioning to
 - Audit logs with 30-day retention
 - Job-based execution for infrastructure mutations
 - Synchronous signed agent operations for the [release 0 file manager](docs/FILES.md), using tenant credentials and filesystem quota enforcement for new allocations
+- One-line installer, first-run `/setup` wizard, and optional customer `/signup`. [Install](docs/INSTALL.md)
+- Prometheus metrics on dedicated listeners. [Observability](docs/OBSERVABILITY.md)
+- One-click Roundcube webmail SSO and a documented Mailcow SOGo login fallback. [Email hosting](docs/EMAIL.md)
+- Multi-server Phase 1 node registry, capacity placement, job generation fencing and signing-key rotation. [Multi-server hosting](docs/MULTI-SERVER.md)
 
 ### Out of Scope (v1)
 
 - Customer self-service account deletion
 - Managed tenant migration. Reseller branding, keys and the usage ledger are implemented. See [Resellers](docs/RESELLERS.md), [Multi-server hosting](docs/MULTI-SERVER.md) and the [reseller and multi-server design](docs/design/RESELLERS-MULTISERVER.md).
 - HostKit-generated invoices and metered payments
-- Domain ownership blocking, approval and periodic DNS revalidation
+- Blocking domain activation solely because public DNS pointing diagnostics fail. Ownership still requires DNS TXT proof or an administrator override before proxy routes and ACME requests.
 - Multi-user client accounts (exactly one panel user per client in v1)
+- Streamed file transfers, archive creation and extraction
+- Multi-server failover and managed tenant migration
 
 ## 3. Roles and Access Model
 
@@ -53,8 +59,8 @@ Tenant isolation is mandatory in every API query and mutation.
 
 - Backend: Go
 - Frontend: Next.js
-- Database: SQLite for v1
-  - Must use a repository/data-access abstraction to keep portability for future Postgres/MySQL migration
+- Database: SQLite or PostgreSQL for the control plane
+  - Must use a repository/data-access abstraction so both dialects stay in logical schema parity
   - SQL migrations required from day one
 
 ## 5. High-Level Architecture
@@ -68,9 +74,11 @@ Tenant isolation is mandatory in every API query and mutation.
   - Executes a strict allowlist of infrastructure operations
   - No generic shell endpoint
   - Receives signed/authorized requests from panel API
+  - Default systemd host mode, or Compose-only container mode with a dedicated SFTP service
+  - Optional additional nodes registered for Phase 1 capacity placement
 - **Web UI (Next.js)**:
-  - Client/admin dashboard flows
-- **Database (SQLite)**:
+  - Client, reseller and admin dashboard flows, plus public `/setup` and `/signup`
+- **Database (SQLite or PostgreSQL)**:
   - Persistent state, credentials metadata, jobs, audit logs, feature toggles
 
 All mutating infrastructure actions must execute as async jobs through the agent.
@@ -80,7 +88,10 @@ All mutating infrastructure actions must execute as async jobs through the agent
 ### 6.1 Authentication and Sessions
 
 - Login with username and password using Argon2id. Upgrade verified legacy password hashes during sign-in.
-- Require MFA for admins by default. Admins without an enrolled factor receive a short-lived TOTP enrollment session and must sign in again after enrollment.
+- Optional OIDC SSO. Link existing local accounts only by `(issuer, sub)` or a verified full email match. Enrolled local MFA still applies unless a configured trusted `amr` or `acr` is present. [OIDC SSO](docs/OIDC.md)
+- First-run `/setup` creates the administrator when none exists. The one-time setup token is compared in constant time, rate-limited, and disabled after completion.
+- Optional `/signup` when an administrator enables it. Paid plans stay `pending_payment` until hosted checkout is verified.
+- Require MFA for admins by default. Admins without an enrolled factor receive a short-lived TOTP enrollment session and must sign in again after enrollment. Reseller sign-in follows the same MFA requirement.
 - Support both MFA methods. Enrollment is optional for clients:
   - TOTP (Google Authenticator compatible)
   - WebAuthn passkeys
@@ -135,7 +146,7 @@ All mutating infrastructure actions must execute as async jobs through the agent
 - Traefik routing labels must be generated deterministically from hostnames validated by the API and revalidated by the agent
 - The agent allowlists MySQL database and account names and sends statements to the MySQL client on stdin
 - Customer MySQL and PostgreSQL use a private Docker network, separate administration credentials, and tenant-prefixed identities. The tenant database count cap spans both engines and is enforced atomically. Provisioning status follows agent confirmation. MySQL supports opt-in TLS remote allowlists and usage-based privilege restrictions. PostgreSQL enforces size limits by revoking tenant CONNECT, disconnecting existing tenant sessions, and setting the database read-only by default until recovery. An admin or the owning customer can open an audited cleanup window for agent-mediated table listing, truncation, dropping, and vacuuming while customer connections remain blocked.
-- Expose public process liveness and sanitized backend readiness. Serve metrics on separate listeners and protect the operations console with admin authentication and MFA.
+- Expose public process liveness and sanitized backend readiness. Serve Prometheus metrics on separate listeners (`/metrics` is not published on the public API). Protect the operations console with admin authentication and MFA. [Observability](docs/OBSERVABILITY.md)
 - Operations must be idempotent (safe to retry)
 - Failed operations must return structured errors and avoid partial silent failure
 - Every mutating action creates:
@@ -256,6 +267,12 @@ A dedicated worker schedules tenant-scoped restic jobs with plan-defined timing 
 MFA-authenticated administrators can manage plan catalog entries and tenant overrides, view tenant status, usage, drift, backup history and audit, and request reconciliation or suspension. Billing summarizes stored daily usage for a selected tenant and UTC date range. Outbox reads omit delivery payloads. Retrying a failed pending event preserves its identity and marks it eligible for the existing worker.
 
 The production Compose overlay uses the matching Linux systemd agent on a private management bridge. The operator doctor verifies the installed schema, signed agent reachability and configured dependencies. The disposable Compose CI flow tests normal administrator TOTP enrollment, tenant provisioning and local restic restore.
+
+Fresh Ubuntu or Debian hosts can use the one-line installer, then complete `/setup`. Existing headless installs that seed `HOSTKIT_ADMIN_PASSWORD` skip the wizard. Pin production installs to a release tag and verify the published archive checksum. [Install](docs/INSTALL.md) · [Release](docs/RELEASE.md)
+
+## v1.0.0 acceptance
+
+Record automated results, Raspberry Pi 4 Compose-only hardware notes, and remaining credentialed live checks in [ACCEPTANCE-v1.0.0.md](docs/ACCEPTANCE-v1.0.0.md).
 
 ### Managed site networking and agent transport
 
