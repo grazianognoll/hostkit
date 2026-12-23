@@ -6,7 +6,8 @@ Next.js application for the HostKit panel.
 
 - `npm run dev`
 - `npm run lint`
-- `npm test`
+- `npm test` — Node test runner over `frontend/tests`
+- `npm audit --omit=dev --audit-level=moderate`
 - `npm run build`
 
 ## Panel navigation and sign-in

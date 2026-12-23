@@ -23,11 +23,30 @@ func newAgentMetrics() *agentMetrics {
 		rejections: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hostkit_agent_rejections_total", Help: "Rejected signatures and scopes."}, []string{"reason"}),
 		duration:   prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "hostkit_agent_action_duration_seconds", Help: "Agent action execution time."}, []string{"action"}),
 	}
-	m.registry.MustRegister(m.actions, m.failures, m.rejections, m.duration)
+	m.registry.MustRegister(m.actions, m.failures, m.rejections, m.duration, prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
 	for _, reason := range []string{"signature", "scope"} {
 		m.rejections.WithLabelValues(reason)
 	}
 	return m
+}
+
+// MetricsAddrFromEnv prefers HOSTKIT_METRICS_ADDR, then METRICS_ADDR, then fallback.
+func MetricsAddrFromEnv(getenv func(string) string, fallback string) string {
+	if value := getenv("HOSTKIT_METRICS_ADDR"); value != "" {
+		return value
+	}
+	if value := getenv("METRICS_ADDR"); value != "" {
+		return value
+	}
+	return fallback
+}
+
+// MetricsTokenFromEnv prefers HOSTKIT_METRICS_TOKEN, then METRICS_TOKEN.
+func MetricsTokenFromEnv(getenv func(string) string) string {
+	if value := getenv("HOSTKIT_METRICS_TOKEN"); value != "" {
+		return value
+	}
+	return getenv("METRICS_TOKEN")
 }
 
 func (s *Server) MetricsHandler(token string) http.Handler {

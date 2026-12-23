@@ -46,12 +46,12 @@ func main() {
 		os.Exit(1)
 	}
 
-	metricsListener, err := net.Listen("tcp", envOrDefault("METRICS_ADDR", "127.0.0.1:9091"))
+	metricsListener, err := net.Listen("tcp", server.MetricsAddrFromEnv(os.Getenv, "127.0.0.1:9091"))
 	if err != nil {
 		slog.Error("metrics listener failed", "error", err)
 		os.Exit(1)
 	}
-	metricsServer := &http.Server{Handler: srv.MetricsHandler(os.Getenv("METRICS_TOKEN")), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second}
+	metricsServer := &http.Server{Handler: srv.MetricsHandler(server.MetricsTokenFromEnv(os.Getenv)), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second}
 	go func() {
 		if err := metricsServer.Serve(metricsListener); err != nil {
 			slog.Error("metrics listener stopped", "error", err)

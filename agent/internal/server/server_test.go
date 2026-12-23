@@ -127,12 +127,28 @@ func TestSignedPingAndMetricsListener(t *testing.T) {
 	w = httptest.NewRecorder()
 	metrics.ServeHTTP(w, r)
 	output := w.Body.String()
-	for _, expected := range []string{`hostkit_agent_rejections_total{reason="signature"} 2`, `hostkit_agent_rejections_total{reason="scope"} 1`} {
+	for _, expected := range []string{`hostkit_agent_rejections_total{reason="signature"} 2`, `hostkit_agent_rejections_total{reason="scope"} 1`, `go_goroutines`, `process_resident_memory_bytes`} {
 		if !strings.Contains(output, expected) {
 			t.Errorf("missing %s", expected)
 		}
 	}
 	if strings.Contains(output, "untrusted") {
 		t.Fatal("unknown action exposed as label")
+	}
+}
+
+func TestMetricsEnvPrefersHostkitAliases(t *testing.T) {
+	env := map[string]string{
+		"HOSTKIT_METRICS_ADDR":  "127.0.0.1:9192",
+		"METRICS_ADDR":          "127.0.0.1:9091",
+		"HOSTKIT_METRICS_TOKEN": "hostkit-token",
+		"METRICS_TOKEN":         "legacy-token",
+	}
+	getenv := func(key string) string { return env[key] }
+	if got := MetricsAddrFromEnv(getenv, "127.0.0.1:9091"); got != "127.0.0.1:9192" {
+		t.Fatalf("addr %q", got)
+	}
+	if got := MetricsTokenFromEnv(getenv); got != "hostkit-token" {
+		t.Fatalf("token %q", got)
 	}
 }

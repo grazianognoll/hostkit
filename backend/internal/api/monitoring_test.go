@@ -125,7 +125,7 @@ func TestMetricsBoundedAndAuthenticated(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer test-secret")
 	metrics.ServeHTTP(w, req)
 	body := w.Body.String()
-	for _, needle := range []string{`route="unmatched"`, `route="/api/admin/tenants/{tenant}/reconcile"`, `hostkit_job_queue_depth{action="other",state="pending"} 3`, `hostkit_job_oldest_queued_seconds 3990`, `hostkit_drift_open{kind="other"} 1`, `hostkit_reconciler_runs_last_hour{state="failed"} 5`} {
+	for _, needle := range []string{`route="unmatched"`, `route="/api/admin/tenants/{tenant}/reconcile"`, `hostkit_http_errors_total{class="client",route="unmatched"}`, `hostkit_http_request_duration_seconds_bucket`, `hostkit_job_queue_depth{action="other",state="pending"} 3`, `hostkit_job_oldest_queued_seconds 3990`, `hostkit_drift_open{kind="other"} 1`, `hostkit_reconciler_runs_last_hour{state="failed"} 5`, `go_goroutines`, `process_resident_memory_bytes`} {
 		if !strings.Contains(body, needle) {
 			t.Errorf("missing metric %s", needle)
 		}

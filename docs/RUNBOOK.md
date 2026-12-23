@@ -18,7 +18,7 @@ Follow [Install HostKit](INSTALL.md) for the production Compose overlay and Linu
 
 ### Local development
 
-Run `scripts/gen-env.sh`, set `HOSTKIT_ACME_EMAIL` in `.env`, and create the `hostkit-edge` Docker network once. Start the stack with `docker compose up -d --build --wait` and open `http://localhost:3000`. Sign in using the generated admin password and enroll TOTP.
+Run `scripts/gen-env.sh`, set `HOSTKIT_ACME_EMAIL` in `.env`, and create the `hostkit-edge` Docker network once. The generator writes a unique `MYSQL_ROOT_PASSWORD` and the other Compose secrets; `docker-compose.yml` refuses to start MySQL without that variable. Start the stack with `docker compose up -d --build --wait` and open `http://localhost:3000`. Sign in using the generated admin password and enroll TOTP.
 
 ### Health checks
 
