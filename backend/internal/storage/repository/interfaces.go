@@ -15,6 +15,7 @@ type Store interface {
 	APIIdempotency() APIIdempotencyRepository
 	APIKeys() APIKeyRepository
 	Users() UserRepository
+	OIDC() OIDCRepository
 	WithCredentialSession(ctx context.Context, userID int64, passwordHash, token string, fn func(context.Context) error) error
 	ChangePassword(ctx context.Context, userID int64, previousHash, newHash, keepToken, resetToken string) error
 	Tenants() TenantRepository

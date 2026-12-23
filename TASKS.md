@@ -23,6 +23,7 @@
 - [x] Tenant and site cron jobs, isolated PHP and Node execution, latest run output, automation surfaces and opt-in disabled cPanel restore. [Cron jobs](docs/CRON.md)
 - [x] Leased jobs, audit, tenant drift, Prometheus metrics, readiness and alerts.
 - [x] Plans, tenant overrides, usage summaries and signed billing webhook outbox.
+- [x] Optional OIDC SSO bridge and optional payment-gateway billing adapter, with standalone local auth and native Stripe remaining the defaults. [OIDC](docs/OIDC.md) · [Billing](docs/BILLING.md)
 - [x] Admin plans, tenant details, billing usage and delivery retry.
 - [x] Install and upgrade guides, production overlay, secret generator and doctor.
 - [x] Standalone Compose mode with chrooted SFTP, loop-backed ext4 or measured quota, and a disposable provisioning and restore smoke flow.
