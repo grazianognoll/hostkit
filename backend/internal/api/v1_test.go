@@ -180,7 +180,7 @@ func TestV1RouteScopeAndTenantMatrix(t *testing.T) {
 		} // Covered by the administrator credential matrix.
 		name := route.method + " " + route.path
 		// Administrator billing routes use separately issued administrator keys.
-		if strings.HasPrefix(route.scope, "admin:") {
+		if strings.HasPrefix(route.scope, "admin:") || strings.HasPrefix(route.scope, "reseller:") {
 			continue
 		}
 

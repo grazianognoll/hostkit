@@ -9,5 +9,18 @@
   },
   "GET /api/reseller/plans": {
     "plans": [{"id":11,"name":"Northwind starter","slug":"northwind-starter","active":true,"price_cents":0,"currency":"USD","interval":"monthly"}]
+  },
+  "GET /api/reseller/branding": {
+    "reseller_id": "northwind", "custom_domain": "", "brand_name": "Northwind Hosting", "logo_url": "", "primary_color": "#4434A9",
+    "support_email": "help@northwind.test", "support_url": "https://northwind.test/support",
+    "billing_mode": "offline", "wholesale_currency": "USD", "wholesale_monthly_cents": 0
+  },
+  "GET /api/reseller/usage": {
+    "reseller_id": "northwind", "active_tenants": 1, "suspended_tenants": 0, "committed_tenants": 10, "allocated_tenants": 1,
+    "committed_disk_mb": 102400, "allocated_disk_mb": 1024, "committed_ram_mb": 16384, "allocated_ram_mb": 512,
+    "allocated_domains": 1, "allocated_mailboxes": 0, "wholesale_monthly_cents": 0, "wholesale_currency": "USD", "billing_mode": "offline"
+  },
+  "GET /api/reseller/api-keys": {
+    "items": [], "enabled": true, "available_scopes": ["reseller:read"]
   }
 }

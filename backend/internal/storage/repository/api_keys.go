@@ -13,6 +13,7 @@ var ErrAPIKeyLimit = errors.New("active API key limit reached")
 type APIKey struct {
 	ID          int64      `json:"id"`
 	TenantID    *int64     `json:"tenant_id"`
+	ResellerID  *string    `json:"reseller_id,omitempty"`
 	UserID      int64      `json:"user_id"`
 	Name        string     `json:"name"`
 	Prefix      string     `json:"prefix"`
@@ -43,9 +44,10 @@ func (key APIKey) Status(at time.Time) string {
 // APIKeyOwner is a storage-derived management boundary. Global is reserved for
 // admin inventory and revocation. A nil tenant otherwise selects one admin's keys.
 type APIKeyOwner struct {
-	TenantID *int64
-	UserID   int64
-	Global   bool
+	TenantID   *int64
+	ResellerID *string
+	UserID     int64
+	Global     bool
 }
 
 type APIKeyRepository interface {
@@ -62,12 +64,12 @@ type SQLAPIKeys struct {
 	Postgres bool
 }
 
-const apiKeyColumns = "id,tenant_id,user_id,name,key_prefix,scopes,expires_at,ip_allowlist,rate_limit_per_minute,created_at,last_used_at,last_used_ip,revoked_at,revoked_by,created_by_ip"
+const apiKeyColumns = "id,tenant_id,reseller_id,user_id,name,key_prefix,scopes,expires_at,ip_allowlist,rate_limit_per_minute,created_at,last_used_at,last_used_ip,revoked_at,revoked_by,created_by_ip"
 
 func scanAPIKey(row interface{ Scan(...any) error }) (APIKey, error) {
 	var key APIKey
 	var scopes, cidrs string
-	dest := []any{&key.ID, &key.TenantID, &key.UserID, &key.Name, &key.Prefix, &scopes, &key.ExpiresAt, &cidrs, &key.RateLimit, &key.CreatedAt, &key.LastUsedAt, &key.LastUsedIP, &key.RevokedAt, &key.RevokedBy, &key.CreatedByIP}
+	dest := []any{&key.ID, &key.TenantID, &key.ResellerID, &key.UserID, &key.Name, &key.Prefix, &scopes, &key.ExpiresAt, &cidrs, &key.RateLimit, &key.CreatedAt, &key.LastUsedAt, &key.LastUsedIP, &key.RevokedAt, &key.RevokedBy, &key.CreatedByIP}
 	err := row.Scan(dest...)
 	key.Scopes = strings.Split(scopes, ",")
 	key.IPAllowlist = []string{}
@@ -100,10 +102,31 @@ func (r SQLAPIKeys) Create(ctx context.Context, key APIKey, passwordHash, sessio
 		if err := conn.QueryRowContext(ctx, query, key.UserID).Scan(&owner.TenantID, &owner.Role, &owner.Status, &owner.PasswordHash); err != nil {
 			return err
 		}
-		if owner.Status != "active" || owner.PasswordHash != passwordHash ||
-			(key.TenantID == nil && owner.Role != RoleAdmin) ||
-			(key.TenantID != nil && (owner.Role != RoleClient || owner.TenantID == nil || *owner.TenantID != tenantID)) {
+		resellerID := ""
+		if key.ResellerID != nil {
+			resellerID = *key.ResellerID
+		}
+		if owner.Status != "active" || owner.PasswordHash != passwordHash {
 			return sql.ErrNoRows
+		}
+		switch {
+		case resellerID != "":
+			if owner.Role != RoleReseller || key.TenantID != nil {
+				return sql.ErrNoRows
+			}
+			var memberReseller, resellerStatus string
+			if err := conn.QueryRowContext(ctx, `SELECT m.reseller_id, r.status FROM reseller_memberships m JOIN resellers r ON r.id=m.reseller_id WHERE m.user_id=$1`, key.UserID).
+				Scan(&memberReseller, &resellerStatus); err != nil || memberReseller != resellerID || resellerStatus != "active" {
+				return sql.ErrNoRows
+			}
+		case key.TenantID == nil:
+			if owner.Role != RoleAdmin {
+				return sql.ErrNoRows
+			}
+		default:
+			if owner.Role != RoleClient || owner.TenantID == nil || *owner.TenantID != tenantID {
+				return sql.ErrNoRows
+			}
 		}
 		if err := credentialSessionExists(ctx, conn, key.UserID, sessionToken); err != nil {
 			return err
@@ -119,8 +142,11 @@ func (r SQLAPIKeys) Create(ctx context.Context, key APIKey, passwordHash, sessio
 		}
 		var count int
 		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_keys
-			WHERE (tenant_id=$1 OR (tenant_id IS NULL AND user_id=$2 AND $1 = 0))
-				AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)`, tenantID, key.UserID).Scan(&count); err != nil {
+			WHERE (
+				($3 <> '' AND reseller_id=$3) OR
+				($3 = '' AND (tenant_id=$1 OR (tenant_id IS NULL AND reseller_id IS NULL AND user_id=$2 AND $1 = 0)))
+			)
+				AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)`, tenantID, key.UserID, resellerID).Scan(&count); err != nil {
 			return err
 		}
 		if count >= maxActive {
@@ -132,9 +158,9 @@ func (r SQLAPIKeys) Create(ctx context.Context, key APIKey, passwordHash, sessio
 		}
 		var err error
 		created, err = scanAPIKey(conn.QueryRowContext(ctx, `INSERT INTO api_keys
-			(tenant_id,user_id,name,key_prefix,secret_hash,scopes,expires_at,ip_allowlist,rate_limit_per_minute,created_by_ip)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING `+apiKeyColumns,
-			key.TenantID, key.UserID, key.Name, key.Prefix, key.SecretHash, strings.Join(key.Scopes, ","), expiry,
+			(tenant_id,reseller_id,user_id,name,key_prefix,secret_hash,scopes,expires_at,ip_allowlist,rate_limit_per_minute,created_by_ip)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING `+apiKeyColumns,
+			key.TenantID, key.ResellerID, key.UserID, key.Name, key.Prefix, key.SecretHash, strings.Join(key.Scopes, ","), expiry,
 			strings.Join(key.IPAllowlist, ","), key.RateLimit, key.CreatedByIP))
 		return err
 	})
@@ -157,9 +183,13 @@ func (r SQLAPIKeys) List(ctx context.Context, owner APIKeyOwner) ([]APIKey, erro
 	if owner.TenantID != nil {
 		tenantID = *owner.TenantID
 	}
+	resellerID := ""
+	if owner.ResellerID != nil {
+		resellerID = *owner.ResellerID
+	}
 	rows, err := r.DB.QueryContext(ctx, `SELECT `+apiKeyColumns+` FROM api_keys
-		WHERE ($1 OR tenant_id=$2 OR (tenant_id IS NULL AND user_id=$3 AND $2 = 0))
-		ORDER BY id DESC`, owner.Global, tenantID, owner.UserID)
+		WHERE ($1 OR ($4 <> '' AND reseller_id=$4) OR ($4 = '' AND (tenant_id=$2 OR (tenant_id IS NULL AND reseller_id IS NULL AND user_id=$3 AND $2 = 0))))
+		ORDER BY id DESC`, owner.Global, tenantID, owner.UserID, resellerID)
 	if err != nil {
 		return nil, err
 	}
@@ -190,9 +220,13 @@ func (r SQLAPIKeys) Revoke(ctx context.Context, owner APIKeyOwner, id, actor int
 				return err
 			}
 		}
+		resellerID := ""
+		if owner.ResellerID != nil {
+			resellerID = *owner.ResellerID
+		}
 		result, err := conn.ExecContext(ctx, `UPDATE api_keys SET revoked_by=$1,revoked_at=CURRENT_TIMESTAMP
-			WHERE ($2 = 0 OR id=$2) AND ($3 OR tenant_id=$4 OR (tenant_id IS NULL AND user_id=$5 AND $4 = 0))
-			AND revoked_at IS NULL`, actor, id, owner.Global, tenantID, owner.UserID)
+			WHERE ($2 = 0 OR id=$2) AND ($3 OR ($6 <> '' AND reseller_id=$6) OR ($6 = '' AND (tenant_id=$4 OR (tenant_id IS NULL AND reseller_id IS NULL AND user_id=$5 AND $4 = 0))))
+			AND revoked_at IS NULL`, actor, id, owner.Global, tenantID, owner.UserID, resellerID)
 		if err != nil {
 			return err
 		}

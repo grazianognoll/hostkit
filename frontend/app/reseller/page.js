@@ -11,13 +11,18 @@ import { PasswordInput } from "../../components/ui/password-input";
 import { Alert, StatusPill, useToast } from "../../components/ui/feedback";
 import { useApi, useMutation } from "../../hooks/use-api";
 import { generatePassword } from "../../lib/password.mjs";
+import { BrandingForm } from "../../components/reseller-branding";
 
 export default function ResellerConsolePage() {
   const overview = useApi("/api/reseller/overview");
   const customers = useApi("/api/reseller/customers");
   const plans = useApi("/api/reseller/plans");
+  const branding = useApi("/api/reseller/branding");
+  const usage = useApi("/api/reseller/usage");
+  const keys = useApi("/api/reseller/api-keys");
   const [creatingCustomer, setCreatingCustomer] = useState(false);
   const [creatingPlan, setCreatingPlan] = useState(false);
+  const [creatingKey, setCreatingKey] = useState(false);
   return <AppShell title="Reseller console" subtitle="Manage allocated capacity, customer accounts, and reseller plans.">
     <div className="admin-stack">
       <AdminSection title="Allocation capacity">
@@ -45,8 +50,27 @@ export default function ResellerConsolePage() {
             rows={rows.map((plan) => [plan.id, plan.name, plan.slug, <StatusPill status={plan.active ? "active" : "inactive"} />])} />
         }</Resource>
       </AdminSection>
-      {creatingCustomer && <CreateCustomer plans={plans.data?.plans ?? []} onClose={() => setCreatingCustomer(false)} onSaved={() => { setCreatingCustomer(false); customers.refresh(); overview.refresh(); }} />}
+      <AdminSection title="White-label branding">
+        <Resource resource={branding}>{(item) => <BrandingForm initial={item} path="/api/reseller/branding" onSaved={branding.refresh} />}</Resource>
+      </AdminSection>
+      <AdminSection title="Usage and billing">
+        <Resource resource={usage}>{(item) => <div className="admin-stack">
+          <p>Active tenants: {item.active_tenants ?? 0}. Suspended tenants: {item.suspended_tenants ?? 0}.</p>
+          <p>Allocated disk {item.allocated_disk_mb ?? 0} MiB of {item.committed_disk_mb > 0 ? `${item.committed_disk_mb} MiB` : "unlimited"}.</p>
+          <p>Allocated RAM {item.allocated_ram_mb ?? 0} MiB of {item.committed_ram_mb > 0 ? `${item.committed_ram_mb} MiB` : "unlimited"}.</p>
+          <p>Domains {item.allocated_domains ?? 0}. Mailboxes {item.allocated_mailboxes ?? 0}.</p>
+          <p>Billing mode: {item.billing_mode || "offline"}. Wholesale rate: {item.wholesale_monthly_cents ?? 0} {item.wholesale_currency || "USD"} cents / month.</p>
+        </div>}</Resource>
+      </AdminSection>
+      <AdminSection title="API keys" actions={<Button onClick={() => setCreatingKey(true)}>Create API key</Button>}>
+        <Resource resource={keys}>{({ items = [] }) =>
+          <Table columns={["Name", "Prefix", "Status", "Actions"]} empty="No reseller API keys yet"
+            rows={items.map((key) => [key.id, key.name, key.prefix, key.status, <RevokeKey id={key.id} refresh={keys.refresh} />])} />
+        }</Resource>
+      </AdminSection>
+      {creatingCustomer && <CreateCustomer plans={plans.data?.plans ?? []} onClose={() => setCreatingCustomer(false)} onSaved={() => { setCreatingCustomer(false); customers.refresh(); overview.refresh(); usage.refresh(); }} />}
       {creatingPlan && <CreatePlan onClose={() => setCreatingPlan(false)} onSaved={() => { setCreatingPlan(false); plans.refresh(); }} />}
+      {creatingKey && <CreateKey onClose={() => setCreatingKey(false)} onSaved={() => { setCreatingKey(false); keys.refresh(); }} />}
     </div>
   </AppShell>;
 }
@@ -129,4 +153,38 @@ function CreatePlan({ onClose, onSaved }) {
       <Button type="submit" loading={mutation.loading}>Create plan</Button>
     </form>
   </Dialog>;
+}
+
+function CreateKey({ onClose, onSaved }) {
+  const mutation = useMutation("/api/reseller/api-keys");
+  const toast = useToast();
+  const [name, setName] = useState("");
+  const [password, setPassword] = useState("");
+  const [secret, setSecret] = useState("");
+  async function submit(event) {
+    event.preventDefault();
+    try {
+      const created = await mutation.mutate({ name, scopes: ["reseller:read"], current_password: password });
+      setSecret(created.secret || "");
+      toast("API key created. Copy the secret now.");
+      onSaved();
+    } catch { /* shown below */ }
+  }
+  return <Dialog open title="Create API key" onClose={onClose}>
+    <form className="admin-stack" onSubmit={submit}>
+      {mutation.error && <Alert tone="danger">{mutation.error.message}</Alert>}
+      {secret && <Alert tone="info">Copy this key now: {secret}</Alert>}
+      <Field label="Key name"><Input value={name} onChange={(event) => setName(event.target.value)} required /></Field>
+      <Field label="Current password"><PasswordInput value={password} onChange={(event) => setPassword(event.target.value)} required /></Field>
+      <Button type="submit" loading={mutation.loading}>Create key</Button>
+    </form>
+  </Dialog>;
+}
+
+function RevokeKey({ id, refresh }) {
+  const mutation = useMutation(`/api/reseller/api-keys/${id}`, { method: "DELETE" });
+  const toast = useToast();
+  return <Button size="sm" variant="secondary" loading={mutation.loading} onClick={async () => {
+    try { await mutation.mutate(); toast("API key revoked."); refresh(); } catch { /* stored on hook */ }
+  }}>Revoke</Button>;
 }
