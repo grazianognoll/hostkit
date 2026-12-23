@@ -107,6 +107,11 @@ func (r *tenantRepository) Create(ctx context.Context, tenant repository.Tenant)
 	if err != nil {
 		return repository.Tenant{}, err
 	}
+	if resellerID := repository.TenantResellerID(tenant); resellerID != repository.OperatorResellerID {
+		if _, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `UPDATE tenants SET reseller_id = ? WHERE id = ?`, resellerID, id); err != nil {
+			return repository.Tenant{}, err
+		}
+	}
 	return r.ByID(ctx, id)
 }
 
@@ -495,6 +500,25 @@ func scanTenant(scanner interface{ Scan(dest ...any) error }) (repository.Tenant
 	item.LinuxUser = item.SystemID
 	item.BasePath = repository.TenantBasePath(item.SystemID)
 	return item, nil
+}
+
+func (r *tenantRepository) ListByReseller(ctx context.Context, resellerID string) ([]repository.Tenant, error) {
+	rows, err := r.db.QueryContext(ctx, `
+	SELECT id, client_name, system_id, unix_uid, status, service_status_job_id, agent_id, created_at, updated_at, reseller_id
+	FROM tenants WHERE reseller_id = ? ORDER BY id DESC`, resellerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []repository.Tenant
+	for rows.Next() {
+		item, err := scanTenant(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }
 
 func scanAuthFactor(scanner interface{ Scan(dest ...any) error }) (repository.AuthFactor, error) {

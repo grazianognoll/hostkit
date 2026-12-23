@@ -79,6 +79,11 @@ func (r SQLSessions) DeleteByTokenID(ctx context.Context, token string) error {
 	return err
 }
 
+func (r SQLSessions) DeleteByUserID(ctx context.Context, userID int64) error {
+	_, err := r.DB.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=$1 OR impersonator_id=$1`, userID)
+	return err
+}
+
 func (r SQLSessions) DeleteExpired(ctx context.Context) (int64, error) {
 	result, err := r.DB.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= CURRENT_TIMESTAMP`)
 	if err != nil {

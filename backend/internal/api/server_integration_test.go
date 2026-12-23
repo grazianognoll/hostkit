@@ -1469,6 +1469,7 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
   system_id TEXT NOT NULL UNIQUE,
   unix_uid INTEGER NOT NULL UNIQUE,
   service_status_job_id INTEGER NOT NULL DEFAULT 0,
+		reseller_id TEXT NOT NULL DEFAULT 'operator',
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);

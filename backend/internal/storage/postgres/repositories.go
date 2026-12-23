@@ -87,7 +87,16 @@ func (r *tenantRepo) Create(ctx context.Context, t repository.Tenant) (repositor
  RETURNING id,client_name,system_id,unix_uid,status,service_status_job_id,agent_id,created_at,updated_at
  `, t.ClientName, systemID, repository.TenantBasePath(systemID), t.Status, t.AgentID, minUID, maxUID)
 		created, err = scanTenant(row)
-		return err
+		if err != nil {
+			return err
+		}
+		if resellerID := repository.TenantResellerID(t); resellerID != repository.OperatorResellerID {
+			if _, err := tx.ExecContext(ctx, `UPDATE tenants SET reseller_id=$1 WHERE id=$2`, resellerID, created.ID); err != nil {
+				return err
+			}
+			created.ResellerID = resellerID
+		}
+		return nil
 	})
 	return created, err
 }
@@ -134,6 +143,23 @@ func scanTenant(s interface{ Scan(dest ...any) error }) (repository.Tenant, erro
 	t.LinuxUser = t.SystemID
 	t.BasePath = repository.TenantBasePath(t.SystemID)
 	return t, err
+}
+
+func (r *tenantRepo) ListByReseller(ctx context.Context, resellerID string) ([]repository.Tenant, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id,client_name,system_id,unix_uid,status,service_status_job_id,agent_id,created_at,updated_at,reseller_id FROM tenants WHERE reseller_id=$1 ORDER BY id DESC`, resellerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []repository.Tenant
+	for rows.Next() {
+		t, err := scanTenant(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
 }
 
 // --- AuthFactor ---

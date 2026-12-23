@@ -5,8 +5,9 @@ import "time"
 type Role string
 
 const (
-	RoleAdmin  Role = "admin"
-	RoleClient Role = "client"
+	RoleAdmin    Role = "admin"
+	RoleClient   Role = "client"
+	RoleReseller Role = "reseller"
 )
 
 type User struct {
@@ -30,6 +31,7 @@ type Tenant struct {
 	BasePath           string
 	Status             string
 	AgentID            *int64
+	ResellerID         string
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 }

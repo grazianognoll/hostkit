@@ -165,6 +165,10 @@ func (s *Store) Plans() repository.PlanRepository {
 	return repository.SQLPlans{DB: s.db, Postgres: false}
 }
 
+func (s *Store) Resellers() repository.ResellerRepository {
+	return repository.SQLResellers{DB: s.db, Postgres: false}
+}
+
 func (s *Store) Billing() repository.BillingRepository { return repository.SQLBilling{DB: s.db} }
 
 func (s *Store) ChangePassword(ctx context.Context, userID int64, previousHash, newHash, keepToken, resetToken string) error {
