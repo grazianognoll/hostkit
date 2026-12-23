@@ -54,7 +54,8 @@ func TestPaymentGatewayCheckoutWebhookAndIdempotency(t *testing.T) {
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/invoices/inv-1":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id": "inv-1", "status": "paid", "metadata": map[string]any{"tenant_id": tenant.ID, "plan_id": plan.ID},
+				"id": "inv-1", "status": "paid", "currency": "USD", "total": "10.00",
+				"metadata": map[string]any{"tenant_id": tenant.ID, "plan_id": plan.ID},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/invoices":
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{

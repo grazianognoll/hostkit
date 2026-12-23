@@ -25,12 +25,14 @@ type Config struct {
 	Issuer, ClientID, ClientSecret, RedirectURL string
 	Audience, FrontendURL                       string
 	Scopes, AdminGroups                         []string
+	TrustedAMR, TrustedACR                      []string
 }
 
 type Claims struct {
 	Subject, Email, Username, Name string
 	EmailVerified                  bool
-	Roles, Groups                  []string
+	Roles, Groups, AMR             []string
+	ACR                            string
 }
 
 type Identity struct {
@@ -79,6 +81,8 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		FrontendURL:   strings.TrimRight(strings.TrimSpace(getenv("HOSTKIT_OIDC_FRONTEND_URL")), "/"),
 		Scopes:        splitList(getenv("HOSTKIT_OIDC_SCOPES"), []string{"openid", "email", "profile", "roles"}),
 		AdminGroups:   splitList(firstNonEmpty(getenv("HOSTKIT_OIDC_ADMIN_GROUPS"), getenv("HOSTKIT_OIDC_ADMIN_ROLES")), []string{"admin", "hostkit-admin"}),
+		TrustedAMR:    splitList(getenv("HOSTKIT_OIDC_TRUSTED_AMR"), nil),
+		TrustedACR:    splitList(getenv("HOSTKIT_OIDC_TRUSTED_ACR"), nil),
 	}
 	if !cfg.Enabled {
 		return cfg, nil
@@ -93,13 +97,22 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		cfg.Scopes = append([]string{"openid"}, cfg.Scopes...)
 	}
 	for _, raw := range []string{cfg.Issuer, cfg.RedirectURL} {
-		u, err := url.Parse(raw)
-		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && (u.Scheme != "http" || !localHost(u.Hostname()))) {
+		if !validOIDCOriginURL(raw) {
 			return Config{}, errors.New("OIDC issuer and redirect URL must use HTTPS or loopback HTTP")
 		}
 	}
+	if cfg.FrontendURL != "" && !validOIDCOriginURL(cfg.FrontendURL) {
+		return Config{}, errors.New("OIDC frontend URL must use HTTPS or loopback HTTP")
+	}
 	return cfg, nil
 }
+
+func validOIDCOriginURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Hostname() != "" && u.User == nil && (u.Scheme == "https" || (u.Scheme == "http" && localHost(u.Hostname())))
+}
+
+func ValidFrontendURL(raw string) bool { return validOIDCOriginURL(raw) }
 
 func New(cfg Config, client *http.Client) (*Client, error) {
 	if !cfg.Enabled {
@@ -128,8 +141,8 @@ func ChallengeS256(verifier string) string {
 }
 
 func MapRole(cfg Config, claims Claims) string {
-	needles := append([]string{"admin"}, cfg.AdminGroups...)
-	if len(cfg.AdminGroups) == 0 {
+	needles := cfg.AdminGroups
+	if len(needles) == 0 {
 		needles = []string{"admin", "hostkit-admin"}
 	}
 	for _, value := range append(append([]string{}, claims.Roles...), claims.Groups...) {
@@ -140,6 +153,27 @@ func MapRole(cfg Config, claims Claims) string {
 		}
 	}
 	return "client"
+}
+
+func TrustedMFA(cfg Config, claims Claims) bool {
+	if len(cfg.TrustedAMR) == 0 && len(cfg.TrustedACR) == 0 {
+		return false
+	}
+	if claims.ACR != "" {
+		for _, want := range cfg.TrustedACR {
+			if strings.EqualFold(strings.TrimSpace(claims.ACR), strings.TrimSpace(want)) {
+				return true
+			}
+		}
+	}
+	for _, got := range claims.AMR {
+		for _, want := range cfg.TrustedAMR {
+			if strings.EqualFold(strings.TrimSpace(got), strings.TrimSpace(want)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (c *Client) Begin(ctx context.Context) (Start, error) {
@@ -225,6 +259,9 @@ func (c *Client) Complete(ctx context.Context, start Start, code, state string) 
 	}
 	if tokens.AccessToken != "" && disco.UserInfoEndpoint != "" {
 		if extra, err := c.userInfo(ctx, disco.UserInfoEndpoint, tokens.AccessToken); err == nil {
+			if extra.Subject == "" || extra.Subject != claims.Subject {
+				return Identity{}, errors.New("OIDC userinfo subject mismatch")
+			}
 			claims = mergeClaims(claims, extra)
 		}
 	}
@@ -290,6 +327,9 @@ func (c *Client) publicKey(ctx context.Context, kid string) (*rsa.PublicKey, err
 	if err != nil {
 		return nil, err
 	}
+	if err := requireKID(keys, kid); err != nil {
+		return nil, err
+	}
 	if key := findKey(keys, kid); key != nil {
 		return key, nil
 	}
@@ -297,10 +337,29 @@ func (c *Client) publicKey(ctx context.Context, kid string) (*rsa.PublicKey, err
 	if err != nil {
 		return nil, err
 	}
+	if err := requireKID(keys, kid); err != nil {
+		return nil, err
+	}
 	if key := findKey(keys, kid); key != nil {
 		return key, nil
 	}
 	return nil, errors.New("OIDC JWKS key not found")
+}
+
+func requireKID(set jwksSet, kid string) error {
+	if kid != "" {
+		return nil
+	}
+	rsaKeys := 0
+	for _, key := range set.Keys {
+		if key.Kty == "" || key.Kty == "RSA" {
+			rsaKeys++
+		}
+	}
+	if rsaKeys > 1 {
+		return errors.New("OIDC JWKS kid is required when multiple RSA keys are published")
+	}
+	return nil
 }
 
 func (c *Client) loadJWKS(ctx context.Context, force bool) (jwksSet, error) {
@@ -406,25 +465,33 @@ func claimsFromMap(values map[string]any) Claims {
 	}
 	claims.Roles = stringList(values["roles"])
 	claims.Groups = stringList(values["groups"])
+	claims.AMR = stringList(values["amr"])
+	claims.ACR = stringClaim(values["acr"])
 	return claims
 }
 
 func mergeClaims(base, extra Claims) Claims {
-	if extra.Email != "" {
+	if base.Email == "" && extra.Email != "" {
 		base.Email = extra.Email
 		base.EmailVerified = extra.EmailVerified
 	}
-	if extra.Username != "" {
+	if base.Username == "" && extra.Username != "" {
 		base.Username = extra.Username
 	}
-	if extra.Name != "" {
+	if base.Name == "" && extra.Name != "" {
 		base.Name = extra.Name
 	}
-	if len(extra.Roles) > 0 {
+	if len(base.Roles) == 0 && len(extra.Roles) > 0 {
 		base.Roles = extra.Roles
 	}
-	if len(extra.Groups) > 0 {
+	if len(base.Groups) == 0 && len(extra.Groups) > 0 {
 		base.Groups = extra.Groups
+	}
+	if len(base.AMR) == 0 && len(extra.AMR) > 0 {
+		base.AMR = extra.AMR
+	}
+	if base.ACR == "" && extra.ACR != "" {
+		base.ACR = extra.ACR
 	}
 	return base
 }

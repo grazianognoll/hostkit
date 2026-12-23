@@ -192,6 +192,7 @@ jobs:
       HOSTKIT_CLIENTS_ROOT: /srv/hostkit-ci-clients
       HOSTKIT_SFTP_PORT: "2222"
       HOSTKIT_RECONCILE_INTERVAL: "0"
+      HOSTKIT_STANDALONE_COOKIE_INSECURE: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Generate disposable configuration and select quota capabilities

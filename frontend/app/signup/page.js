@@ -39,8 +39,27 @@ export default function SignupPage() {
       const payload = await api("/api/signup", { method: "POST", redirectOnUnauthorized: false, body: {
         name, email, password, plan_id: Number(planId) || 0,
       } });
-      storeCsrf(payload.csrf_token);
-      window.location.replace(payload.checkout_url || "/");
+      if (payload.csrf_token) storeCsrf(payload.csrf_token);
+      if (payload.verification_required) {
+        setError("Check your email to verify the account before signing in.");
+        return;
+      }
+      if (payload.checkout_url) {
+        const target = new URL(payload.checkout_url, window.location.origin);
+        const host = target.hostname.toLowerCase();
+        const loopback = host === "localhost" || host === "127.0.0.1" || host === "::1";
+        if (target.protocol !== "https:" && !(target.protocol === "http:" && loopback)) {
+          throw new Error("Checkout URL is not allowed.");
+        }
+        const gateway = status?.payment_gateway_origin;
+        if (host !== "checkout.stripe.com" && !loopback && (!gateway || target.origin !== gateway)) {
+          throw new Error("Checkout URL is not allowed.");
+        }
+        window.location.replace(target.href);
+        return;
+      }
+      if (payload.payment_required) throw new Error("Paid plans require checkout.");
+      window.location.replace("/");
     } catch (failure) { setError(failure.message); }
     finally { setBusy(false); }
   }

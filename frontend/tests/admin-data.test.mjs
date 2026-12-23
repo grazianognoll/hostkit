@@ -55,7 +55,7 @@ test("validates job JSON, tenant credentials and integer bounds", () => {
   for (const value of ["null", "[]", "{", "2"]) assert.ok(parseJobInput(value).error);
   assert.ok(validateTenant(" ", "abc").name);
   assert.ok(validateTenant("Name", " short ").password);
-  assert.deepEqual(validateTenant("Name", "abcdefgh"), { name: "", password: "" });
+  assert.deepEqual(validateTenant("Name", "Abcdefghijk1"), { name: "", password: "" });
   assert.equal(wholeNumber("0", { min: 1 }), false);
   assert.equal(wholeNumber("9007199254740992"), false);
   assert.equal(wholeNumber("1.0"), false);

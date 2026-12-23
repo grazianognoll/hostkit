@@ -431,6 +431,17 @@ func (s *Server) allowSuspendedBilling(r *http.Request, tenant repository.Tenant
 	return false
 }
 
+func (s *Server) allowPendingPaymentBilling(r *http.Request, tenant repository.Tenant) bool {
+	if tenant.Status != "pending_payment" || !s.hostedBillingEnabled() {
+		return false
+	}
+	switch r.URL.Path {
+	case "/api/me", "/api/me/billing", "/api/me/billing/checkout", "/api/me/billing/portal", "/api/me/billing/invoices", "/api/me/billing/details", "/api/v1/billing/invoices":
+		return true
+	}
+	return false
+}
+
 func (s *Server) handleAdminStripeBilling(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tenants, err := s.store.Tenants().List(ctx)

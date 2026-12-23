@@ -23,8 +23,7 @@ Checkout creates a pending gateway invoice for the selected HostKit plan and red
 Register the application callback URL as `https://panel.example.com/api/billing/payment-gateway/webhook`. HostKit verifies:
 
 1. `X-Neonix-Signature: sha256=<hex HMAC-SHA256>`
-2. When `X-Neonix-Timestamp` is present, HMAC over `timestamp + "." + raw_body` and a five-minute tolerance
-3. Otherwise HMAC over the raw body, matching the documented `sha256=` body digest
+2. Required `X-Neonix-Timestamp`, HMAC over `timestamp + "." + raw_body`, and a five-minute tolerance. Missing or stale timestamps are rejected.
 
 Payment status mapping:
 
@@ -35,7 +34,9 @@ Payment status mapping:
 | `invoice.cancelled`, `invoice.refunded`, `cancelled` | `canceled` | Queue billing suspension |
 | `pending`, `draft` | `incomplete` | No plan assignment yet |
 
-Webhook event IDs are stored in `payment_gateway_events`. A duplicate delivery is acknowledged and ignored. Include `tenant_id` and `plan_id` in invoice metadata so HostKit can bind the payment to the tenant.
+Webhook event IDs are stored in `payment_gateway_events`. A duplicate delivery is acknowledged and ignored. HostKit always re-fetches the invoice from the gateway API and checks status, amount, and the stored checkout/invoice binding. Invoice metadata is not trusted on its own.
+
+Paid self-signup keeps the tenant in `pending_payment` until a verified webhook marks the invoice paid, assigns the paid plan, and activates the tenant. `HOSTKIT_SIGNUP_REQUIRE_STRIPE` requires completed hosted checkout before a paid plan is usable. Missing, `manual`, or `incomplete` hosted-billing state does not activate a pending paid signup.
 
 ### Manual QA for payment-gateway
 

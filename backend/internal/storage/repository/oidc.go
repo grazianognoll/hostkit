@@ -19,6 +19,7 @@ type OIDCLoginState struct {
 
 type OIDCRepository interface {
 	Identity(context.Context, string, string) (OIDCIdentity, error)
+	IdentityByUser(context.Context, int64) (OIDCIdentity, error)
 	SaveIdentity(context.Context, OIDCIdentity) error
 	SaveLoginState(context.Context, OIDCLoginState) error
 	TakeLoginState(context.Context, string, time.Time) (OIDCLoginState, error)
@@ -29,6 +30,13 @@ type SQLOIDC struct{ DB *sql.DB }
 func (r SQLOIDC) Identity(ctx context.Context, issuer, subject string) (OIDCIdentity, error) {
 	var item OIDCIdentity
 	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT issuer,subject,user_id,email FROM oidc_identities WHERE issuer=$1 AND subject=$2`, issuer, subject).
+		Scan(&item.Issuer, &item.Subject, &item.UserID, &item.Email)
+	return item, err
+}
+
+func (r SQLOIDC) IdentityByUser(ctx context.Context, userID int64) (OIDCIdentity, error) {
+	var item OIDCIdentity
+	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT issuer,subject,user_id,email FROM oidc_identities WHERE user_id=$1 ORDER BY updated_at DESC LIMIT 1`, userID).
 		Scan(&item.Issuer, &item.Subject, &item.UserID, &item.Email)
 	return item, err
 }
@@ -49,16 +57,10 @@ func (r SQLOIDC) SaveLoginState(ctx context.Context, state OIDCLoginState) error
 
 func (r SQLOIDC) TakeLoginState(ctx context.Context, state string, now time.Time) (OIDCLoginState, error) {
 	var item OIDCLoginState
-	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT state,nonce,code_verifier,next_path,expires_at FROM oidc_login_states WHERE state=$1`, state).
+	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `DELETE FROM oidc_login_states WHERE state=$1 AND expires_at>$2 RETURNING state,nonce,code_verifier,next_path,expires_at`, state, now.Unix()).
 		Scan(&item.State, &item.Nonce, &item.Verifier, &item.Next, &item.ExpiresAt)
-	if err != nil {
-		return item, err
-	}
-	_, _ = DatabaseConn(ctx, r.DB).ExecContext(ctx, `DELETE FROM oidc_login_states WHERE state=$1 OR expires_at<=$2`, state, now.Unix())
-	if item.ExpiresAt <= now.Unix() {
-		return OIDCLoginState{}, sql.ErrNoRows
-	}
-	return item, nil
+	_, _ = DatabaseConn(ctx, r.DB).ExecContext(ctx, `DELETE FROM oidc_login_states WHERE expires_at<=$1`, now.Unix())
+	return item, err
 }
 
 func IsNotFound(err error) bool { return errors.Is(err, sql.ErrNoRows) }

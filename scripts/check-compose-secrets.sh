@@ -14,7 +14,9 @@ if grep -R --include='docker-compose*.yml' --include='compose*.yml' -nE 'MYSQL_R
     exit 1
 fi
 
-if ! grep -q 'MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?' docker-compose.yml; then
+dollar='$'
+required_mysql="MYSQL_ROOT_PASSWORD: \"${dollar}{MYSQL_ROOT_PASSWORD:?"
+if ! grep -qF "$required_mysql" docker-compose.yml; then
     echo 'docker-compose.yml must require MYSQL_ROOT_PASSWORD from .env' >&2
     exit 1
 fi

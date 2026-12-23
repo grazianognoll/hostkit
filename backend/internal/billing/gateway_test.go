@@ -146,14 +146,14 @@ func serverURL(r *http.Request) string {
 	return scheme + "://" + r.Host
 }
 
-func TestGatewaySignatureAcceptsBodyOnlyFallback(t *testing.T) {
+func TestGatewaySignatureRejectsBodyOnlyFallback(t *testing.T) {
 	secret := "gateway-secret"
 	body := []byte(`{"event":"invoice.paid"}`)
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write(body)
 	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
-	if err := VerifyGatewaySignature(body, sig, "", secret, time.Now()); err != nil {
-		t.Fatal(err)
+	if err := VerifyGatewaySignature(body, sig, "", secret, time.Now()); err == nil {
+		t.Fatal("expected missing timestamp to fail")
 	}
 	if strings.Contains(sig, " ") {
 		t.Fatal("signature format")

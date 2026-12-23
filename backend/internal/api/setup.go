@@ -103,16 +103,7 @@ func (s *Server) handleSetupAdmin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "hash password failed"})
 		return
 	}
-	exists, err := s.store.Setup().PlatformAdminExists(r.Context())
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "setup unavailable"})
-		return
-	}
-	if exists {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "administrator already exists"})
-		return
-	}
-	user, err := s.store.Users().Create(r.Context(), repository.User{Role: repository.RoleAdmin, Username: email, PasswordHash: hash, Status: "active"})
+	user, err := s.store.Setup().CreatePlatformAdmin(r.Context(), repository.User{Role: repository.RoleAdmin, Username: email, PasswordHash: hash, Status: "active"})
 	if err != nil {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "could not create administrator"})
 		return
@@ -156,8 +147,13 @@ func (s *Server) handleSetupMFAVerify(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	admin, err := s.store.Setup().PlatformAdmin(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "create the administrator first"})
+		return
+	}
 	factor, err := s.store.AuthFactors().ByID(r.Context(), req.FactorID)
-	if err != nil || factor.Type != "totp" || factor.Secret == nil || !auth.VerifyTOTP(*factor.Secret, req.Code, time.Now()) {
+	if err != nil || factor.UserID != admin.ID || factor.Type != "totp" || factor.Secret == nil || !auth.VerifyTOTP(*factor.Secret, req.Code, time.Now()) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid authenticator code"})
 		return
 	}
@@ -320,8 +316,16 @@ func (s *Server) handleSetupValidate(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch req.Kind {
 	case "smtp":
+		port := s.setting(panelsettings.SMTPPort)
+		if port == "" {
+			port = "587"
+		}
+		if port != "587" && port != "465" {
+			err = errors.New("SMTP probe is limited to ports 587 and 465")
+			break
+		}
 		err = notify.ProbeSMTP(ctx, notify.SMTPConfig{
-			Host: s.setting(panelsettings.SMTPHost), Port: s.setting(panelsettings.SMTPPort),
+			Host: s.setting(panelsettings.SMTPHost), Port: port,
 			Username: s.setting(panelsettings.SMTPUsername), Password: s.setting(panelsettings.SMTPPassword),
 			From: s.setting(panelsettings.SMTPFrom), PublicURL: s.setting(panelsettings.PublicURL),
 		})
@@ -571,7 +575,6 @@ func (s *Server) publicSettings(ctx context.Context) map[string]any {
 		}
 		if panelsettings.Secret(key) {
 			out[strings.ToLower(key)+"_configured"] = value != ""
-			out[strings.ToLower(key)] = panelsettings.Mask(value)
 			continue
 		}
 		out[strings.ToLower(key)] = value
@@ -720,7 +723,7 @@ func (s *Server) writeRuntimeEnv() error {
 	}
 	var b strings.Builder
 	for _, key := range []string{
-		panelsettings.MailHost, panelsettings.WebmailHost, panelsettings.MailBackend, panelsettings.CloudflareToken,
+		panelsettings.MailHost, panelsettings.WebmailHost, panelsettings.MailBackend,
 		panelsettings.BackupS3Endpoint, panelsettings.BackupS3Bucket, panelsettings.BackupS3Region,
 		panelsettings.BackupS3AccessKey, panelsettings.BackupS3SecretKey, panelsettings.BackupS3Prefix,
 	} {
@@ -731,7 +734,30 @@ func (s *Server) writeRuntimeEnv() error {
 	if err := os.MkdirAll(filepathDir(path), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(b.String()), 0o600)
+	tmp, err := os.CreateTemp(filepathDir(path), ".runtime-env-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if _, err := tmp.WriteString(b.String()); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return os.Chmod(path, 0o600)
 }
 
 func filepathDir(path string) string { return filepath.Dir(path) }

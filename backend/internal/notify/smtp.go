@@ -13,6 +13,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/emanuele/hostkit/backend/internal/alerting"
 )
 
 const maxMessage = 64 << 10
@@ -82,6 +84,14 @@ func smtpFromEnv() (Transport, string, error) {
 	return &smtpTransport{host: host, port: port, username: user, password: pass, from: from, implicitTLS: port == "465"}, from, nil
 }
 
+func smtpDial(ctx context.Context, host, port string, probe bool) (net.Conn, error) {
+	address := net.JoinHostPort(host, port)
+	if probe && os.Getenv("HOSTKIT_SMTP_PROBE_ALLOW_PRIVATE") != "1" {
+		return alerting.PublicDial(ctx, "tcp", address)
+	}
+	return (&net.Dialer{}).DialContext(ctx, "tcp", address)
+}
+
 func smtpFault(step string, err error, ambiguous bool) Fault {
 	var reply *textproto.Error
 	if errors.As(err, &reply) && reply.Code >= 400 && reply.Code < 600 {
@@ -96,7 +106,7 @@ func smtpFault(step string, err error, ambiguous bool) Fault {
 func (s *smtpTransport) Probe(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(s.host, s.port))
+	conn, err := smtpDial(ctx, s.host, s.port, true)
 	if err != nil {
 		return smtpFault("connect", err, false)
 	}

@@ -55,7 +55,7 @@ func TestOIDCLoginBridgeAndErrorPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Users().Create(t.Context(), repository.User{Username: "client1", Role: repository.RoleClient, PasswordHash: hash, Status: "active"}); err != nil {
+	if _, err := store.Users().Create(t.Context(), repository.User{Username: "client1@example.test", Role: repository.RoleClient, PasswordHash: hash, Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	idp := newAPITestIDP(t)
@@ -83,16 +83,26 @@ func TestOIDCLoginBridgeAndErrorPaths(t *testing.T) {
 		t.Fatalf("status=%v", enabled)
 	}
 
-	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	jarClient := newTestClient(t)
+	jarClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	startOIDC := func() url.Values {
 		t.Helper()
-		start, err := noFollow.Get(ts.URL + "/api/auth/oidc/start?next=/billing")
+		start, err := jarClient.Get(ts.URL + "/api/auth/oidc/start?next=/billing")
 		if err != nil {
 			t.Fatal(err)
 		}
 		start.Body.Close()
 		if start.StatusCode != http.StatusFound {
 			t.Fatalf("start status=%d", start.StatusCode)
+		}
+		var bound bool
+		for _, cookie := range start.Cookies() {
+			if cookie.Name == "hostkit_oidc_state" && cookie.HttpOnly && cookie.Value != "" {
+				bound = true
+			}
+		}
+		if !bound {
+			t.Fatal("missing OIDC state cookie")
 		}
 		authURL, err := url.Parse(start.Header.Get("Location"))
 		if err != nil {
@@ -108,7 +118,7 @@ func TestOIDCLoginBridgeAndErrorPaths(t *testing.T) {
 	}
 
 	_ = startOIDC()
-	bad, err := noFollow.Get(ts.URL + "/api/auth/oidc/callback?code=ok&state=wrong")
+	bad, err := jarClient.Get(ts.URL + "/api/auth/oidc/callback?code=ok&state=wrong")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +129,7 @@ func TestOIDCLoginBridgeAndErrorPaths(t *testing.T) {
 
 	q := startOIDC()
 	idp.nonceOverride = "replayed"
-	replay, err := noFollow.Get(ts.URL + "/api/auth/oidc/callback?code=ok&state=" + url.QueryEscape(q.Get("state")))
+	replay, err := jarClient.Get(ts.URL + "/api/auth/oidc/callback?code=ok&state=" + url.QueryEscape(q.Get("state")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,13 +140,13 @@ func TestOIDCLoginBridgeAndErrorPaths(t *testing.T) {
 
 	q = startOIDC()
 	idp.nonceOverride = ""
-	okResp, err := noFollow.Get(ts.URL + "/api/auth/oidc/callback?code=ok&state=" + url.QueryEscape(q.Get("state")))
+	okResp, err := jarClient.Get(ts.URL + "/api/auth/oidc/callback?code=ok&state=" + url.QueryEscape(q.Get("state")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	okResp.Body.Close()
 	location := okResp.Header.Get("Location")
-	if okResp.StatusCode != http.StatusFound || !strings.Contains(location, "sso=1") || !strings.Contains(location, "csrf=") {
+	if okResp.StatusCode != http.StatusFound || !strings.Contains(location, "sso=1") || strings.Contains(location, "csrf=") {
 		t.Fatalf("success redirect=%s status=%d", location, okResp.StatusCode)
 	}
 	var sessionCookie *http.Cookie
@@ -159,7 +169,7 @@ func TestOIDCLoginBridgeAndErrorPaths(t *testing.T) {
 		t.Fatalf("me status=%d", me.StatusCode)
 	}
 
-	local, err := http.Post(ts.URL+"/api/auth/login", "application/json", strings.NewReader(`{"username":"client1","password":"secret-client1"}`))
+	local, err := http.Post(ts.URL+"/api/auth/login", "application/json", strings.NewReader(`{"username":"client1@example.test","password":"secret-client1"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +230,7 @@ func newAPITestIDP(t *testing.T) *apiTestIDP {
 		token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
 			"iss": p.URL, "sub": "user-1", "aud": "hostkit", "exp": time.Now().Add(5 * time.Minute).Unix(),
 			"iat": time.Now().Unix(), "nonce": nonce, "email": "client1@example.test",
-			"preferred_username": "client1", "roles": []string{"client"},
+			"email_verified": true, "preferred_username": "client1", "roles": []string{"client"},
 		})
 		token.Header["kid"] = "test"
 		signed, err := token.SignedString(key)

@@ -28,22 +28,29 @@ The login page calls `GET /api/auth/oidc/status`. When OIDC is enabled, **Sign i
 | `HOSTKIT_OIDC_REDIRECT_URL` | Exact registered callback URL. |
 | `HOSTKIT_OIDC_SCOPES` | Optional space- or comma-separated scopes. |
 | `HOSTKIT_OIDC_AUDIENCE` | Expected ID token audience. Defaults to the client ID. |
-| `HOSTKIT_OIDC_ADMIN_GROUPS` | Comma-separated `roles` or `groups` values that map to HostKit `admin`. Defaults to `admin,hostkit-admin`. |
+| `HOSTKIT_OIDC_ADMIN_GROUPS` | Comma-separated `roles` or `groups` values that map to HostKit `admin`. When this is unset, HostKit defaults to `admin,hostkit-admin`. When it is set, only the configured values match. |
 | `HOSTKIT_OIDC_AUTO_PROVISION` | Set to `1` to create a local admin when the mapped role is admin and no local user matches. Client users are never auto-provisioned because they require a tenant. |
-| `HOSTKIT_OIDC_FRONTEND_URL` | Browser origin used after callback. Defaults to `WEBAUTHN_ORIGIN`. |
+| `HOSTKIT_OIDC_FRONTEND_URL` | Browser origin used after callback. Defaults to `WEBAUTHN_ORIGIN`. Must use HTTPS, or loopback HTTP for local testing. |
+| `HOSTKIT_OIDC_TRUSTED_AMR` | Optional comma-separated `amr` values that may skip local MFA after OIDC. Leave unset to always require enrolled local MFA. |
+| `HOSTKIT_OIDC_TRUSTED_ACR` | Optional comma-separated `acr` values that may skip local MFA after OIDC. Leave unset to always require enrolled local MFA. |
 
-Issuer and redirect URLs must use HTTPS, or loopback HTTP for local testing.
+Issuer, redirect, and frontend URLs must use HTTPS, or loopback HTTP for local testing.
+
+`GET /api/auth/oidc/start` sets a short-lived HttpOnly `hostkit_oidc_state` cookie that binds the login `state` to the initiating browser. The callback verifies that cookie in constant time and consumes the stored state atomically.
 
 ## Account bridging
 
 1. HostKit looks up a stored identity for `(issuer, sub)`.
-2. Otherwise it matches an existing local user by `preferred_username`, email, email local-part, or `sub`.
-3. A successful match links the OIDC identity to that local account and creates a normal HostKit session.
-4. Local password login continues to work for the same account.
+2. Otherwise it may link an existing local user only when `email_verified` is true and the full lowercased email equals the local username. Local-part, unverified email, `preferred_username`, and `sub` fallbacks are rejected.
+3. Automatic email linking is refused when that local user already has a different `(issuer, sub)` identity.
+4. A successful match links the OIDC identity to that local account.
+5. Local password login continues to work for the same account.
 
 OIDC role mapping never demotes an existing local administrator. A mapped admin role is applied only when auto-provisioning a new admin. Tenant client accounts stay `client`.
 
-Administrators without enrolled MFA still receive an enrollment session when admin MFA is required. After the identity provider authenticates the user, HostKit issues an MFA-complete session for accounts that already have local factors.
+Administrators without enrolled MFA still receive an enrollment session when admin MFA is required. If the account already has local MFA, HostKit issues a pending MFA challenge instead of an MFA-complete session, unless a configured trusted `amr` or `acr` value is present in the ID token. After callback, `/login?sso=1` reads the `hostkit_csrf` cookie rather than a CSRF query parameter.
+
+Userinfo responses must carry the same `sub` as the ID token. ID-token claims stay authoritative; userinfo only fills missing supplementary fields. When JWKS publishes more than one RSA key, ID tokens must include `kid`.
 
 ## auth-portal setup
 
@@ -77,6 +84,6 @@ Discovery endpoints used by auth-portal:
 
 1. Start HostKit with OIDC disabled. Confirm the login page has no SSO button and local login works.
 2. Enable OIDC against a disposable provider. Confirm the SSO button appears.
-3. Sign in as a user whose username or email matches a local account. Confirm the existing role and tenant are preserved.
+3. Sign in as a user whose verified email matches a local account username. Confirm the existing role and tenant are preserved. Confirm that an unverified email or a username-only match is rejected.
 4. Tamper with `state` or reuse a callback. Confirm HostKit returns to `/login?sso_error=...`.
 5. Sign in with local password + MFA after a successful SSO session.

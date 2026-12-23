@@ -18,12 +18,22 @@ Optional flags and environment variables:
 | `--yes` / `HOSTKIT_NONINTERACTIVE=1` | Unattended install. |
 | `--dry-run` | Check OS, architecture, and profile without changing the host. |
 | `--dir` / `HOSTKIT_INSTALL_DIR` | Install location. Default `/opt/hostkit`. |
+| `--ref` / `HOSTKIT_REF` | Git branch, tag, or commit to install. Default `main`. Prefer a release tag or commit for production. |
 
-The script installs Docker Engine and the Compose plugin when they are missing, enables memory cgroups on Raspberry Pi when needed, checks loop-device support, generates `.env` secrets with mode `0600`, creates internal TLS certificates, starts the standalone stack, and runs `hostkit-doctor`. It then prints the first-run setup URL.
+The script installs Docker Engine and the Compose plugin when they are missing, verifies the Docker apt GPG key fingerprint `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88` before trusting it, enables memory cgroups on Raspberry Pi when needed, checks loop-device support, generates `.env` secrets with mode `0600`, creates internal TLS certificates, starts the standalone stack, and runs `hostkit-doctor`. It then prints the first-run setup URL and the one-time setup token on separate lines.
 
-Open `/setup?token=...` to create the administrator account, confirm hostname and plan defaults, and optionally configure SMTP, mail/webmail, Cloudflare, Stripe, S3 backups, and customer self-signup. The token is compared in constant time, rate-limited, and permanently disabled when setup finishes. If an administrator already exists, or `HOSTKIT_ADMIN_PASSWORD` seeded one, HostKit skips the wizard.
+Download a pinned release and verify it before running the installer:
 
-Customers can self-register at `/signup` when an administrator enables that option in the wizard or **Admin → Settings**.
+```sh
+curl -fsSLO https://github.com/grazianognoll/hostkit/archive/refs/tags/vX.Y.Z.tar.gz
+# Compare the archive checksum with the published release SHA-256, then:
+tar -tzf vX.Y.Z.tar.gz >/dev/null
+sudo HOSTKIT_REF=vX.Y.Z bash hostkit-vX.Y.Z/scripts/install.sh --yes --domain panel.example.com --email ops@example.com
+```
+
+Open `/setup` and paste the one-time token from the installer banner. Do not put the token in the query string. The setup page also accepts `/setup#token=...` once, then strips the fragment. The token is compared in constant time, rate-limited, and permanently disabled when setup finishes. If an administrator already exists, or `HOSTKIT_ADMIN_PASSWORD` seeded one, HostKit skips the wizard.
+
+Customers can self-register at `/signup` when an administrator enables that option in the wizard or **Admin → Settings**. Free plans can activate immediately when SMTP is not configured. When SMTP is configured, signup requires email verification before the account can sign in. Paid plans stay in `pending_payment` until hosted checkout is verified; the browser is redirected to the checkout URL and is not given an active paid session first.
 
 The remainder of this guide covers the manual systemd and Compose-only installs.
 
@@ -224,7 +234,7 @@ Loop devices are usually available on 64-bit Raspberry Pi OS. Hard tenant disk l
 
 `loop` is the default for container mode. Use a dedicated root-owned `HOSTKIT_CLIENTS_ROOT` directory (default `/srv/clients`) on the Docker Engine host. Export the path if calling the mount helper directly. The helper runs `scripts/prepare-standalone-mount.sh` on the Linux Docker host, via root or non-interactive sudo. It creates a bind mount if needed and marks it recursively shared. To prepare it yourself, run `sudo env CLIENTS_ROOT=/srv/clients scripts/prepare-standalone-mount.sh`. Reestablish shared propagation after a host reboot before starting the stack. A dedicated filesystem already mounted at that path can also be made recursively shared.
 
-When the host exposes the required nodes, the helper adds `deploy/compose.standalone-loop.yml` and a generated overlay mapping the available devices from `/dev/loop0` through `/dev/loop15`. The agent gets `SYS_ADMIN`, `/dev/loop-control` and that device range. The supplied loop overlay relaxes seccomp and AppArmor for the agent so it can mount and resize ext4. Operators can replace those settings with local profiles that permit the needed mount and loop operations. SFTP never gets these capabilities or a Docker socket. The agent uses an `rshared` bind and SFTP and loop-backed site binds consume it with `rslave`.
+When the host exposes the required nodes, the helper adds `deploy/compose.standalone-loop.yml` and a generated overlay mapping the available devices from `/dev/loop0` through `/dev/loop15`. The agent gets `SYS_ADMIN`, `/dev/loop-control` and that device range. The supplied loop overlay relaxes seccomp and AppArmor for the agent so it can mount and resize ext4. Those privileges stay confined to `deploy/compose.standalone-loop.yml` and are never added to the default standalone Compose file. Operators can replace those settings with local profiles that permit the needed mount and loop operations. SFTP never gets these capabilities or a Docker socket. The agent uses an `rshared` bind and SFTP and loop-backed site binds consume it with `rslave`.
 
 The agent preallocates one ext4 image per tenant with `fallocate` in `HOSTKIT_VOLUME_ROOT` (default `/var/lib/hostkit/volumes` inside the agent, backed by the `tenant-volumes` Docker volume), then attaches and mounts it at the tenant home. Set `HOSTKIT_VOLUME_STORAGE` to an absolute host path to keep images on a dedicated filesystem. Leave room for ext4 metadata and the initially provisioned capacity of every tenant. Loop limits range from 16 MiB to 1 TiB. Increases grow the image, refresh the loop device with `losetup --set-capacity`, and grow the mounted ext4 filesystem. If a previous grow enlarged the image but left the filesystem smaller, the next quota job, quota check, agent restart, or drift reconcile finishes the resize. Reductions and migration of a nonempty measured home require a maintenance window, backup and restore into a newly sized filesystem. Set `HOSTKIT_LOOP_SPARSE=1` only in disposable development, since sparse backing files can exhaust host storage before they reach their advertised limits. Docker's driver-specific on-disk `size` support depends on the storage driver and backing filesystem, such as overlay on XFS with `pquota`. The ext4 image makes the limit independent of Docker's volume sizing support.
 

@@ -61,7 +61,7 @@ export function parseJobInput(value) {
 
 export function validateTenant(name, password) {
   return { name: name.trim() ? "" : "Enter a tenant name.",
-    password: [...password.trim()].length >= 8 ? "" : "Use at least 8 characters." };
+    password: /[A-Z]/.test(password) && /[a-z]/.test(password) && /\d/.test(password) && [...password.trim()].length >= 12 ? "" : "Use at least 12 characters with upper, lower, and a number." };
 }
 
 export function wholeNumber(value, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) {

@@ -620,7 +620,7 @@ func TestAdminCreateTenant(t *testing.T) {
 	csrfToken, _ := loginBody["csrf_token"].(string)
 
 	// Create tenant
-	createReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/admin/tenants", bytes.NewReader([]byte(`{"client_name":"new-client","linux_user":"newclient","password":"long-password-123"}`)))
+	createReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/admin/tenants", bytes.NewReader([]byte(`{"client_name":"new-client","linux_user":"newclient","password":"Long-password-123"}`)))
 	createReq.Header.Set("Content-Type", "application/json")
 	createReq.Header.Set("X-CSRF-Token", csrfToken)
 	createResp, err := client.Do(createReq)

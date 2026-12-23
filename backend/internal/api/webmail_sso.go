@@ -203,8 +203,10 @@ func webmailRedeemAuthorized(r *http.Request) bool {
 		return false
 	}
 	secret := mailconfig.SSOSecret()
-	if secret == "" || len(token) != len(secret) {
+	if secret == "" || token == "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(token), []byte(secret)) == 1
+	tokenSum := sha256.Sum256([]byte(token))
+	secretSum := sha256.Sum256([]byte(secret))
+	return subtle.ConstantTimeCompare(tokenSum[:], secretSum[:]) == 1
 }

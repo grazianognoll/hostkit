@@ -53,8 +53,15 @@ export default function SetupPage() {
   const headers = useMemo(() => token ? { "X-Setup-Token": token } : {}, [token]);
 
   useEffect(() => {
-    const query = new URLSearchParams(window.location.search).get("token") || sessionStorage.getItem("hostkit_setup_token") || "";
-    setToken(query);
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("token") || "";
+    const query = new URLSearchParams(window.location.search).get("token") || "";
+    const stored = sessionStorage.getItem("hostkit_setup_token") || "";
+    const next = hash || query || stored;
+    setToken(next);
+    if (hash || query) {
+      if (next) sessionStorage.setItem("hostkit_setup_token", next);
+      window.history.replaceState(null, "", "/setup");
+    }
     api("/api/setup/status", options).then((payload) => {
       setStatus(payload);
       if (!payload.required) setUnlocked(false);

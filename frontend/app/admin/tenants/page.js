@@ -89,7 +89,7 @@ function CreateTenant({ onClose, onCreated }) {
         <Input type="email" maxLength={254} value={address} onChange={(event) => setAddress(event.target.value)} />
       </Field>
       <p><label><input type="checkbox" checked={emailSetup} onChange={(event) => setEmailSetup(event.target.checked)} /> Email a password setup link</label></p>
-      {!emailSetup && <Field label="Initial password" hint="Use at least 8 characters, or generate a password." error={errors.password} required>
+      {!emailSetup && <Field label="Initial password" hint="Use at least 12 characters with upper, lower, and a number, or generate a password." error={errors.password} required>
         <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)} onGenerate={setPassword} copy strength autoComplete="new-password" />
       </Field>}
       {mutation.error && <Alert tone="danger">{mutation.error.message}</Alert>}

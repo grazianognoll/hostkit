@@ -12,7 +12,7 @@ if [ "${1:-}" != --print-files ] && [ ! -e .env ]; then
 fi
 configured_quota=${HOSTKIT_QUOTA_BACKEND:-$(setting HOSTKIT_QUOTA_BACKEND)}
 configured_clients=${HOSTKIT_CLIENTS_ROOT:-$(setting HOSTKIT_CLIENTS_ROOT)}
-export HOSTKIT_CLIENTS_ROOT=${configured_clients:-/srv/clients}
+export HOSTKIT_CLIENTS_ROOT="${configured_clients:-/srv/clients}"
 
 base=docker-compose.yml:docker-compose.standalone.yml
 case "${HOSTKIT_PROFILE:-$(setting HOSTKIT_PROFILE)}" in
@@ -48,9 +48,9 @@ compose_files() {
         printf '%s\n' "$files"
         return
     fi
-    clients=$HOSTKIT_CLIENTS_ROOT
+    clients="$HOSTKIT_CLIENTS_ROOT"
     if [ "$(id -u)" -eq 0 ]; then
-        CLIENTS_ROOT=$clients scripts/prepare-standalone-mount.sh || return 1
+        CLIENTS_ROOT="$clients" scripts/prepare-standalone-mount.sh || return 1
     else
         sudo -n env CLIENTS_ROOT="$clients" scripts/prepare-standalone-mount.sh || return 1
     fi

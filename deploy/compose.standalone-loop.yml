@@ -1,4 +1,6 @@
 # Use only after the host clients directory has shared propagation.
+# SYS_ADMIN plus unconfined seccomp/AppArmor stay in this overlay so the default
+# standalone Compose file never grants those privileges.
 services:
   agent:
     cap_add: [SYS_ADMIN]

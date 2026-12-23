@@ -111,19 +111,45 @@ func (s *Server) handleGatewayWebhook(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) processGatewayEvent(ctx context.Context, event billing.GatewayEvent) error {
-	tenantID := billing.MetadataInt(event.Metadata, "tenant_id")
-	if tenantID < 1 {
-		invoice, err := s.cfg.PaymentGateway.Invoice(ctx, event.InvoiceID)
-		if err != nil {
-			return err
-		}
-		tenantID = billing.MetadataInt(invoice.Metadata, "tenant_id")
-		if event.Status == "" {
-			event.Status = invoice.Status
-		}
+	invoice, err := s.cfg.PaymentGateway.Invoice(ctx, event.InvoiceID)
+	if err != nil {
+		return err
+	}
+	if invoice.ID == "" || invoice.ID != event.InvoiceID {
+		return errors.New("payment gateway invoice mismatch")
+	}
+	tenantID, err := s.store.Billing().BySubscriptionID(ctx, invoice.ID)
+	if err != nil {
+		return err
 	}
 	if tenantID < 1 {
 		return nil
+	}
+	state, err := s.store.Billing().StripeState(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if state.SubscriptionID != "" && state.SubscriptionID != invoice.ID {
+		return errors.New("payment gateway invoice is not bound to this tenant")
+	}
+	planID := state.CheckoutPlan
+	if planID < 1 {
+		planID = billing.MetadataInt(invoice.Metadata, "plan_id")
+	}
+	if planID > 0 {
+		plan, planErr := s.store.Plans().ByID(ctx, planID)
+		if planErr != nil {
+			return planErr
+		}
+		if parseMoneyCents(invoice.Total) != plan.PriceCents {
+			return errors.New("payment gateway invoice amount mismatch")
+		}
+	}
+	if event.Event == "invoice.paid" && billing.MapGatewayStatus(invoice.Status) != "active" {
+		return errors.New("payment gateway invoice is not paid")
+	}
+	if event.Status == "" {
+		event.Status = invoice.Status
 	}
 	return s.store.Plans().WithCatalogTransaction(ctx, func(ctx context.Context) error {
 		return s.store.WithDatabaseTransaction(ctx, tenantID, func(ctx context.Context) error {
@@ -144,24 +170,41 @@ func (s *Server) processGatewayEvent(ctx context.Context, event billing.GatewayE
 			}
 			previous := state
 			state.Provider = "payment_gateway"
-			state.SubscriptionID = event.InvoiceID
+			state.SubscriptionID = invoice.ID
 			if state.CustomerID == "" {
 				state.CustomerID = "pg-" + strconv.FormatInt(tenantID, 10)
 			}
-			state.Status = billing.MapGatewayEvent(event.Event, event.Status)
+			state.Status = billing.MapGatewayEvent(event.Event, invoice.Status)
+			checkoutPlan := state.CheckoutPlan
 			state.CheckoutKey, state.CheckoutPlan, state.CheckoutUntil = "", 0, 0
 			updateStripeGrace(&state, previous, now, s.cfg.PaymentGateway.Grace)
-			if planID := billing.MetadataInt(event.Metadata, "plan_id"); planID > 0 && (state.Status == "active" || state.Status == "trialing") {
-				if err := s.store.Plans().Assign(ctx, tenantID, planID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			if checkoutPlan > 0 && (state.Status == "active" || state.Status == "trialing") {
+				if err := s.store.Plans().Assign(ctx, tenantID, checkoutPlan); err != nil && !errors.Is(err, sql.ErrNoRows) {
 					return err
 				}
 			}
 			if err := s.store.Billing().SaveStripeState(ctx, state); err != nil {
 				return err
 			}
+			if state.Status == "active" || state.Status == "trialing" {
+				if err := s.activatePaidTenant(ctx, tenantID); err != nil {
+					return err
+				}
+			}
 			return s.reconcileStripeTenant(ctx, state, now)
 		})
 	})
+}
+
+func (s *Server) activatePaidTenant(ctx context.Context, tenantID int64) error {
+	tenant, err := s.store.Tenants().ByID(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if tenant.Status != "pending_payment" {
+		return nil
+	}
+	return s.store.Tenants().ConfirmServiceStatus(ctx, tenantID, tenant.ServiceStatusJobID, "provisioning")
 }
 
 func (s *Server) gatewayInvoices(ctx context.Context, tenant int64) ([]repository.StripeInvoice, error) {
