@@ -39,6 +39,7 @@ type operationsMonitor struct {
 	notifier              *alerting.Notifier
 	registry              *prometheus.Registry
 	requests              *prometheus.CounterVec
+	errors                *prometheus.CounterVec
 	stripeWebhookFailures *prometheus.CounterVec
 	latency               *prometheus.HistogramVec
 	desc                  map[string]*prometheus.Desc
@@ -49,6 +50,7 @@ func (s *Server) ConfigureOperations(repo repository.OperationsRepository, notif
 	m := &operationsMonitor{
 		repo: repo, notifier: notifier, registry: prometheus.NewRegistry(), desc: make(map[string]*prometheus.Desc),
 		requests:              prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hostkit_http_requests_total", Help: "HTTP responses by route pattern and status code."}, []string{"route", "code"}),
+		errors:                prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hostkit_http_errors_total", Help: "HTTP 4xx and 5xx responses by route pattern and error class."}, []string{"route", "class"}),
 		stripeWebhookFailures: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hostkit_stripe_webhook_failures_total", Help: "Stripe webhook requests that failed verification or processing."}, []string{"stage"}),
 		latency:               prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "hostkit_http_request_duration_seconds", Help: "HTTP request duration by route pattern."}, []string{"route"}),
 	}
@@ -70,8 +72,10 @@ func (s *Server) ConfigureOperations(repo repository.OperationsRepository, notif
 	m.addMetric("cert_expiry_timestamp_seconds", "HTTPS leaf expiry time for a verified, active website domain.", "domain_id")
 	m.addMetric("cert_probe_success", "Whether the last HTTPS certificate probe could read a matching leaf.", "domain_id")
 	m.addMetric("tenants_over_quota", "Number of tenants observed over a quota by resource kind.", "kind")
+	m.addMetric("tenants", "Current tenants by bounded status.", "status")
+	m.addMetric("sites", "Current sites by bounded deployment status.", "status")
 	m.addMetric("operations_snapshot_timestamp_seconds", "Last successful collection time by probe group.", "group")
-	m.registry.MustRegister(jobs.RecreationMetrics, m, m.requests, m.latency, m.stripeWebhookFailures, prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
+	m.registry.MustRegister(jobs.RecreationMetrics, m, m.requests, m.errors, m.latency, m.stripeWebhookFailures, prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
 	s.operations = m
 }
 
@@ -151,6 +155,9 @@ func (m *operationsMonitor) instrument(mux *routeMux, handler http.Handler) http
 		}
 		result := httpsnoop.CaptureMetrics(handler, w, r)
 		m.requests.WithLabelValues(route, strconv.Itoa(result.Code)).Inc()
+		if class := httpErrorClass(result.Code); class != "" {
+			m.errors.WithLabelValues(route, class).Inc()
+		}
 		m.latency.WithLabelValues(route).Observe(result.Duration.Seconds())
 	})
 }
@@ -218,6 +225,9 @@ func (s *Server) collectCore(ctx context.Context, now time.Time) (*operationSnap
 	}
 	drift, err := m.repo.DriftCounts(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.sampleInventory(ctx, p); err != nil {
 		return nil, err
 	}
 	reachable := s.readiness.agent != nil && s.readiness.agent(ctx) == nil
@@ -410,4 +420,89 @@ func aggregateDrift(rows []repository.DriftCount) map[string]repository.DriftCou
 		out[kind] = item
 	}
 	return out
+}
+
+func httpErrorClass(code int) string {
+	switch {
+	case code >= 500:
+		return "server"
+	case code >= 400:
+		return "client"
+	default:
+		return ""
+	}
+}
+
+func (s *Server) sampleInventory(ctx context.Context, p *operationSnapshot) error {
+	if s.store == nil {
+		return nil
+	}
+	tenants, err := s.store.Tenants().List(ctx)
+	if err != nil {
+		return err
+	}
+	tenantCounts := zeroCounts("provisioning", "active", "suspended", "deleting", "deletion_failed", "deleted", "other")
+	siteCounts := zeroCounts("draft", "legacy", "active", "stopped", "other")
+	for _, tenant := range tenants {
+		tenantCounts[metricTenantStatus(tenant.Status)]++
+		sites, err := s.store.Sites().ListByTenantID(ctx, tenant.ID)
+		if err != nil {
+			return err
+		}
+		for _, site := range sites {
+			siteCounts[metricSiteStatus(site.DeploymentStatus)]++
+		}
+	}
+	for status, count := range tenantCounts {
+		s.operations.sample(p, "tenants", float64(count), status)
+	}
+	for status, count := range siteCounts {
+		s.operations.sample(p, "sites", float64(count), status)
+	}
+	return nil
+}
+
+func zeroCounts(statuses ...string) map[string]int {
+	out := make(map[string]int, len(statuses))
+	for _, status := range statuses {
+		out[status] = 0
+	}
+	return out
+}
+
+func metricTenantStatus(status string) string {
+	switch status {
+	case "provisioning", "active", "suspended", "deleting", "deletion_failed", "deleted":
+		return status
+	default:
+		return "other"
+	}
+}
+
+func metricSiteStatus(status string) string {
+	switch status {
+	case "draft", "legacy", "active", "stopped":
+		return status
+	default:
+		return "other"
+	}
+}
+
+// MetricsAddrFromEnv prefers HOSTKIT_METRICS_ADDR, then METRICS_ADDR, then fallback.
+func MetricsAddrFromEnv(getenv func(string) string, fallback string) string {
+	if value := getenv("HOSTKIT_METRICS_ADDR"); value != "" {
+		return value
+	}
+	if value := getenv("METRICS_ADDR"); value != "" {
+		return value
+	}
+	return fallback
+}
+
+// MetricsTokenFromEnv prefers HOSTKIT_METRICS_TOKEN, then METRICS_TOKEN.
+func MetricsTokenFromEnv(getenv func(string) string) string {
+	if value := getenv("HOSTKIT_METRICS_TOKEN"); value != "" {
+		return value
+	}
+	return getenv("METRICS_TOKEN")
 }

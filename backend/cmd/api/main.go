@@ -209,12 +209,12 @@ func main() {
 	notifier := alerting.NewPersisted(cooldown, send, alerting.SQLState{DB: db})
 	srv.ConfigureOperations(store.Operations(), notifier)
 	srv.ConfigureDiskMonitoring(os.Getenv("HOSTKIT_MONITOR_DISK_PATH"))
-	metricsListener, err := net.Listen("tcp", envOrDefault("METRICS_ADDR", "127.0.0.1:9090"))
+	metricsListener, err := net.Listen("tcp", api.MetricsAddrFromEnv(os.Getenv, "127.0.0.1:9090"))
 	if err != nil {
 		slog.Error("metrics listener failed", "error", err)
 		os.Exit(1)
 	}
-	metricsSrv := &http.Server{Handler: srv.MetricsHandler(os.Getenv("METRICS_TOKEN")), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second}
+	metricsSrv := &http.Server{Handler: srv.MetricsHandler(api.MetricsTokenFromEnv(os.Getenv)), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second}
 	go func() {
 		if err := metricsSrv.Serve(metricsListener); err != nil && err != http.ErrServerClosed {
 			slog.Error("metrics listener stopped", "error", err)

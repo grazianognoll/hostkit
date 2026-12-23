@@ -27,7 +27,7 @@ Validate with `sudo /usr/sbin/sshd -t`, then reload `ssh.service`. Check key-bas
 
 ## 2. Configure the panel and start databases
 
-From the checkout run `scripts/gen-env.sh`. It creates a new mode-0600 `.env` with independent random values and refuses to replace an existing file. Configure these values.
+From the checkout run `scripts/gen-env.sh`. It creates a new mode-0600 `.env` with independent random values, including `MYSQL_ROOT_PASSWORD`, and refuses to replace an existing file. Compose requires that variable and does not ship a default MySQL root password. Configure these values.
 
 - `HOSTKIT_PANEL_HOST` to the panel DNS hostname and `HOSTKIT_ACME_EMAIL` to an operator address. Point the panel's public A and any AAAA records to Traefik. Set `HOSTKIT_PUBLIC_IPS` to the public site addresses and configure `HOSTKIT_DNS_RESOLVERS` as needed.
 - `TRUSTED_PROXY_CIDRS=172.31.252.2/32` for the shipped Traefik ingress. When changing ingress, list the actual trusted proxy addresses or narrow CIDRs. Keep client-supplied forwarding headers out of the trusted portion of the chain.
@@ -123,7 +123,7 @@ Open `https://<panel-host>`, sign in as `admin`, enroll a TOTP authenticator, th
 
 Allow incoming TCP 80 and 443 for Traefik and 22 for SFTP, scoped where customers and administrators permit. The selected mail backend uses its separate documented ports and firewall. Keep API, agent, Docker socket proxy, metrics and DB ports off public interfaces. Restrict traffic from the shared tenant Docker bridge to management listeners with host firewall rules, and apply forwarded-traffic controls for any intentionally published database port. Verify those restrictions from a tenant network. [Website edge and firewall considerations](WEBSITES.md)
 
-For Prometheus, put the scrapers on management networks, use `METRICS_TOKEN` for backend and agent, and set the listener addresses to ones the scrapers can reach. Set `BACKEND_METRICS_ADDR` for the Compose API on an interface reachable from the private scraper network. Set `METRICS_ADDR` in `agent.env` to loopback or an operator-only address and firewall it. Use the shipped scrape and alert examples, adjusting targets and secret paths. [Metrics and alerting](OPERATIONS.md)
+For Prometheus, put the scrapers on management networks, use `METRICS_TOKEN` or `HOSTKIT_METRICS_TOKEN` for backend and agent, and set the listener addresses to ones the scrapers can reach. Set `BACKEND_METRICS_ADDR` for the Compose API on an interface reachable from the private scraper network. Set `METRICS_ADDR` in `agent.env` to loopback or an operator-only address and firewall it. Use the shipped scrape and alert examples, adjusting targets and secret paths. [Observability](OBSERVABILITY.md)
 
 Escrow `HOSTKIT_SECRET_KEY`, the panel database and the per-tenant restic passwords. The production API image ships `hostkit-backup-key`. To export a password while keeping the control database private, mount a protected, operator-owned directory into a one-off container.
 

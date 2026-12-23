@@ -84,7 +84,9 @@ Root `go.work` links `./backend` and `./agent` as a Go multi-module workspace. B
 | `MAILCOW_API_KEY` | agent | mailcow read-write API key (optional) |
 | `MYSQL_HOST` | agent | MySQL host for managed databases (default `mysql`) |
 | `MYSQL_PORT` | agent | MySQL port (default `3306`) |
-| `MYSQL_ROOT_PASSWORD` | agent | MySQL root password for admin operations |
+| `MYSQL_ROOT_PASSWORD` | Compose MySQL | Required MySQL root password from `.env`; Compose has no default |
+| `METRICS_ADDR` / `HOSTKIT_METRICS_ADDR` | backend, agent | Metrics listener, default loopback |
+| `METRICS_TOKEN` / `HOSTKIT_METRICS_TOKEN` | backend, agent | Optional bearer token for `/metrics` |
 | `HOSTKIT_BACKUPS_ENABLED` | backend | Set to `1` to enable tenant backup jobs |
 | `BACKUP_ROOT` | agent | Optional absolute local restic repository parent. See [Tenant backups](docs/BACKUP.md) for S3 and restore settings. |
 

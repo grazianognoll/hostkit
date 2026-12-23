@@ -1,6 +1,11 @@
 groups:
   - name: hostkit
     rules:
+      - alert: HostKitHTTPErrorRate
+        expr: (sum(rate(hostkit_http_errors_total{class="server"}[5m])) / sum(rate(hostkit_http_requests_total[5m]))) > 0.05
+        for: 10m
+        annotations:
+          summary: HostKit API server error rate is above 5 percent
       - alert: AgentDown
         expr: (up{job="hostkit-agent"} == 0) or (hostkit_agent_reachable == 0) or (hostkit_registered_agent_reachable == 0)
         for: 2m
