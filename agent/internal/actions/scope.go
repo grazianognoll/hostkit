@@ -67,14 +67,34 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 	}
 
 	lock := &e.operations[crc32.ChecksumIEEE([]byte(tenant))%uint32(len(e.operations))]
-	if action == ActionCronRun || action == ActionSiteStatus || action == ActionSiteLogs || action == ActionSiteFiles || action == ActionBackupList || action == ActionBackupUsage || action == ActionWordPressCoreVersion {
+	shared := action == ActionSiteStatus || action == ActionSiteLogs || action == ActionBackupList || action == ActionBackupUsage || action == ActionWordPressCoreVersion ||
+		action == ActionCollectResourceUsage || action == ActionCollectAccessStats
+	if action == ActionSiteFiles {
+		var files struct {
+			Operation string `json:"operation"`
+		}
+		if json.Unmarshal(payload, &files) == nil && (files.Operation == "list" || files.Operation == "read" || files.Operation == "download") {
+			shared = true
+		}
+	}
+	switch {
+	case shared:
+		// Read-only requests may overlap each other, but still fail fast while a
+		// mutating tenant operation holds the lock. The panel loads the status of
+		// every site at once, so an exclusive try-lock made all but one fail.
+		if !lock.TryRLock() {
+			return "", fmt.Errorf("tenant operation in progress")
+		}
+		defer lock.RUnlock()
+	case action == ActionCronRun || action == ActionSiteFiles:
 		if !lock.TryLock() {
 			return "", fmt.Errorf("tenant operation in progress")
 		}
-	} else {
+		defer lock.Unlock()
+	default:
 		lock.Lock()
+		defer lock.Unlock()
 	}
-	defer lock.Unlock()
 	if containerMode() && action != ActionCreateLinuxUser && action != ActionDeleteLinuxUser && action != ActionTenantErase && action != ActionTenantEraseInventory && action != ActionBackupPurge && action != ActionBackupDeletionInventory && action != ActionBackupList &&
 		(scope == scopeFilesystem || scope == scopeBackup || action == ActionTenantInventory) {
 		if err := e.checkTenantVolume(ctx, tenant); err != nil {
