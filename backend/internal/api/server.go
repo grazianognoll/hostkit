@@ -380,6 +380,8 @@ func (s *Server) routes() *routeMux {
 	registerFunc("/healthz/mail", s.handleMailHealth, sessionOnly)
 	register("/api/me/mailcow/domains", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeMailcowDomains), repository.RoleClient))), keyMethods(GET, apikeys.Read, POST, apikeys.MailWrite, PATCH, apikeys.MailWrite, DELETE, apikeys.MailWrite))
 	register("/api/me/mailcow/mailboxes", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeMailcowMailboxes), repository.RoleClient))), keyMethods(GET, apikeys.Read, POST, apikeys.MailWrite, PATCH, apikeys.MailWrite, DELETE, apikeys.MailWrite))
+	register("/api/me/mailcow/webmail", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeWebmailLaunch), repository.RoleClient))), keyMethods(POST, apikeys.MailWrite))
+	registerFunc("POST /api/internal/webmail/sso/redeem", s.handleWebmailSSORedeem, sessionOnly)
 	register("/api/tenants/", s.withAuth(http.HandlerFunc(s.handleTenantProfile)), sessionOnly)
 	register("/api/auth/mfa/totp/enroll", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleTOTPEnroll)))), sessionOnly)
 	register("/api/auth/mfa/totp/verify", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleTOTPVerify)))), sessionOnly)

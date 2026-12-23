@@ -5,6 +5,23 @@ services:
       default:
       webmail-mail:
         aliases: ["${HOSTKIT_MAIL_HOST:?Set HOSTKIT_MAIL_HOST}"]
+    depends_on:
+      webmail-sso:
+        condition: service_completed_successfully
+
+  webmail-sso:
+    profiles: [webmail]
+    image: hostkit/docker-mailserver:17.0.0
+    pull_policy: build
+    restart: "no"
+    security_opt: [no-new-privileges:true]
+    environment:
+      HOSTKIT_WEBMAIL_SSO_SECRET: "${HOSTKIT_WEBMAIL_SSO_SECRET:?Set HOSTKIT_WEBMAIL_SSO_SECRET}"
+      HOSTKIT_DMS_CONFIG: /dms-config
+    volumes:
+      - "${HOSTKIT_DMS_CONFIG:-/srv/hostkit-dms/config}:/dms-config"
+      - ./webmail/sso-init.sh:/usr/local/lib/hostkit-webmail-sso-init:ro
+    entrypoint: ["/bin/bash", "/usr/local/lib/hostkit-webmail-sso-init"]
 
   webmail:
     profiles: [webmail]
@@ -16,18 +33,23 @@ services:
       HOSTKIT_MAIL_HOST: "${HOSTKIT_MAIL_HOST:?Set HOSTKIT_MAIL_HOST}"
       HOSTKIT_WEBMAIL_HOST: "${HOSTKIT_WEBMAIL_HOST:?Set HOSTKIT_WEBMAIL_HOST}"
       HOSTKIT_PANEL_HOST: "${HOSTKIT_PANEL_HOST:-}"
+      HOSTKIT_WEBMAIL_SSO_SECRET: "${HOSTKIT_WEBMAIL_SSO_SECRET:?Set HOSTKIT_WEBMAIL_SSO_SECRET}"
+      HOSTKIT_WEBMAIL_REDEEM_URL: "${HOSTKIT_WEBMAIL_REDEEM_URL:-https://${HOSTKIT_PANEL_HOST:?Set HOSTKIT_PANEL_HOST}/api/internal/webmail/sso/redeem}"
       ROUNDCUBEMAIL_DB_TYPE: sqlite
       ROUNDCUBEMAIL_UPLOAD_MAX_FILESIZE: 10M
     networks: [webmail-mail, webmail-ingress]
     depends_on:
       mailserver:
         condition: service_started
+      webmail-sso:
+        condition: service_completed_successfully
     volumes:
       - webmail-db:/var/roundcube/db
       - webmail-keys:/var/roundcube/keys
       - ./webmail/config.php:/var/roundcube/config/hostkit.php:ro
       - ./webmail/bootstrap.php:/entrypoint-tasks/pre-setup/hostkit:ro
       - ./webmail/health.php:/usr/local/lib/hostkit-webmail-health.php:ro
+      - ./webmail/sso.php:/var/www/html/hostkit-sso.php:ro
     healthcheck:
       test: [CMD, php, /usr/local/lib/hostkit-webmail-health.php]
       interval: 30s

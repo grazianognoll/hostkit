@@ -285,6 +285,9 @@ Returns 202 + job_id.
 ### DELETE /api/me/mailcow/mailboxes?mailbox_id={id}
 Delete mailbox. Returns 202 + job_id.
 
+### POST /api/me/mailcow/webmail
+Launch webmail for a tenant mailbox. Body: `{"mailbox_id":1}`. Docker Mailserver with Roundcube SSO returns a one-time token and a POST action. Mailcow returns the SOGo login URL and a hint because Mailcow has no mailbox SSO API. The token is single-use, expires in 60 seconds, and is never a mailbox password.
+
 **Mail backend:** All email forwarding rule changes enqueue `mailcow_sync_aliases` jobs to sync aliases to mailcow.
 
 ---

@@ -13,6 +13,8 @@ import { PasswordInput } from "../../../components/ui/password-input";
 import { useApi } from "../../../hooks/use-api";
 import { mailboxNameError, passwordError } from "../../../lib/customer-validation.mjs";
 import { formatBytes, formatMiB } from "../../../lib/format.mjs";
+import { openMailboxWebmail } from "../../../lib/webmail.mjs";
+import { api } from "../../../lib/api";
 
 const endpoint = "/api/me/mailcow/mailboxes";
 export default function MailboxesPage() {
@@ -22,6 +24,8 @@ export default function MailboxesPage() {
   const confirm = useConfirm();
   const [editing, setEditing] = useState(null);
   const [creationStates, setCreationStates] = useState({});
+  const [webmailHint, setWebmailHint] = useState(null);
+  const [openingWebmail, setOpeningWebmail] = useState(null);
   const domains = domainRequest.data?.domains || [];
   const active = domains.filter((domain) => domain.MailcowActive);
   const mailboxes = request.data?.mailboxes || [];
@@ -44,6 +48,18 @@ export default function MailboxesPage() {
     };
   }
 
+  async function openWebmail(mailbox) {
+    setOpeningWebmail(mailbox.ID);
+    try {
+      const launch = await openMailboxWebmail(mailbox.ID, { api });
+      if (!launch.sso) setWebmailHint(launch);
+    } catch (error) {
+      setWebmailHint({ mailbox: mailbox.LocalPart, hint: error.message || "Could not open webmail." });
+    } finally {
+      setOpeningWebmail(null);
+    }
+  }
+
   async function remove(mailbox, address) {
     if (!await confirm({ title: "Delete mailbox?", body: `This removes ${address} and its stored messages. Mail sent to it may no longer be delivered.`,
       confirmLabel: "Delete mailbox", danger: true })) return;
@@ -64,7 +80,8 @@ export default function MailboxesPage() {
               <MailboxUsage id={mailbox.ID} quota={mailbox.QuotaMB} />,
               <><CustomerStatus status={creationStates[mailbox.ID] || (mailbox.Active ? "active" : "inactive")} />{mailbox.CredentialsResetRequired && <p>Password reset required</p>}</>,
               <div className="ui-actions">
-                {domain?.webmail_url && <a href={domain.webmail_url}>Webmail</a>}
+                {domain?.webmail_url && mailbox.Active && <Button size="sm" variant="secondary" loading={openingWebmail === mailbox.ID}
+                  onClick={() => openWebmail(mailbox)}>Open Webmail</Button>}
                 {mailbox.CredentialsResetRequired && <Button size="sm" variant="secondary" onClick={() => setEditing(mailbox)}>Reset password</Button>}
                 <Button size="sm" variant="danger" loading={operation.busy} onClick={() => remove(mailbox, address)}>Delete</Button>
               </div>];
@@ -73,6 +90,14 @@ export default function MailboxesPage() {
       </> : <EmptyState title="No mailboxes yet" text={active.length ? "Create an email address for a person, team, or service." : "An active mail domain is required before you can create a mailbox."} action={action} />}</Query>
     </Section>
     {editing && <MailboxForm mailbox={editing} domains={active} operation={operation} trackCreation={trackCreation} onClose={() => setEditing(null)} />}
+    {webmailHint && <Dialog open title="Open webmail" onClose={() => setWebmailHint(null)}>
+      <div className="customer-form">
+        <p>{webmailHint.hint}</p>
+        {webmailHint.mailbox && webmailHint.sso === false && <p>Mailbox: <Identifier value={webmailHint.mailbox} /></p>}
+        {webmailHint.action && <p><a href={webmailHint.action} target="_blank" rel="noreferrer">Continue to webmail login</a></p>}
+        <Button onClick={() => setWebmailHint(null)}>Close</Button>
+      </div>
+    </Dialog>}
   </AppShell>;
 }
 

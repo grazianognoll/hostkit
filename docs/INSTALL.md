@@ -40,6 +40,7 @@ From the checkout run `scripts/gen-env.sh`. It creates a new mode-0600 `.env` wi
 | `HOSTKIT_MAIL_BACKEND` | API, agent, doctor | Selects `mailcow` (default) or `docker-mailserver`. |
 | `HOSTKIT_MAIL_HOST` | API, agent, doctor, DMS Compose | Mail server DNS hostname. Mailcow webmail uses this host and the `/SOGo` path. |
 | `HOSTKIT_WEBMAIL_HOST` | API, agent, doctor, DMS Compose | Optional, unset by default. Sets the TLS hostname for the DMS Roundcube overlay and advertises the URL. |
+| `HOSTKIT_WEBMAIL_SSO_SECRET` | API, DMS Compose | Required for Roundcube one-click SSO. Use the same 32+ character secret on the API and the webmail overlay. |
 
 ### Optional customer notification SMTP
 
