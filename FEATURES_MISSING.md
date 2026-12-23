@@ -41,7 +41,7 @@
 
 ## Still missing
 
-- Reseller branding, reseller billing, reseller keys/MCP, and multi-server failover. Reseller Phase 1 and multi-server Phase 1 placement plus Phase 2 topology and tenant migration are implemented. See [Resellers](docs/RESELLERS.md), [Multi-server hosting](docs/MULTI-SERVER.md) and the [design](docs/design/RESELLERS-MULTISERVER.md).
+- Reseller billing and multi-server failover. Reseller Phase 1/2 and multi-server Phase 1 placement plus Phase 2 topology and tenant migration are implemented. See [Resellers](docs/RESELLERS.md), [Multi-server hosting](docs/MULTI-SERVER.md) and the [design](docs/design/RESELLERS-MULTISERVER.md).
 
 - Automatic cPanel application configuration rewrites, PostgreSQL restore, and archive downloads using only a cPanel account token. Direct DNS mutation requires a configured Cloudflare zone and applies to HostKit-managed changes. Other providers and conflicting unmanaged records require operator action. [cPanel migration](docs/MIGRATION-CPANEL.md)
 

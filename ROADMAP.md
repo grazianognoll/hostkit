@@ -19,7 +19,7 @@
 
 These items are outside the v1.0.0 release:
 
-- Reseller branding, reseller billing, and reseller API keys/MCP.
+- Reseller billing.
 - Multi-server failover. Per-node topology and tenant migration are implemented.
 - Stripe metered usage and HostKit-generated invoices.
 - Streamed file transfers, archive create/extract, tenant team roles, and customer self-service deletion.

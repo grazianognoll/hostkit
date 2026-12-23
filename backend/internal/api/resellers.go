@@ -33,6 +33,7 @@ func (s *Server) registerResellers(mux *routeMux) {
 	mux.Handle("/api/reseller/plans", reseller(s.handleResellerPlans), sessionOnly)
 	mux.Handle("/api/reseller/plans/", reseller(s.handleResellerPlanByID), sessionOnly)
 	mux.Handle("/api/reseller/audit", reseller(s.handleResellerAudit), sessionOnly)
+	s.registerResellerPhase2(mux)
 }
 
 func (s *Server) requireActiveReseller(next http.HandlerFunc) http.HandlerFunc {
@@ -122,6 +123,7 @@ func (s *Server) handleAdminResellerByID(w http.ResponseWriter, r *http.Request)
 		s.addAdminResellerMember(w, r, id)
 	case len(parts) == 3 && parts[1] == "members" && r.Method == http.MethodDelete:
 		s.removeAdminResellerMember(w, r, id, parts[2])
+	case s.handleAdminResellerPhase2(w, r, id, parts):
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	}
@@ -216,6 +218,7 @@ func (s *Server) patchAdminReseller(w http.ResponseWriter, r *http.Request, id s
 	}
 	if item.Status == "suspended" {
 		s.invalidateResellerSessions(r, id)
+		s.revokeResellerAPIKeys(r, id)
 	}
 	_ = s.audit(r.Context(), &p.User, "admin.reseller.update", "reseller:"+id, "success", fmt.Sprintf(`{"status":%q}`, item.Status))
 	writeJSON(w, http.StatusOK, item)
@@ -307,6 +310,10 @@ func (s *Server) invalidateResellerSessions(r *http.Request, resellerID string) 
 	for _, id := range ids {
 		_ = s.store.Sessions().DeleteByUserID(r.Context(), id)
 	}
+}
+
+func (s *Server) revokeResellerAPIKeys(r *http.Request, resellerID string) {
+	_, _ = s.store.APIKeys().Revoke(r.Context(), repository.APIKeyOwner{ResellerID: &resellerID}, 0, 0)
 }
 
 func (s *Server) handleResellerOverview(w http.ResponseWriter, r *http.Request) {

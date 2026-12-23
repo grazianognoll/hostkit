@@ -125,9 +125,11 @@ func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 			return
 		}
 		tenantRateKey := fmt.Sprintf("user:%d", user.ID)
-		admin := key.TenantID == nil
+		resellerKey := key.ResellerID != nil && *key.ResellerID != ""
+		admin := key.TenantID == nil && !resellerKey
 		if user.Status != "active" || (admin && user.Role != repository.RoleAdmin) ||
-			(!admin && (user.Role != repository.RoleClient || user.TenantID == nil || *user.TenantID != *key.TenantID)) {
+			(resellerKey && user.Role != repository.RoleReseller) ||
+			(!admin && !resellerKey && (user.Role != repository.RoleClient || user.TenantID == nil || key.TenantID == nil || *user.TenantID != *key.TenantID)) {
 			reject("owner_ineligible")
 			invalid()
 			return
@@ -154,7 +156,17 @@ func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 			s.auditKeyRequest(r, "http."+keyAuditMethod(r.Method), auditResult(status), fmt.Sprintf(`{"status":%d}`, status))
 		}()
 
-		if !admin {
+		resellerID, resellerStatus := "", ""
+		if resellerKey {
+			var resellerErr error
+			resellerID, resellerStatus, resellerErr = s.resolveResellerPrincipal(r, user)
+			if resellerErr != nil || resellerStatus != "active" || resellerID != *key.ResellerID {
+				keyError(out, 403, "reseller_unavailable", "reseller unavailable")
+				return
+			}
+			user.TenantID = nil
+			tenantRateKey = "reseller:" + resellerID
+		} else if !admin {
 			tenantRateKey = fmt.Sprintf("tenant:%d", *key.TenantID)
 			tenant, err := s.store.Tenants().ByID(ctx, *key.TenantID)
 			if err != nil || repository.TenantDeleting(tenant.Status) || tenant.Status == "pending_payment" || (tenant.Status == "suspended" && !s.allowSuspendedBilling(r, tenant)) {
@@ -189,7 +201,10 @@ func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 		}
 		// Both key classes can discover their own credential metadata.
 		adminDiscovery := admin && scope == keyIdentityScope && r.URL.Path == "/api/v1/account"
-		if scope == "" || (!adminDiscovery && scope != mcpIdentityScope && admin != strings.HasPrefix(scope, "admin:")) {
+		resellerScope := strings.HasPrefix(scope, "reseller:")
+		if scope == "" || (!adminDiscovery && scope != mcpIdentityScope && ((resellerKey && !resellerScope && scope != keyIdentityScope) ||
+			(!resellerKey && resellerScope) ||
+			(!resellerKey && admin != strings.HasPrefix(scope, "admin:")))) {
 			keyError(out, 403, "key_not_permitted", "API keys cannot access this operation")
 			return
 		}
@@ -211,7 +226,7 @@ func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 			}
 		}
 		user.PasswordHash = ""
-		ctx = context.WithValue(ctx, principalContextKey{}, Principal{User: user, APIKey: &key})
+		ctx = context.WithValue(ctx, principalContextKey{}, Principal{User: user, APIKey: &key, ResellerID: resellerID, ResellerStatus: resellerStatus})
 		mux.ServeHTTP(out, r.WithContext(ctx))
 	})
 }
@@ -250,7 +265,7 @@ func (s *Server) keyScopeEntitled(ctx context.Context, user repository.User, sco
 	if scope == apikeys.BackupsWrite && !s.cfg.BackupsEnabled {
 		return false
 	}
-	_, err := apikeys.NormalizeScopes([]string{scope}, user.Role == repository.RoleAdmin, func(feature string) bool {
+	_, err := apikeys.NormalizeScopesForRole([]string{scope}, user.Role == repository.RoleAdmin, user.Role == repository.RoleReseller, func(feature string) bool {
 		return user.TenantID != nil && s.tenantHasFeature(ctx, *user.TenantID, feature)
 	})
 	return err == nil

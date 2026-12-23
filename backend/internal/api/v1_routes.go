@@ -168,5 +168,13 @@ func (s *Server) v1Routes() []v1Route {
 		{method: GET, path: "/jobs/{id}", scope: read, object: "job", description: "Read a job's current state without reading its private payload.", handler: s.v1Job},
 		{method: GET, path: "/jobs/{id}/wait", scope: read, object: "job", description: "Wait for a terminal job state. The current state is returned if the timeout elapses.", handler: s.v1Job},
 		{method: GET, path: "/audit-logs", scope: read, object: "audit_log", description: "Read audit entries for the authenticated key creator within this tenant.", handler: s.v1Audit, list: "items"},
+		{method: GET, path: "/reseller/overview", scope: apikeys.ResellerRead, object: "reseller_overview", description: "Read this reseller's allocation summary.", handler: s.v1ResellerOverview},
+		{method: GET, path: "/reseller/usage", scope: apikeys.ResellerRead, object: "reseller_usage", description: "Read this reseller's current period usage and billing summary.", handler: s.v1ResellerUsage},
+		{method: GET, path: "/reseller/customers", scope: apikeys.ResellerRead, object: "reseller_customer", description: "List customers owned by this reseller.", handler: s.v1ResellerCustomers, list: "customers"},
+		{method: POST, path: "/reseller/customers", scope: apikeys.ResellerCustomersWrite, object: "reseller_customer", description: "Create a customer owned by this reseller.", handler: s.v1ResellerCustomers, fields: "!client_name:string !password:secret plan_id:id", async: true},
+		{method: GET, path: "/reseller/customers/{id}", scope: apikeys.ResellerRead, object: "reseller_customer", description: "Read a customer owned by this reseller.", handler: s.v1ResellerCustomerByID},
+		{method: GET, path: "/reseller/plans", scope: apikeys.ResellerRead, object: "reseller_plan", description: "List plans owned by this reseller.", handler: s.v1ResellerPlans, list: "plans"},
+		{method: GET, path: "/reseller/plans/{id}", scope: apikeys.ResellerRead, object: "reseller_plan", description: "Read a plan owned by this reseller.", handler: s.v1ResellerPlanByID},
+		{method: GET, path: "/reseller/branding", scope: apikeys.ResellerRead, object: "reseller_branding", description: "Read this reseller's white-label branding.", handler: s.v1ResellerBranding},
 	}
 }

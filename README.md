@@ -52,7 +52,7 @@ Use `make lint`, `make test`, `make test-integration` and `make dev`. Run `make 
 
 ## Hosting features in v1.0.0
 
-Reseller Phase 1 provides operator-managed allocations, scoped customer lifecycle, reseller plans and a reservation ledger. Multi-server Phase 1 provides a node registry, capacity placement, job generation fencing and signing-key rotation. Phase 2 adds per-node topology and tenant migration. Branding, reseller billing, and failover remain later work. [Resellers](docs/RESELLERS.md) · [Multi-server hosting](docs/MULTI-SERVER.md)
+Reseller Phase 1 provides operator-managed allocations, scoped customer lifecycle, reseller plans and a reservation ledger. Reseller Phase 2 adds white-label branding, reseller API keys with MCP isolation, and a commercial usage ledger. Multi-server Phase 1 provides a node registry, capacity placement, job generation fencing and signing-key rotation. Multi-server Phase 2 adds per-node topology and tenant migration. Reseller billing and failover remain later work. [Resellers](docs/RESELLERS.md) · [Multi-server hosting](docs/MULTI-SERVER.md)
 
 ## Production
 

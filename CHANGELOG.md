@@ -14,6 +14,7 @@ First production release of the HostKit multi-tenant hosting panel.
 - Managed MySQL and PostgreSQL, Mailcow or Docker Mailserver, optional Roundcube with one-click SSO, and a Mailcow SOGo login fallback.
 - Plans, usage, signed billing webhooks, optional Stripe Checkout/Portal, and an optional `payment_gateway` adapter.
 - Reseller Phase 1: operator-managed allocations, scoped customer lifecycle, reseller plans, and a reservation ledger.
+- Reseller Phase 2: white-label branding, reseller API keys with MCP isolation, and a commercial usage ledger.
 - Multi-server Phase 1: node registry, capacity placement, job generation fencing, and signing-key rotation.
 - One-line Ubuntu/Debian installer, first-run `/setup` wizard, and optional customer `/signup`.
 - Prometheus `/metrics` on dedicated listeners, readiness, audit, drift inventory, restic backups, cPanel import, customer API v1, MCP, and CLI.

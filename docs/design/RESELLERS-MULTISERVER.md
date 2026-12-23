@@ -1,6 +1,7 @@
 # Resellers and multi-server hosting
 
-**Status** — Phase 1 implemented, and multi-server Phase 2 topology plus tenant migration are in place. Reseller ownership, operator backfill, scoped customer inventory and lifecycle, the reseller plan and quota allocation ledger, and multi-server node placement with job fencing are in place. Branding, commercial billing, reseller keys/MCP, and failover remain unimplemented.
+**Status** — Reseller Phase 1 and Phase 2 are implemented, and multi-server Phase 1 placement plus Phase 2 topology and tenant migration are in place. Reseller ownership, branding, commercial usage, and reseller keys/MCP are in place, along with multi-server node placement and job fencing. Commercial billing and failover remain unimplemented.
+
 
 ## Goals and scope
 
