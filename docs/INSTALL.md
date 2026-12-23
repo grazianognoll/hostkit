@@ -22,13 +22,14 @@ Optional flags and environment variables:
 
 The script installs Docker Engine and the Compose plugin when they are missing, verifies the Docker apt GPG key fingerprint `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88` before trusting it, enables memory cgroups on Raspberry Pi when needed, checks loop-device support, generates `.env` secrets with mode `0600`, creates internal TLS certificates, starts the standalone stack, and runs `hostkit-doctor`. It then prints the first-run setup URL and the one-time setup token on separate lines.
 
-Download a pinned release and verify it before running the installer:
+Download a pinned release and verify it before running the installer. After `v1.0.0` is tagged, use that tag and the SHA-256 published in the GitHub release notes. See [RELEASE.md](RELEASE.md).
 
 ```sh
 curl -fsSLO https://github.com/grazianognoll/hostkit/archive/refs/tags/vX.Y.Z.tar.gz
 # Compare the archive checksum with the published release SHA-256, then:
 tar -tzf vX.Y.Z.tar.gz >/dev/null
-sudo HOSTKIT_REF=vX.Y.Z bash hostkit-vX.Y.Z/scripts/install.sh --yes --domain panel.example.com --email ops@example.com
+# GitHub tag archives unpack to hostkit-X.Y.Z/ (the leading v is omitted).
+sudo HOSTKIT_REF=vX.Y.Z bash hostkit-X.Y.Z/scripts/install.sh --yes --domain panel.example.com --email ops@example.com
 ```
 
 Open `/setup` and paste the one-time token from the installer banner. Do not put the token in the query string. The setup page also accepts `/setup#token=...` once, then strips the fragment. The token is compared in constant time, rate-limited, and permanently disabled when setup finishes. If an administrator already exists, or `HOSTKIT_ADMIN_PASSWORD` seeded one, HostKit skips the wizard.
