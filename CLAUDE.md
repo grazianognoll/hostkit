@@ -49,8 +49,9 @@ HostKit is a multi-tenant hosting panel with three services:
 - `/api/admin/*` — admin-only endpoints
 
 ### Auth model
-- Password required (PBKDF2-SHA256, 200k iterations)
-- TOTP and WebAuthn/passkeys are optional MFA
+- Password required (Argon2id; verified legacy hashes upgrade during sign-in)
+- TOTP and WebAuthn/passkeys are optional MFA for clients and required by default for admins
+- Optional OIDC SSO can be enabled without disabling local password login
 - Sessions use HttpOnly/Secure/SameSite cookies with CSRF token header (`X-CSRF-Token`)
 - Login rate limiting with lockout (5 failures → 15 min window)
 
