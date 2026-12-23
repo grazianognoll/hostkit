@@ -62,6 +62,8 @@
   "POST /api/admin/jobs/:id/retry": [204],
   "POST /api/admin/jobs/:id/cancel": [204],
   "POST /api/admin/agents": [201, {"id":2,"name":"New fixture host"}],
+  "POST /api/admin/agents/:id/state": [200, {"agent":{"id":1,"state":"draining"}}],
+  "POST /api/admin/agents/:id/rotate-key": [200, {"agent":{"id":1,"key_rotation_pending":true}}],
   "DELETE /api/admin/agents/:id": [204],
   "POST /api/admin/tenants": [202, {"tenant":{"ID":3,"ClientName":"New fixture tenant"},"user":{"id":12,"role":"client"}}],
   "POST /api/admin/tenants/assign-agent": [204],

@@ -1595,7 +1595,9 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		finished_at DATETIME,
 		error TEXT,
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		node_id INTEGER,
+		placement_generation INTEGER
 	);
 	CREATE TABLE feature_toggles (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1661,7 +1663,40 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		url TEXT NOT NULL,
 		token TEXT NOT NULL,
 		status TEXT NOT NULL DEFAULT 'active',
+		state TEXT NOT NULL DEFAULT 'enabled',
+		region TEXT NOT NULL DEFAULT 'default',
+		arch TEXT NOT NULL DEFAULT '',
+		host_mode TEXT NOT NULL DEFAULT '',
+		public_ipv4 TEXT NOT NULL DEFAULT '',
+		public_ipv6 TEXT NOT NULL DEFAULT '',
+		capabilities_json TEXT NOT NULL DEFAULT '[]',
+		capacity_cpu_millicores INTEGER NOT NULL DEFAULT 0,
+		capacity_ram_mb INTEGER NOT NULL DEFAULT 0,
+		capacity_disk_mb INTEGER NOT NULL DEFAULT 0,
+		capacity_max_tenants INTEGER NOT NULL DEFAULT 0,
+		reserved_cpu_millicores INTEGER NOT NULL DEFAULT 0,
+		reserved_ram_mb INTEGER NOT NULL DEFAULT 0,
+		reserved_disk_mb INTEGER NOT NULL DEFAULT 0,
+		reserved_tenants INTEGER NOT NULL DEFAULT 0,
+		agent_build TEXT NOT NULL DEFAULT '',
+		protocol_version TEXT NOT NULL DEFAULT '',
+		tls_san TEXT NOT NULL DEFAULT '',
+		spki_pins_json TEXT NOT NULL DEFAULT '[]',
+		signing_key_id TEXT NOT NULL DEFAULT '',
+		secondary_signing_key_id TEXT NOT NULL DEFAULT '',
+		secondary_token_enc TEXT NOT NULL DEFAULT '',
 		last_seen_at DATETIME,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE TABLE tenant_placements (
+		tenant_id INTEGER PRIMARY KEY,
+		web_node_id INTEGER,
+		db_node_id INTEGER,
+		mail_node_id INTEGER,
+		generation INTEGER NOT NULL DEFAULT 1,
+		pinned BOOLEAN NOT NULL DEFAULT FALSE,
+		state TEXT NOT NULL DEFAULT 'active',
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);

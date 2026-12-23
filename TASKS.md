@@ -30,6 +30,7 @@
 - [x] One-line installer, first-run setup wizard, and optional customer self-signup.
 - [x] Standalone Compose mode with chrooted SFTP, loop-backed ext4 or measured quota, and a disposable provisioning and restore smoke flow.
 - [x] CI formatting, vet, race tests, frontend lint/test/build, logical schema parity and disposable Compose restore workflow.
+- [x] Multi-server Phase 1: node registry, capacity placement, job generation fencing and signing-key rotation. [Multi-server hosting](docs/MULTI-SERVER.md)
 
 - [x] Opt-in and on-demand recreation of missing managed resources with throttling, alerts, auditing and password resets.
 

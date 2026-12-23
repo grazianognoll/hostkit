@@ -4,7 +4,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"net/http"
 	"os"
 	"strconv"
@@ -15,11 +14,24 @@ import (
 const signatureWindow = 60 * time.Second
 const maxRememberedRequests = 65536
 
+type signingKey struct {
+	id  string
+	key []byte
+}
+
 type requestVerifier struct {
-	key         []byte
+	keys        []signingKey
+	nodeID      string
 	mu          sync.Mutex
 	seen        map[[16]byte]time.Time
 	nextCleanup time.Time
+	lastKey     []byte
+}
+
+func deriveSigningKey(secret string) []byte {
+	key := hmac.New(sha256.New, []byte(secret))
+	key.Write([]byte("hostkit-agent-execute-v1"))
+	return key.Sum(nil)
 }
 
 func newRequestVerifier(token string) *requestVerifier {
@@ -27,9 +39,25 @@ func newRequestVerifier(token string) *requestVerifier {
 	if secret == "" {
 		secret = token
 	}
-	key := hmac.New(sha256.New, []byte(secret))
-	key.Write([]byte("hostkit-agent-execute-v1"))
-	return &requestVerifier{key: key.Sum(nil), seen: make(map[[16]byte]time.Time)}
+	keys := []signingKey{{id: os.Getenv("AGENT_KEY_ID"), key: deriveSigningKey(secret)}}
+	if secondary := os.Getenv("AGENT_SECONDARY_SHARED_TOKEN"); secondary != "" {
+		secondarySecret := os.Getenv("AGENT_SECONDARY_SIGNING_KEY")
+		if secondarySecret == "" {
+			secondarySecret = secondary
+		}
+		keys = append(keys, signingKey{id: os.Getenv("AGENT_SECONDARY_KEY_ID"), key: deriveSigningKey(secondarySecret)})
+	}
+	return &requestVerifier{keys: keys, nodeID: os.Getenv("AGENT_NODE_ID"), seen: make(map[[16]byte]time.Time), lastKey: keys[0].key}
+}
+
+func canonicalPayload(headers http.Header, timestamp, requestID string, body []byte) []byte {
+	keyID := headers.Get("X-HostKit-Key-ID")
+	nodeID := headers.Get("X-HostKit-Node-ID")
+	generation := headers.Get("X-HostKit-Placement-Generation")
+	if keyID == "" && nodeID == "" && generation == "" {
+		return []byte(timestamp + "\n" + requestID + "\n" + string(body))
+	}
+	return []byte(timestamp + "\n" + requestID + "\n" + keyID + "\n" + nodeID + "\n" + generation + "\n" + string(body))
 }
 
 func (v *requestVerifier) verify(headers http.Header, body []byte) bool {
@@ -51,11 +79,13 @@ func (v *requestVerifier) verify(headers http.Header, body []byte) bool {
 	if err != nil {
 		return false
 	}
+	if v.nodeID != "" && headers.Get("X-HostKit-Node-ID") != v.nodeID {
+		return false
+	}
 
-	mac := hmac.New(sha256.New, v.key)
-	fmt.Fprintf(mac, "%s\n%s\n", timestamp, requestID)
-	mac.Write(body)
-	if !hmac.Equal(signature, mac.Sum(nil)) {
+	payload := canonicalPayload(headers, timestamp, requestID, body)
+	matched := v.match(headers.Get("X-HostKit-Key-ID"), payload, signature)
+	if matched == nil {
 		return false
 	}
 
@@ -78,5 +108,29 @@ func (v *requestVerifier) verify(headers http.Header, body []byte) bool {
 		return false
 	}
 	v.seen[nonce] = expires
+	v.lastKey = matched
 	return true
+}
+
+func (v *requestVerifier) match(keyID string, payload, signature []byte) []byte {
+	for _, candidate := range v.keys {
+		if keyID != "" && candidate.id != "" && candidate.id != keyID {
+			continue
+		}
+		mac := hmac.New(sha256.New, candidate.key)
+		mac.Write(payload)
+		if hmac.Equal(signature, mac.Sum(nil)) {
+			return candidate.key
+		}
+	}
+	return nil
+}
+
+func (v *requestVerifier) responseKey() []byte {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if len(v.lastKey) == 0 {
+		return v.keys[0].key
+	}
+	return v.lastKey
 }

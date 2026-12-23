@@ -14,6 +14,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/agentclient"
 	"github.com/emanuele/hostkit/backend/internal/cpanel"
 	"github.com/emanuele/hostkit/backend/internal/dnsprovider"
+	"github.com/emanuele/hostkit/backend/internal/placement"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
@@ -251,6 +252,9 @@ func (w *Worker) deleteTenant(ctx context.Context, job repository.Job) error {
 	}
 	if err := repo.Finalize(ctx, job, d, now.Add(cooldown).Unix()); err != nil {
 		return fail("finalize", err)
+	}
+	if err := placement.ReleaseTenant(ctx, w.store, tenant.ID); err != nil {
+		return fail("release placement", err)
 	}
 	return nil
 }

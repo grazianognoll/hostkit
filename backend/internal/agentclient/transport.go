@@ -1,8 +1,11 @@
 package agentclient
 
 import (
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -14,6 +17,10 @@ import (
 var warnInsecureHTTP sync.Once
 
 func agentTransport(rawURL string) (*http.Transport, error) {
+	return agentTransportPinned(rawURL, "", nil)
+}
+
+func agentTransportPinned(rawURL, tlsSAN string, spkiPins []string) (*http.Transport, error) {
 	endpoint, err := url.Parse(rawURL)
 	if err != nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" {
 		return nil, fmt.Errorf("invalid agent URL")
@@ -37,6 +44,41 @@ func agentTransport(rawURL string) (*http.Transport, error) {
 	if err != nil || !roots.AppendCertsFromPEM(pem) {
 		return nil, fmt.Errorf("invalid agent TLS CA")
 	}
-	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{identity}}
+	serverName := endpoint.Hostname()
+	if tlsSAN != "" {
+		serverName = tlsSAN
+	}
+	transport.TLSClientConfig = &tls.Config{
+		MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{identity}, ServerName: serverName,
+		VerifyPeerCertificate: pinVerifier(spkiPins),
+	}
 	return transport, nil
+}
+
+func pinVerifier(pins []string) func([][]byte, [][]*x509.Certificate) error {
+	if len(pins) == 0 {
+		return nil
+	}
+	allowed := map[string]bool{}
+	for _, pin := range pins {
+		if pin != "" {
+			allowed[pin] = true
+		}
+	}
+	if len(allowed) == 0 {
+		return nil
+	}
+	return func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+		for _, raw := range rawCerts {
+			cert, err := x509.ParseCertificate(raw)
+			if err != nil {
+				return err
+			}
+			sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+			if allowed[hex.EncodeToString(sum[:])] || allowed[base64.StdEncoding.EncodeToString(sum[:])] {
+				return nil
+			}
+		}
+		return fmt.Errorf("agent certificate SPKI pin mismatch")
+	}
 }

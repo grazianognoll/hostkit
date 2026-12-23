@@ -19,7 +19,15 @@ func (s *Server) handleTenantDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	tenant, err := s.store.Tenants().ByID(r.Context(), id)
 	if !writePlanError(w, err) {
-		writeJSON(w, http.StatusOK, tenant)
+		payload := map[string]any{
+			"ID": tenant.ID, "ClientName": tenant.ClientName, "LinuxUser": tenant.LinuxUser,
+			"SystemID": tenant.SystemID, "UnixUID": tenant.UnixUID, "BasePath": tenant.BasePath,
+			"Status": tenant.Status, "AgentID": tenant.AgentID, "CreatedAt": tenant.CreatedAt, "UpdatedAt": tenant.UpdatedAt,
+		}
+		if placed, placeErr := s.store.Placements().ByTenantID(r.Context(), tenant.ID); placeErr == nil {
+			payload["placement"] = placed
+		}
+		writeJSON(w, http.StatusOK, payload)
 	}
 }
 

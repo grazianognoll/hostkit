@@ -50,7 +50,8 @@
     "ClientName": "Fixture agency",
     "LinuxUser": "t0000000000000001",
     "Status": "active",
-    "AgentID": 1
+    "AgentID": 1,
+    "placement": {"WebNodeID": 1, "Generation": 1, "State": "active"}
   },
   "GET /api/admin/tenants/2": {
     "ID": 2,
@@ -148,6 +149,22 @@
         "name": "Fixture host",
         "url": "https://agent.example.test",
         "status": "active",
+        "state": "enabled",
+        "region": "default",
+        "arch": "amd64",
+        "host_mode": "systemd",
+        "capacity_cpu_millicores": 8000,
+        "capacity_ram_mb": 8192,
+        "capacity_disk_mb": 102400,
+        "capacity_max_tenants": 20,
+        "reserved_cpu_millicores": 2000,
+        "reserved_ram_mb": 1024,
+        "reserved_disk_mb": 10240,
+        "reserved_tenants": 1,
+        "agent_build": "fixture",
+        "protocol_version": "2",
+        "signing_key_id": "k1",
+        "key_rotation_pending": false,
         "last_seen_at": "2026-01-02T03:04:05Z"
       }
     ]

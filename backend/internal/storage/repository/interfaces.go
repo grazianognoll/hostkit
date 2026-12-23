@@ -42,6 +42,7 @@ type Store interface {
 	PasswordResetTokens() PasswordResetTokenRepository
 	RecoveryCodes() RecoveryCodeRepository
 	Agents() AgentRepository
+	Placements() PlacementRepository
 	WithDatabaseTransaction(context.Context, int64, func(context.Context) error) error
 	DatabaseOperation(context.Context, string, int64, int64) (DatabaseOperation, error)
 	SetDatabaseOperation(context.Context, string, int64, int64, DatabaseOperation) error
@@ -180,6 +181,16 @@ type AgentRepository interface {
 	List(context.Context) ([]Agent, error)
 	DeleteByID(context.Context, int64) error
 	TouchLastSeen(context.Context, int64) error
+	LockByID(context.Context, int64) (Agent, error)
+	ReserveCapacity(ctx context.Context, id, cpu, ram, disk, tenants int64) (bool, error)
+	ReleaseCapacity(ctx context.Context, id, cpu, ram, disk, tenants int64) error
+	UpdateHeartbeat(ctx context.Context, id int64, build, protocol, capabilities, hostMode, arch string) error
+}
+
+type PlacementRepository interface {
+	Upsert(context.Context, TenantPlacement) (TenantPlacement, error)
+	ByTenantID(context.Context, int64) (TenantPlacement, error)
+	DeleteByTenantID(context.Context, int64) error
 }
 
 var ErrDatabaseLimit = errors.New("database limit reached")

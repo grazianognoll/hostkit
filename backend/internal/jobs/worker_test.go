@@ -149,6 +149,8 @@ func seedJobsSchema(t *testing.T, db *sql.DB) {
 	queries := []string{
 		`CREATE TABLE tenants (id INTEGER PRIMARY KEY, client_name TEXT, linux_user TEXT, base_path TEXT, status TEXT, agent_id INTEGER, created_at DATETIME, updated_at DATETIME, system_id TEXT, unix_uid INTEGER, service_status_job_id INTEGER DEFAULT 0)`,
 		`INSERT INTO tenants VALUES (1, 'client-name', 'client1', '/srv/clients/client1', 'active', NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 't0000000000000001', 20000, 0)`,
+		`CREATE TABLE tenant_placements (tenant_id INTEGER PRIMARY KEY, web_node_id INTEGER, db_node_id INTEGER, mail_node_id INTEGER, generation INTEGER NOT NULL DEFAULT 1, pinned BOOLEAN NOT NULL DEFAULT FALSE, state TEXT NOT NULL DEFAULT 'active', created_at DATETIME, updated_at DATETIME)`,
+		`CREATE TABLE agents (id INTEGER PRIMARY KEY, name TEXT, url TEXT, token TEXT, status TEXT, state TEXT DEFAULT 'enabled', region TEXT DEFAULT 'default', arch TEXT DEFAULT '', host_mode TEXT DEFAULT '', public_ipv4 TEXT DEFAULT '', public_ipv6 TEXT DEFAULT '', capabilities_json TEXT DEFAULT '[]', capacity_cpu_millicores INTEGER DEFAULT 0, capacity_ram_mb INTEGER DEFAULT 0, capacity_disk_mb INTEGER DEFAULT 0, capacity_max_tenants INTEGER DEFAULT 0, reserved_cpu_millicores INTEGER DEFAULT 0, reserved_ram_mb INTEGER DEFAULT 0, reserved_disk_mb INTEGER DEFAULT 0, reserved_tenants INTEGER DEFAULT 0, agent_build TEXT DEFAULT '', protocol_version TEXT DEFAULT '', tls_san TEXT DEFAULT '', spki_pins_json TEXT DEFAULT '[]', signing_key_id TEXT DEFAULT '', secondary_signing_key_id TEXT DEFAULT '', secondary_token_enc TEXT DEFAULT '', last_seen_at DATETIME, created_at DATETIME, updated_at DATETIME)`,
 		`CREATE TABLE users (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			tenant_id INTEGER NULL,
@@ -181,7 +183,9 @@ func seedJobsSchema(t *testing.T, db *sql.DB) {
 			finished_at DATETIME,
 			error TEXT,
 			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			node_id INTEGER,
+			placement_generation INTEGER
 		)`,
 	}
 	for _, query := range queries {

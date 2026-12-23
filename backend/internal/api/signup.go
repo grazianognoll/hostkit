@@ -10,6 +10,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/auth"
 	"github.com/emanuele/hostkit/backend/internal/notify"
 	"github.com/emanuele/hostkit/backend/internal/panelsettings"
+	"github.com/emanuele/hostkit/backend/internal/placement"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
 
@@ -101,6 +102,9 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		var createErr error
 		tenant, createErr = s.store.Tenants().Create(ctx, repository.Tenant{ClientName: name, Status: "provisioning"})
 		if createErr != nil {
+			return createErr
+		}
+		if _, createErr = placement.PlaceTenant(ctx, s.store, tenant.ID, nil); createErr != nil {
 			return createErr
 		}
 		user, createErr = s.store.Users().Create(ctx, repository.User{TenantID: &tenant.ID, Role: repository.RoleClient, Username: email, PasswordHash: hash, Status: "active"})

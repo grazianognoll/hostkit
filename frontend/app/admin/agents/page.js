@@ -16,6 +16,16 @@ import { agentHealth, filterInventory, paginate, validateAgent } from "../../../
 const path = "/api/admin/agents";
 const initial = { name: "", url: "", token: "" };
 
+function usageBar(reserved, capacity) {
+  const used = Number(reserved) || 0;
+  const total = Number(capacity) || 0;
+  const pct = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
+  return <div className="admin-stack"><span>{used}{total ? ` / ${total}` : ""}</span>
+    <div style={{ background: "var(--border, #ddd)", height: 6, borderRadius: 99 }}>
+      <div style={{ width: `${pct}%`, height: 6, borderRadius: 99, background: "var(--accent, #2563eb)" }} />
+    </div></div>;
+}
+
 export default function AgentsPage() {
   const agents = useApi(path, { interval: 10000 });
   const tenants = useApi("/api/admin/tenants");
@@ -23,23 +33,37 @@ export default function AgentsPage() {
   const [status, setStatus] = useState("");
   const [sort, setSort] = useState("name");
   const [page, setPage] = useState(1);
-  return <AppShell title="Agents" subtitle="Manage the hosting servers that run tenant operations."
+  return <AppShell title="Agents" subtitle="Manage hosting nodes, capacity, draining, and signing-key rotation."
     actions={<Button onClick={() => setOpen(true)}>Register agent</Button>}>
     <div className="admin-stack">
-      <AdminSection title="Registered agents" actions={<Button variant="secondary" loading={agents.refreshing} onClick={agents.refresh}>Refresh</Button>}>
+      <AdminSection title="Registered nodes" actions={<Button variant="secondary" loading={agents.refreshing} onClick={agents.refresh}>Refresh</Button>}>
         <Resource resource={agents}>{({ agents: items }) => {
           const rows = items ?? [];
           const visible = paginate(filterInventory(rows, { status, sort, dateField: "last_seen_at" }), page, 10);
           return <>
             <div className="admin-filters">
-              <FilterSelect label="Status" empty="All statuses" value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={[...new Set(rows.map((agent) => agent.status))]} />
+              <FilterSelect label="Status" empty="All statuses" value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={[...new Set(rows.map((agent) => agent.state || agent.status))]} />
               <FilterSelect label="Sort by" value={sort} onChange={(value) => { setSort(value); setPage(1); }} options={[["name", "Name"], ["seen", "Last seen"]]} />
             </div>
-            <Table columns={["Name", "URL", "Status", "Health", "Last seen", "Actions"]} empty={rows.length ? "No matching agents" : "No agents registered. Tenants use the default agent."}
+            <Table columns={["Node", "State", "Health", "Capacity", "Trust", "Actions"]} empty={rows.length ? "No matching agents" : "No agents registered. Tenants use the default local agent."}
               rows={visible.rows.map((agent) => [
-                agent.id, agent.name, <div className="admin-stack"><code>{agent.url}</code><CopyButton value={agent.url} label="Copy agent URL" /></div>,
-                <StatusPill status={agent.status} />, agentHealth(agent) === "unknown" ? <StatusPill status="unknown" /> : <HealthPill value={agentHealth(agent)} />, agent.last_seen_at ? <RelativeTime value={agent.last_seen_at} /> : "Never",
-                <RemoveAgent agent={agent} refresh={agentsRefresh} />,
+                agent.id,
+                <div className="admin-stack"><strong>{agent.name}</strong><code>{agent.url}</code><CopyButton value={agent.url} label="Copy agent URL" />
+                  <span>{agent.region || "default"} · {agent.arch || "arch unknown"} · {agent.host_mode || "mode unknown"}</span>
+                  <span>{[agent.public_ipv4, agent.public_ipv6].filter(Boolean).join(" · ") || "No public IPs recorded"}</span>
+                  <span>{agent.agent_build || "build unknown"} · protocol {agent.protocol_version || "1"}</span></div>,
+                <StatusPill status={agent.state || agent.status} />,
+                agentHealth(agent) === "unknown" ? <StatusPill status="unknown" /> : <HealthPill value={agentHealth(agent)} />,
+                <div className="admin-stack">
+                  {usageBar(agent.reserved_cpu_millicores, agent.capacity_cpu_millicores)}
+                  {usageBar(agent.reserved_ram_mb, agent.capacity_ram_mb)}
+                  {usageBar(agent.reserved_disk_mb, agent.capacity_disk_mb)}
+                  {usageBar(agent.reserved_tenants, agent.capacity_max_tenants)}
+                </div>,
+                <div className="admin-stack"><span>Key {agent.signing_key_id || "default"}</span>
+                  {agent.key_rotation_pending ? <StatusPill status="rotation pending" /> : <span>No staged key</span>}
+                  {agent.last_seen_at ? <RelativeTime value={agent.last_seen_at} /> : "Never seen"}</div>,
+                <NodeActions agent={agent} refresh={agentsRefresh} />,
               ])} />
             <Pagination {...visible} onPage={setPage} />
           </>;
@@ -109,7 +133,7 @@ function Assignment({ tenants, agents, refresh }) {
         setAgent(String(row?.AgentID ?? row?.agent_id ?? ""));
       }} />
       <Field label="Hosting agent"><Select value={agent} onChange={(event) => setAgent(event.target.value)}>
-        <option value="">Default agent</option>{agents.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+        <option value="">Default agent</option>{agents.filter((item) => (item.state || "enabled") === "enabled").map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
       </Select></Field>
     </div>
     {mutation.error && <Alert tone="danger">{mutation.error.message}</Alert>}
@@ -117,13 +141,47 @@ function Assignment({ tenants, agents, refresh }) {
   </form>;
 }
 
-function RemoveAgent({ agent, refresh }) {
-  const mutation = useMutation(`${path}/${agent.id}`, { method: "DELETE" });
+function NodeActions({ agent, refresh }) {
+  const stateMutation = useMutation(`${path}/${agent.id}/state`);
+  const rotate = useMutation(`${path}/${agent.id}/rotate-key`);
+  const remove = useMutation(`${path}/${agent.id}`, { method: "DELETE" });
   const operation = useOperation();
   const confirm = useConfirm();
-  return <Button size="sm" variant="danger" loading={operation.busy} onClick={async () => {
-    if (!(await confirm({ title: `Remove ${agent.name}?`, confirmLabel: "Remove agent", danger: true,
-      body: "HostKit will remove this agent from the registry. Check tenant assignments before you continue so operations can reach their services." }))) return;
-    operation.run(async () => { await mutation.mutate(); refresh(); return "Agent removed."; });
-  }}>Remove</Button>;
+  const [stageOpen, setStageOpen] = useState(false);
+  const [token, setToken] = useState("");
+  const [keyID, setKeyID] = useState("");
+  async function setState(state) {
+    operation.run(async () => { await stateMutation.mutate({ state }); refresh(); return `Node marked ${state}.`; });
+  }
+  return <div className="admin-stack">
+    <div className="ui-actions">
+      <Button size="sm" variant="secondary" onClick={() => setState("enabled")}>Enable</Button>
+      <Button size="sm" variant="secondary" onClick={() => setState("draining")}>Drain</Button>
+      <Button size="sm" variant="secondary" onClick={() => setState("quarantined")}>Quarantine</Button>
+    </div>
+    <div className="ui-actions">
+      <Button size="sm" variant="secondary" onClick={() => setStageOpen(true)}>Stage key</Button>
+      <Button size="sm" variant="secondary" onClick={() => operation.run(async () => { await rotate.mutate({ action: "promote" }); refresh(); return "Staged key promoted."; })}>Promote</Button>
+      <Button size="sm" variant="secondary" onClick={() => operation.run(async () => { await rotate.mutate({ action: "retire" }); refresh(); return "Previous key retired."; })}>Retire</Button>
+    </div>
+    <Button size="sm" variant="danger" loading={remove.loading} onClick={async () => {
+      if (!(await confirm({ title: `Remove ${agent.name}?`, confirmLabel: "Remove agent", danger: true,
+        body: "HostKit will remove this agent from the registry. Check tenant assignments before you continue so operations can reach their services." }))) return;
+      operation.run(async () => { await remove.mutate(); refresh(); return "Agent removed."; });
+    }}>Remove</Button>
+    {stageOpen && <Dialog open className="admin-dialog" title={`Stage a key for ${agent.name}`} onClose={() => setStageOpen(false)}>
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        operation.run(async () => {
+          await rotate.mutate({ action: "stage", token, key_id: keyID });
+          setToken(""); setKeyID(""); setStageOpen(false); refresh();
+          return "Key staged. The current key remains valid until you promote.";
+        });
+      }}>
+        <Field label="New key ID" required><Input value={keyID} onChange={(event) => setKeyID(event.target.value)} /></Field>
+        <Field label="New agent token" required><PasswordInput autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} /></Field>
+        <div className="ui-actions"><Button variant="secondary" onClick={() => setStageOpen(false)}>Cancel</Button><Button type="submit">Stage key</Button></div>
+      </form>
+    </Dialog>}
+  </div>;
 }

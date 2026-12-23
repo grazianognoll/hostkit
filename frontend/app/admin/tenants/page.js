@@ -62,6 +62,8 @@ function CreateTenant({ onClose, onCreated }) {
   const [password, setPassword] = useState(generatePassword);
   const [address, setAddress] = useState("");
   const [emailSetup, setEmailSetup] = useState(false);
+  const [nodeId, setNodeId] = useState("");
+  const nodes = useApi("/api/admin/agents");
   const [checked, setChecked] = useState(false);
   const errors = checked ? validateTenant(name, password) : {};
   async function submit(event) {
@@ -70,7 +72,7 @@ function CreateTenant({ onClose, onCreated }) {
     const problems = validateTenant(name, password);
     if (problems.name || (emailSetup ? !address : problems.password)) return;
     try {
-      const result = await mutation.mutate({ client_name: name, password: emailSetup ? "" : password, ...(address && { notification_email: address }) });
+      const result = await mutation.mutate({ client_name: name, password: emailSetup ? "" : password, ...(address && { notification_email: address }), ...(nodeId && { node_id: Number(nodeId) }) });
       onCreated(result.job_id);
       toast("Tenant setup queued.");
     } catch { /* The form displays the mutation error. */ }
@@ -89,6 +91,13 @@ function CreateTenant({ onClose, onCreated }) {
         <Input type="email" maxLength={254} value={address} onChange={(event) => setAddress(event.target.value)} />
       </Field>
       <p><label><input type="checkbox" checked={emailSetup} onChange={(event) => setEmailSetup(event.target.checked)} /> Email a password setup link</label></p>
+      <Field label="Hosting node" hint="Leave blank to place by remaining capacity, or use the local agent when no nodes are registered.">
+        <select value={nodeId} onChange={(event) => setNodeId(event.target.value)}>
+          <option value="">Automatic placement</option>
+          {(nodes.data?.agents ?? []).filter((agent) => (agent.state || "enabled") === "enabled").map((agent) =>
+            <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+        </select>
+      </Field>
       {!emailSetup && <Field label="Initial password" hint="Use at least 8 characters, or generate a password." error={errors.password} required>
         <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)} onGenerate={setPassword} copy strength autoComplete="new-password" />
       </Field>}
