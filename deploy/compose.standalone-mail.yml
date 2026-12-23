@@ -15,3 +15,5 @@ services:
   backend:
     environment:
       HOSTKIT_MAIL_BACKEND: docker-mailserver
+      HOSTKIT_WEBMAIL_HOST: "${HOSTKIT_WEBMAIL_HOST:-}"
+      HOSTKIT_WEBMAIL_SSO_SECRET: "${HOSTKIT_WEBMAIL_SSO_SECRET:-}"

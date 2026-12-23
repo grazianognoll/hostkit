@@ -32,6 +32,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/mailconfig"
 	"github.com/emanuele/hostkit/backend/internal/notify"
+	"github.com/emanuele/hostkit/backend/internal/oidc"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/go-webauthn/webauthn/protocol"
@@ -52,6 +53,8 @@ type Config struct {
 	PostgresCleanupMaxOpens int
 	PostgresCleanupPeriod   time.Duration
 	Stripe                  *billing.Stripe
+	PaymentGateway          *billing.Gateway
+	OIDC                    *oidc.Client
 	TrustedProxyCIDRs       string
 	BackupsEnabled          bool
 	BillingDeliveryEnabled  bool
@@ -250,6 +253,9 @@ func (s *Server) routes() *routeMux {
 	s.registerSetup(mux)
 	s.registerSignup(mux)
 	register("/api/auth/login", s.withAuthBrowserOrigin(http.HandlerFunc(s.handleLogin)), sessionOnly)
+	registerFunc("GET /api/auth/oidc/status", s.handleOIDCStatus, sessionOnly)
+	registerFunc("GET /api/auth/oidc/start", s.handleOIDCStart, sessionOnly)
+	registerFunc("GET /api/auth/oidc/callback", s.handleOIDCCallback, sessionOnly)
 	register("/api/auth/login/passkey/finish", s.withAuthBrowserOrigin(http.HandlerFunc(s.handlePasskeyLoginFinish)), sessionOnly)
 	register("/api/auth/logout", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleLogout)))), sessionOnly)
 	register("/api/me", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMe), repository.RoleAdmin, repository.RoleClient)), sessionOnly)
@@ -316,6 +322,7 @@ func (s *Server) routes() *routeMux {
 	register("OPTIONS /api/admin/tenants/{tenant}/billing/apply-coupon", applyCoupon, sessionOnly)
 
 	registerFunc("POST /api/billing/stripe/webhook", s.handleStripeWebhook, sessionOnly)
+	registerFunc("POST /api/billing/payment-gateway/webhook", s.handleGatewayWebhook, sessionOnly)
 	register("/api/admin/tenants/{tenant}", s.withBrowserOrigin(admin(s.handleTenantDetail), http.MethodGet), sessionOnly)
 	register("/api/admin/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet), sessionOnly)
 	register("/api/admin/tenants/{tenant}/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet, http.MethodPost), sessionOnly)
@@ -392,6 +399,8 @@ func (s *Server) routes() *routeMux {
 	registerFunc("/healthz/mail", s.handleMailHealth, sessionOnly)
 	register("/api/me/mailcow/domains", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeMailcowDomains), repository.RoleClient))), keyMethods(GET, apikeys.Read, POST, apikeys.MailWrite, PATCH, apikeys.MailWrite, DELETE, apikeys.MailWrite))
 	register("/api/me/mailcow/mailboxes", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeMailcowMailboxes), repository.RoleClient))), keyMethods(GET, apikeys.Read, POST, apikeys.MailWrite, PATCH, apikeys.MailWrite, DELETE, apikeys.MailWrite))
+	register("/api/me/mailcow/webmail", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeWebmailLaunch), repository.RoleClient))), keyMethods(POST, apikeys.MailWrite))
+	registerFunc("POST /api/internal/webmail/sso/redeem", s.handleWebmailSSORedeem, sessionOnly)
 	register("/api/tenants/", s.withAuth(http.HandlerFunc(s.handleTenantProfile)), sessionOnly)
 	register("/api/auth/mfa/totp/enroll", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleTOTPEnroll)))), sessionOnly)
 	register("/api/auth/mfa/totp/verify", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleTOTPVerify)))), sessionOnly)

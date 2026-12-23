@@ -65,6 +65,7 @@ var commands = []command{
 	{"mail domains", "GET", "/mail-domains", "", "limit cursor", false},
 	{"mail domain", "POST", "/mail-domains", "domain_name", "wait", false},
 	{"mail mailbox", "POST", "/mailboxes", "mailcow_domain_id local_part", "wait", false},
+	{"mail webmail", "POST", "/mailboxes/{1}/webmail", "", "", false},
 	{"mail alias", "POST", "/mail/aliases", "source destination", "wait", false},
 	{"domains add", "POST", "/sites/{1}/domains", "hostname", "", false},
 	{"domains verify", "POST", "/domains/{1}/check", "", "wait", false},

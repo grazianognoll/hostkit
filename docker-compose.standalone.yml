@@ -89,6 +89,9 @@ services:
       HOSTKIT_FIRST_RUN: "${HOSTKIT_FIRST_RUN:-0}"
       HOSTKIT_SETUP_TOKEN: "${HOSTKIT_SETUP_TOKEN:-}"
       HOSTKIT_RUNTIME_ENV: /var/lib/hostkit-runtime/runtime.env
+      HOSTKIT_WEBMAIL_HOST: "${HOSTKIT_WEBMAIL_HOST:-}"
+      HOSTKIT_WEBMAIL_SSO_SECRET: "${HOSTKIT_WEBMAIL_SSO_SECRET:-}"
+      HOSTKIT_PANEL_HOST: "${HOSTKIT_PANEL_HOST:-}"
     networks: [default, agent-control]
     volumes: !override
       - deploy-spool:/var/lib/hostkit/deploy-spool

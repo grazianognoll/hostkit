@@ -72,12 +72,12 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 	paid := plan.PriceCents > 0 || plan.StripePriceID != ""
 	requireStripe := panelsettings.NormalizeBool(s.setting(panelsettings.SignupRequireStripe)) == "1"
 	allowFree := panelsettings.NormalizeBool(firstNonEmpty(s.setting(panelsettings.SignupAllowFree), "1")) == "1"
-	if paid && s.stripe() == nil {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "paid plans require Stripe checkout"})
+	if paid && !s.hostedBillingEnabled() {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "paid plans require hosted checkout"})
 		return
 	}
-	if paid && requireStripe && s.stripe() == nil {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "Stripe checkout is required"})
+	if paid && requireStripe && !s.hostedBillingEnabled() {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "hosted checkout is required"})
 		return
 	}
 	if !paid && !allowFree {
@@ -128,8 +128,14 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.audit(r.Context(), &user, "signup.create", "tenant:"+strconv.FormatInt(tenant.ID, 10), "success", `{"plan_id":`+strconv.FormatInt(plan.ID, 10)+`}`)
 	checkout := ""
-	if paid && s.stripe() != nil {
-		url, checkoutErr := s.startStripeCheckout(r.Context(), user, tenant.ID, plan.ID)
+	if paid && s.hostedBillingEnabled() {
+		var checkoutErr error
+		var url string
+		if s.cfg.PaymentGateway != nil {
+			url, checkoutErr = s.startGatewayCheckout(r.Context(), user, tenant.ID, plan.ID)
+		} else {
+			url, checkoutErr = s.startStripeCheckout(r.Context(), user, tenant.ID, plan.ID)
+		}
 		if checkoutErr != nil {
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "account created but checkout could not start"})
 			return

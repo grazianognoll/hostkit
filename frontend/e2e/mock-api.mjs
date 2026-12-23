@@ -90,6 +90,7 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
     }
 
     const publicMutation = ["POST /api/auth/forgot-password", "POST /api/auth/reset-password", "POST /api/setup/unlock", "POST /api/signup"].includes(key);
+    const publicRead = ["GET /api/auth/oidc/status", "GET /api/setup/status", "GET /api/signup/status"].includes(key);
     const loginFinish = key === "POST /api/auth/login/passkey/finish";
     const identityRequest = key === "GET /api/me" || key === "GET /api/me/profile";
     const dynamicRead = [
@@ -102,18 +103,19 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
     const envMutation = method !== "GET" && /^\/api\/me\/sites\/1\/env(?:\/[A-Z0-9_]+)?$/.test(url.pathname);
     const tenantDeletionRequest = url.pathname === "/api/admin/tenants/1/deletion";
     const fileOperation = key === "POST /api/me/sites/1/files";
+    const webmailLaunch = key === "POST /api/me/mailcow/webmail";
     const cronItem = url.pathname.match(/^\/api\/me\/cron\/(\d+)(\/run)?$/);
     const mutation = mutations[key] ?? mutations[template];
-    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || cronItem || mutation || fileOperation || envMutation || phpMutation || wordpressRequest || loginFinish || keyRequest || tenantDeletionRequest)) {
+    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || cronItem || mutation || fileOperation || envMutation || phpMutation || wordpressRequest || loginFinish || keyRequest || tenantDeletionRequest || publicRead || webmailLaunch)) {
       unmocked.push(`${key}${url.search}`);
       return send(404, { error: "Unmocked API call" });
     }
+    if (key === "GET /api/auth/oidc/status") return send(200, { enabled: false, start_url: "/api/auth/oidc/start", provider: "oidc" });
 
     if (loginFinish) {
       role = "admin";
       return send(200, { user: accounts.admin.identity, csrf_token: csrf });
     }
-    const publicRead = ["GET /api/setup/status", "GET /api/signup/status"].includes(key);
     if (!role && !publicMutation && !publicRead) return send(401, { error: "Unauthorized" });
     if (url.pathname.startsWith("/api/admin/") && role !== "admin" && key !== "POST /api/admin/impersonation/stop") {
       violations.push(`Unexpected admin API call as ${role}: ${key}`);
@@ -141,6 +143,16 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
     if (method === "POST" && /^\/api\/admin\/(?:billing\/(?:coupons|promotion-codes)|tenants\/\d+\/billing\/apply-coupon)/.test(url.pathname)) {
       call.body = request.postDataJSON();
       if (!request.headers()["idempotency-key"]) violations.push(`Missing Stripe mutation idempotency key: ${key}`);
+    }
+    if (webmailLaunch) {
+      const input = request.postDataJSON();
+      call.body = input;
+      if (input?.mailbox_id !== 1) return send(404, { error: "mailbox not found" });
+      return send(200, {
+        sso: false, method: "GET", action: "https://webmail.example.test/?_user=hello%40fixture.example.test",
+        mailbox: "hello@fixture.example.test",
+        hint: "Roundcube SSO is not configured. Sign in with this mailbox address and its password.",
+      });
     }
     if (fileOperation) {
       const input = request.postDataJSON();
@@ -231,7 +243,7 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
         return send(200, wordpress);
       }
       if (key === "GET /api/me/sites/1/wordpress-versions") {
-        return send(200, { installed_version: "7.1.6", available_version: "7.2", plugin_updates: 2, theme_updates: 0 });
+        return send(200, { installed_version: "7.1.6", available_version: "7.2", latest_version: "7.2", plugin_updates: 2, theme_updates: 0 });
       }
       if (key === "POST /api/me/sites/1/wordpress-password") {
         if (wordpress?.status !== "installed" || wordpressPasswordClaimed) {

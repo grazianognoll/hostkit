@@ -4,7 +4,7 @@ HostKit is a multi-tenant hosting panel with a Go API, a Next.js frontend, and a
 
 ## Features
 
-- Tenant provisioning, service suspension, scoped admin and client tools, and default-required admin MFA.
+- Tenant provisioning, service suspension, scoped admin and client tools, and default-required admin MFA. Optional OIDC SSO can be enabled without disabling local password and MFA login. [OIDC SSO](docs/OIDC.md)
 - Administrator customer deletion supports a preview, typed confirmation, and resumable cleanup of tenant resources. Operators can keep backups for their retention window or purge the configured repositories. Finalization clears the local Stripe invoice cache. Historical invoices remain available in Stripe. [Customer deletion](docs/TENANT-DELETION.md)
 - Customer email for account setup, password recovery, Stripe billing, service status, quota and TLS expiry. [Notification setup](docs/NOTIFICATIONS.md)
 - Versioned customer API with OpenAPI discovery, replay-safe mutations, quota previews and bounded job waits. [Customer API v1](docs/API-V1.md)
@@ -19,12 +19,12 @@ HostKit is a multi-tenant hosting panel with a Go API, a Next.js frontend, and a
 - Site environment secrets and restart in the panel and API, plus verified-zone record editing through the API. [Customer DNS records](docs/DNS-API.md)
 - Credential revocation on password reset, recent sign-in for factor changes, and guarded tenant job webhooks. [Security upgrade](docs/RUNBOOK.md#credential-and-webhook-security-upgrade)
 - Managed MySQL and PostgreSQL databases, users, grants, usage, size limit enforcement, and agent-mediated PostgreSQL quota cleanup. [Databases](docs/DATABASES.md)
-- Mailcow or Docker Mailserver domains, mailboxes, aliases, quotas and DNS publishing with Cloudflare or a manual DNS workflow. Optional Roundcube webmail for Docker Mailserver and a link to Mailcow SOGo. [Mail](docs/EMAIL.md)
+- Mailcow or Docker Mailserver domains, mailboxes, aliases, quotas and DNS publishing with Cloudflare or a manual DNS workflow. Optional Roundcube webmail with one-click SSO for Docker Mailserver, and a Mailcow SOGo login fallback. [Mail](docs/EMAIL.md)
 - Admin cPanel backup upload, SSH or WHM API pull, resumable draft website import, optional MySQL, mail, and TLS restore, and opt-in Cloudflare DNS cutover. [cPanel migration](docs/MIGRATION-CPANEL.md)
 - Tenant restic snapshots and restores for managed webroots, database dumps and Maildir. [Backup and key escrow](docs/BACKUP.md)
 - Numbered site releases from archives or Git, deploy credentials, push webhooks and rollback. Git fetches require an opted-in systemd agent. [Site deployments](docs/DEPLOYS.md)
 - Admin health, jobs, audit, tenant drift with opt-in recreation of missing resources, a plan catalog and tenant overrides, daily usage summaries, and a retryable billing webhook outbox. [Operations](docs/OPERATIONS.md)
-- Optional Stripe Checkout and Customer Portal, subscription-based plan assignment, and billing-specific suspension and recovery. [Stripe billing](docs/BILLING.md)
+- Optional Stripe Checkout and Customer Portal, subscription-based plan assignment, and billing-specific suspension and recovery. An optional payment-gateway adapter can replace Stripe while standalone installs keep native billing defaults. [Billing](docs/BILLING.md)
 
 See [feature status](FEATURES_MISSING.md) for operator prerequisites and remaining work.
 

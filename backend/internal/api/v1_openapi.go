@@ -365,7 +365,7 @@ var v1ResourceFields = map[string]string{
 	"release":                  "number:integer source:string git_url:string git_ref:string git_commit:string trigger_kind:string artifact_sha256:string status:string created_at:timestamp activated_at:timestamp size_bytes:integer pruned:boolean",
 	"cron_job":                 "tenant_id:id site_id:nullable_id schedule:string command:string timezone:string timeout_seconds:integer enabled:boolean next_at:timestamp requested_at:timestamp last_run_at:timestamp last_status:string last_exit_code:nullable_integer last_output:string created_at:timestamp updated_at:timestamp",
 	"wordpress":                "site_id:id job_id:id update_job_id:id update_phase:integer update_status:string update_reason:string database_id:id database_user_id:id version:string admin_user:string hostname:string staging:boolean status:string phase:integer job_status:string error:string created_at:timestamp updated_at:timestamp",
-	"wordpress_versions":       "installed_version:string available_version:string check_failed:boolean plugin_updates:integer theme_updates:integer extension_check_failed:boolean",
+	"wordpress_versions":       "installed_version:string available_version:string latest_version:string check_failed:boolean plugin_updates:integer theme_updates:integer extension_check_failed:boolean",
 	"wordpress_password":       "password:string",
 	"site_php":                 "runtime_version:string settings:php_settings",
 	"site_logs":                "text:string",
@@ -383,6 +383,7 @@ var v1ResourceFields = map[string]string{
 	"mail_domain":              "domain_name:string mailcow_active:boolean max_mailboxes:integer quota_mb:integer webmail_url:uri",
 	"mailbox":                  "mailcow_domain_id:id local_part:string display_name:string quota_mb:integer active:boolean",
 	"mailbox_usage":            "bytes:integer",
+	"webmail_launch":           "sso:boolean method:string action:uri token:string expires_at:timestamp mailbox:string hint:string",
 	"forwarding_rule":          "source:string destination:string enabled:boolean",
 	"job":                      "created_at:timestamp updated_at:timestamp started_at:timestamp finished_at:timestamp",
 	"backup_run":               "type:string status:string created_at:timestamp started_at:timestamp finished_at:timestamp",
@@ -501,7 +502,7 @@ Paths below are relative to /api/v1.
 - Site operations: POST /sites/{id}/restart to restart existing containers. GET /sites/{id}/logs with tail, since, until, stream and grep. Read or update PHP settings and version at /sites/{id}/php. Manage variables using /sites/{id}/env. Secret values are write-only.
 - Cron: GET /cron with read. With sites:write, POST /cron with schedule and command, POST /cron/{id}/run for an enabled job, and GET /cron/{id} to poll its latest result. MCP run and delete require confirmation.
 - DNS: Use /dns/zones/{domain}/records for a verified zone. Apply instructions at the provider for manual zones.
-- Mailbox: Provision a verified hostname via POST /mail-domains and check DNS via POST /mail-domains/{id}/dns. POST /mailboxes with mailcow_domain_id, local_part and password. Use /mail/aliases for forwarding and POST /mailboxes/{id}/reset-password to rotate a mailbox password.
+- Mailbox: Provision a verified hostname via POST /mail-domains and check DNS via POST /mail-domains/{id}/dns. POST /mailboxes with mailcow_domain_id, local_part and password. Use /mail/aliases for forwarding and POST /mailboxes/{id}/reset-password to rotate a mailbox password. POST /mailboxes/{id}/webmail to open webmail. Roundcube returns a one-time token; Mailcow returns the SOGo login URL.
 - Backups: POST /backups/runs and wait. GET /backups/assets and /backups/snapshots?target=local. POST /backups/restores with kind, resource_id, target, snapshot, explicit mode and confirm=true. Check the job before retrying.
 `)
 }

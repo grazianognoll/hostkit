@@ -17,6 +17,7 @@ func NewStore(db *sql.DB) *Store {
 }
 
 func (s *Store) Users() repository.UserRepository               { return &userRepo{db: s.db} }
+func (s *Store) OIDC() repository.OIDCRepository                { return repository.SQLOIDC{DB: s.db} }
 func (s *Store) Tenants() repository.TenantRepository           { return &tenantRepo{db: s.db} }
 func (s *Store) Sessions() repository.SessionRepository         { return repository.SQLSessions{DB: s.db} }
 func (s *Store) AuthFactors() repository.AuthFactorRepository   { return &authFactorRepo{db: s.db} }
@@ -39,6 +40,9 @@ func (s *Store) MailcowDomains() repository.MailcowDomainRepository {
 }
 func (s *Store) MailcowMailboxes() repository.MailcowMailboxRepository {
 	return &mailcowMailboxRepo{db: s.db}
+}
+func (s *Store) WebmailSSO() repository.WebmailSSORepository {
+	return repository.SQLWebmailSSO{DB: s.db}
 }
 func (s *Store) PasswordResetTokens() repository.PasswordResetTokenRepository {
 	return repository.SQLResetTokens{DB: s.db}

@@ -216,6 +216,9 @@ func (e *Executor) inventoryContainers(ctx context.Context, tenant string, stric
 }
 
 func (e *Executor) inventoryQuota(ctx context.Context, tenant, uid string) (inventorySection, error) {
+	if containerMode() {
+		return e.inventoryLoopQuota(ctx, tenant)
+	}
 	backend, err := configuredQuota()
 	if err != nil {
 		return nil, err
@@ -269,6 +272,29 @@ func (e *Executor) inventoryQuota(ctx context.Context, tenant, uid string) (inve
 		}
 	}
 	return data, nil
+}
+
+func (e *Executor) inventoryLoopQuota(ctx context.Context, tenant string) (inventorySection, error) {
+	if e.loops == nil || e.loops.status != "ok" {
+		return nil, nil
+	}
+	image := filepath.Join(e.loops.root, tenant+".img")
+	if _, err := loopImageInfo(image); os.IsNotExist(err) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	home := filepath.Join(e.clientsRoot, tenant)
+	dev, err := e.loops.mounted(ctx, e.host, home, image)
+	if err != nil || dev == "" {
+		return nil, fmt.Errorf("tenant loop mount unavailable")
+	}
+	fsBytes, err := e.loops.filesystemBytes(ctx, e.host, dev)
+	if err != nil {
+		return nil, err
+	}
+	kib := strconv.FormatInt(fsBytes/1024, 10)
+	return inventorySection{"user_kib": kib, "project_kib": kib}, nil
 }
 
 func parseQuotaHardLimit(raw []byte, mount string) (string, error) {

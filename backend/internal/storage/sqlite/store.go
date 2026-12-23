@@ -19,6 +19,10 @@ func (s *Store) Users() repository.UserRepository {
 	return &userRepository{db: s.db}
 }
 
+func (s *Store) OIDC() repository.OIDCRepository {
+	return repository.SQLOIDC{DB: s.db}
+}
+
 func (s *Store) Tenants() repository.TenantRepository {
 	return &tenantRepository{db: s.db}
 }
@@ -105,6 +109,10 @@ func (s *Store) MailcowDomains() repository.MailcowDomainRepository {
 
 func (s *Store) MailcowMailboxes() repository.MailcowMailboxRepository {
 	return &mailcowMailboxRepository{db: s.db}
+}
+
+func (s *Store) WebmailSSO() repository.WebmailSSORepository {
+	return repository.SQLWebmailSSO{DB: s.db}
 }
 
 type userRepository struct{ db *sql.DB }

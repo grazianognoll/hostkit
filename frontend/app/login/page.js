@@ -9,7 +9,7 @@ import { Alert } from "../../components/ui/feedback";
 import { Field } from "../../components/ui/field";
 import { Input } from "../../components/ui/input";
 import { PasswordInput } from "../../components/ui/password-input";
-import { api, storeCsrf } from "../../lib/api";
+import { api, apiURL, storeCsrf } from "../../lib/api";
 import { loginDestination, safeRedirect } from "../../lib/safe-redirect.mjs";
 import { publicKeyForGet, serializeAssertionCredential } from "../../lib/webauthn";
 
@@ -24,6 +24,7 @@ export default function LoginPage() {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [sso, setSso] = useState(null);
   const codeRef = useRef(null);
   const [signupEnabled, setSignupEnabled] = useState(false);
   useEffect(() => { if (challenge) codeRef.current?.focus(); }, [challenge, method]);
@@ -32,7 +33,25 @@ export default function LoginPage() {
       if (payload.required) window.location.replace("/setup");
       setSignupEnabled(payload.signup_enabled === true);
     }).catch(() => {});
-  }, []);
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("sso_error")) setError("SSO sign-in failed. Try again or use your local account.");
+    if (params.get("sso_enroll") && params.get("csrf")) {
+      sessionStorage.setItem("hostkit_enrollment_csrf", params.get("csrf"));
+      const next = safeRedirect(params.get("next"));
+      if (next) sessionStorage.setItem("hostkit_enrollment_next", next);
+      storeCsrf(params.get("csrf"));
+      router.replace("/mfa/totp");
+      return;
+    }
+    if (params.get("sso") && params.get("csrf")) {
+      storeCsrf(params.get("csrf"));
+      api("/api/me", { redirectOnUnauthorized: false }).then((user) => {
+        window.location.replace(loginDestination(params.get("next"), user.role));
+      }).catch((failure) => setError(failure.message));
+      return;
+    }
+    api("/api/auth/oidc/status", { redirectOnUnauthorized: false }).then(setSso).catch(() => setSso({ enabled: false }));
+  }, [router]);
 
   function complete(payload) {
     const next = new URLSearchParams(window.location.search).get("next");
@@ -102,6 +121,10 @@ export default function LoginPage() {
       </>}
       <Button loading={loading} type="submit">{loading ? "Signing in…" : challenge === "passkey" && !code ? "Retry passkey" : "Sign in"}</Button>
     </form>
+    {sso?.enabled && <p className="auth-footer"><Button variant="ghost" onClick={() => {
+      const next = safeRedirect(new URLSearchParams(window.location.search).get("next"));
+      window.location.assign(apiURL("/api/auth/oidc/start") + (next ? "?next=" + encodeURIComponent(next) : ""));
+    }}>Sign in with SSO</Button></p>}
     <p className="auth-footer"><Link href="/auth/forgot-password">Forgot password?</Link>{signupEnabled && <> · <Link href="/signup">Create an account</Link></>}</p>
   </AuthLayout>;
 }

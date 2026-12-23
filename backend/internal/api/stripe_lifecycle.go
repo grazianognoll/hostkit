@@ -180,7 +180,7 @@ func (s *Server) RunStripeBilling(ctx context.Context) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
-		if s.stripe() != nil {
+		if s.hostedBillingEnabled() {
 			if err := s.reconcileStripeBilling(ctx, time.Now()); err != nil && ctx.Err() == nil {
 				slog.Error("Stripe service reconciliation failed", "error", err)
 			}

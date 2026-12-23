@@ -16,6 +16,7 @@
 - [x] WordPress staging clone, scoped push with automatic rollback, and confirmed deletion.
 - [x] Managed MySQL and PostgreSQL, quota enforcement, and opt-in remote MySQL.
 - [x] Optional Roundcube for Docker Mailserver, Mailcow SOGo links, and webmail diagnostics.
+- [x] One-click Roundcube SSO from the panel, with a documented Mailcow SOGo login fallback.
 - [x] Mailcow and Docker Mailserver lifecycle, managed aliases and manual or Cloudflare DNS.
 - [x] Control-plane follow-ups for tenant webhooks, credential revocation, impersonation, MFA rate limits, DNS ownership expiry and Mailcow deletion.
 - [x] Tenant restic backup, asset-level restore, history and retention, database staging and resumable mailbox import.
@@ -23,6 +24,7 @@
 - [x] Tenant and site cron jobs, isolated PHP and Node execution, latest run output, automation surfaces and opt-in disabled cPanel restore. [Cron jobs](docs/CRON.md)
 - [x] Leased jobs, audit, tenant drift, Prometheus metrics, readiness and alerts.
 - [x] Plans, tenant overrides, usage summaries and signed billing webhook outbox.
+- [x] Optional OIDC SSO bridge and optional payment-gateway billing adapter, with standalone local auth and native Stripe remaining the defaults. [OIDC](docs/OIDC.md) · [Billing](docs/BILLING.md)
 - [x] Admin plans, tenant details, billing usage and delivery retry.
 - [x] Install and upgrade guides, production overlay, secret generator and doctor.
 - [x] One-line installer, first-run setup wizard, and optional customer self-signup.

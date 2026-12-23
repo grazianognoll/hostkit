@@ -13,7 +13,7 @@
 - Per-site PHP versions and allow-listed settings and modules, with a leased apply job. The viewer splits web access, web errors and PHP-FPM errors and supports time and literal text filters and text download. [Website operations](docs/WEBSITES.md#php-settings)
 - Per-site environment variables with write-only secrets, queued runtime changes and restart, bounded site logs, and verified-zone DNS records through the customer API. [Site operations](docs/WEBSITES.md#environment-and-logs) · [Customer DNS records](docs/DNS-API.md)
 - Private customer MySQL and PostgreSQL with agent-confirmed lifecycle, scoped users and grants, usage collection and size-limit enforcement. MySQL remote allowlists require a separate TLS-enabled deployment.
-- Optional Roundcube webmail for Docker Mailserver and Mailcow SOGo links. Customer vanity webmail hostnames remain future work.
+- Optional Roundcube webmail for Docker Mailserver with one-click SSO, and Mailcow SOGo login links. Customer vanity webmail hostnames remain future work.
 - Mailcow and Docker Mailserver ownership-checked domain deletion and mailbox lifecycle, alias sync, quotas and health, manual DNS instructions and Cloudflare mail DNS publishing and verification.
 - Admin cPanel backup upload, SSH or WHM API pull, saved dry-run plans, resumable restores, and confirmed Cloudflare DNS cutover with managed-record rollback. [cPanel migration](docs/MIGRATION-CPANEL.md)
 - Restic backup runs, retention, history and restore for managed webroots, customer database dumps and Maildir. Web replacement automatically recreates and verifies active site containers and rolls back on failure. Database imports stage into a fresh managed database. Mail import records per-mailbox completion and reports partial results.
