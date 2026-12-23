@@ -25,6 +25,7 @@
 - [x] Leased jobs, audit, tenant drift, Prometheus metrics, readiness and alerts.
 - [x] Plans, tenant overrides, usage summaries and signed billing webhook outbox.
 - [x] Optional OIDC SSO bridge and optional payment-gateway billing adapter, with standalone local auth and native Stripe remaining the defaults. [OIDC](docs/OIDC.md) · [Billing](docs/BILLING.md)
+- [x] Security hardening for OIDC account linking and MFA, paid signup payment gating, installer token handling, payment-gateway webhook verification, and related session/setup checks.
 - [x] Admin plans, tenant details, billing usage and delivery retry.
 - [x] Install and upgrade guides, production overlay, secret generator and doctor.
 - [x] One-line installer, first-run setup wizard, and optional customer self-signup.

@@ -73,6 +73,11 @@ func (s *Server) applyStripeSubscription(ctx context.Context, state repository.S
 			return err
 		}
 	}
+	if state.Status == "active" || state.Status == "trialing" {
+		if err := s.activatePaidTenant(ctx, state.TenantID); err != nil {
+			return err
+		}
+	}
 	return s.reconcileStripeTenant(ctx, state, now)
 }
 

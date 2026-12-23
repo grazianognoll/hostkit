@@ -152,20 +152,19 @@ func VerifyGatewaySignature(body []byte, signature, timestamp, secret string, no
 	if err != nil {
 		return errors.New("invalid payment gateway signature")
 	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	if timestamp != "" {
-		unix, err := strconv.ParseInt(timestamp, 10, 64)
-		if err != nil {
-			return errors.New("invalid payment gateway timestamp")
-		}
-		ts := time.Unix(unix, 0)
-		if ts.Before(now.Add(-5*time.Minute)) || ts.After(now.Add(5*time.Minute)) {
-			return errors.New("payment gateway timestamp outside tolerance")
-		}
-		_, _ = mac.Write([]byte(timestamp + "." + string(body)))
-	} else {
-		_, _ = mac.Write(body)
+	if strings.TrimSpace(timestamp) == "" {
+		return errors.New("payment gateway timestamp is required")
 	}
+	unix, err := strconv.ParseInt(timestamp, 10, 64)
+	if err != nil {
+		return errors.New("invalid payment gateway timestamp")
+	}
+	ts := time.Unix(unix, 0)
+	if ts.Before(now.Add(-5*time.Minute)) || ts.After(now.Add(5*time.Minute)) {
+		return errors.New("payment gateway timestamp outside tolerance")
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(timestamp + "." + string(body)))
 	if subtle.ConstantTimeCompare(got, mac.Sum(nil)) != 1 {
 		return errors.New("payment gateway signature mismatch")
 	}

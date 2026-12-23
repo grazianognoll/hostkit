@@ -4,9 +4,10 @@ set -euo pipefail
 
 INSTALL_DIR=${HOSTKIT_INSTALL_DIR:-/opt/hostkit}
 REPO_URL=${HOSTKIT_REPO_URL:-https://github.com/grazianognoll/hostkit.git}
-REPO_REF=${HOSTKIT_REPO_REF:-main}
+REPO_REF=${HOSTKIT_REF:-${HOSTKIT_REPO_REF:-main}}
 DOMAIN=${HOSTKIT_DOMAIN:-}
 EMAIL=${HOSTKIT_ACME_EMAIL:-${HOSTKIT_EMAIL:-}}
+DOCKER_GPG_FINGERPRINT=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 PROFILE=${HOSTKIT_PROFILE:-}
 NONINTERACTIVE=${HOSTKIT_NONINTERACTIVE:-0}
 DRY_RUN=0
@@ -15,7 +16,7 @@ SKIP_DOCKER=0
 usage() {
   cat <<'EOF'
 Usage: install.sh [--domain NAME] [--email ADDR] [--profile pi|default] [--dir PATH]
-                  [--yes] [--dry-run] [--skip-docker]
+                  [--ref REF] [--yes] [--dry-run] [--skip-docker]
 
 Install HostKit on a fresh Ubuntu or Debian server. Re-running is safe: existing
 secrets and data are preserved.
@@ -32,6 +33,7 @@ while [ $# -gt 0 ]; do
     --email) EMAIL=$2; shift 2 ;;
     --profile) PROFILE=$2; shift 2 ;;
     --dir) INSTALL_DIR=$2; shift 2 ;;
+    --ref) REPO_REF=$2; shift 2 ;;
     --yes) NONINTERACTIVE=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --skip-docker) SKIP_DOCKER=1; shift ;;
@@ -109,13 +111,53 @@ env_get() {
   sed -n "s/^${key}=//p" "$INSTALL_DIR/.env" | tail -n 1
 }
 
-env_set() {
-  local key=$1 value=$2 file="$INSTALL_DIR/.env"
-  if grep -q "^${key}=" "$file"; then
-    sed -i "s|^${key}=.*|${key}=${value}|" "$file"
-  else
-    printf '%s=%s\n' "$key" "$value" >>"$file"
+valid_hostname_or_ip() {
+  local value=$1
+  [ -n "$value" ] || return 1
+  case "$value" in
+    *[!A-Za-z0-9.:-]*) return 1 ;;
+  esac
+  if printf '%s' "$value" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
+    return 0
   fi
+  if printf '%s' "$value" | grep -Eq '^[0-9A-Fa-f:]+$' && printf '%s' "$value" | grep -q ':'; then
+    return 0
+  fi
+  printf '%s' "$value" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$'
+}
+
+valid_email() {
+  local value=$1
+  [ -n "$value" ] || return 1
+  case "$value" in
+    *$'\n'*|*$'\r'*|*'|'*|*'&'*|*'<'*|*'>'*|*' '*|*$'\t'*) return 1 ;;
+  esac
+  printf '%s' "$value" | grep -Eq '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+}
+
+env_set() {
+  local key=$1 value=$2 file="$INSTALL_DIR/.env" tmp found=0
+  tmp=$(mktemp "${file}.XXXXXX")
+  if [ -f "$file" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        "${key}="*)
+          if [ "$found" -eq 0 ]; then
+            printf '%s=%s\n' "$key" "$value" >>"$tmp"
+            found=1
+          fi
+          ;;
+        *)
+          printf '%s\n' "$line" >>"$tmp"
+          ;;
+      esac
+    done <"$file"
+  fi
+  if [ "$found" -eq 0 ]; then
+    printf '%s=%s\n' "$key" "$value" >>"$tmp"
+  fi
+  chmod 0600 "$tmp"
+  mv "$tmp" "$file"
 }
 
 ensure_packages() {
@@ -134,7 +176,16 @@ install_docker() {
   fi
   log "Installing Docker Engine and the Compose plugin"
   install -m 0755 -d /etc/apt/keyrings
-  curl -fsSL "https://download.docker.com/linux/${OS_ID}/gpg" | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+  local keyfile fingerprint
+  keyfile=$(mktemp)
+  curl -fsSL "https://download.docker.com/linux/${OS_ID}/gpg" -o "$keyfile"
+  fingerprint=$(gpg --show-keys --with-colons "$keyfile" | awk -F: '/^fpr:/ {print $10; exit}')
+  if [ "$fingerprint" != "$DOCKER_GPG_FINGERPRINT" ]; then
+    rm -f "$keyfile"
+    die "Docker apt GPG key fingerprint mismatch"
+  fi
+  gpg --dearmor -o /etc/apt/keyrings/docker.gpg "$keyfile"
+  rm -f "$keyfile"
   chmod a+r /etc/apt/keyrings/docker.gpg
   printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/%s %s stable\n' \
     "$(dpkg --print-architecture)" "$OS_ID" "${VERSION_CODENAME}" >/etc/apt/sources.list.d/docker.list
@@ -181,7 +232,13 @@ sync_source() {
   fi
   log "Downloading HostKit into $INSTALL_DIR"
   mkdir -p "$INSTALL_DIR"
-  git clone --depth 1 --branch "$REPO_REF" "$REPO_URL" "$INSTALL_DIR"
+  if printf '%s' "$REPO_REF" | grep -Eq '^[0-9a-f]{7,40}$'; then
+    git clone --depth 1 "$REPO_URL" "$INSTALL_DIR"
+    git -C "$INSTALL_DIR" fetch --depth 1 origin "$REPO_REF"
+    git -C "$INSTALL_DIR" checkout -q FETCH_HEAD
+  else
+    git clone --depth 1 --branch "$REPO_REF" "$REPO_URL" "$INSTALL_DIR"
+  fi
 }
 
 write_env() {
@@ -259,20 +316,22 @@ run_doctor() {
 }
 
 print_banner() {
-  local origin token url
+  local origin token
   origin=$(env_get HOSTKIT_PANEL_ORIGIN)
   token=$(env_get HOSTKIT_SETUP_TOKEN)
-  url="${origin}/setup?token=${token}"
   cat <<EOF
 
 ============================================================
  HostKit is installed.
 
  Open the first-run setup wizard:
-   $url
+   ${origin}/setup
+
+ One-time setup token:
+   $token
 
  The setup token is one-time. After you finish the wizard it
- cannot be reused. Store this URL until the administrator
+ cannot be reused. Store this token until the administrator
  account exists.
 ============================================================
 
@@ -284,6 +343,12 @@ main() {
   detect_arch
   detect_profile
   detect_ip
+  if [ -n "$DOMAIN" ] && ! valid_hostname_or_ip "$DOMAIN"; then
+    die "domain must be a hostname or IP address"
+  fi
+  if [ -n "$EMAIL" ] && ! valid_email "$EMAIL"; then
+    die "email must be a valid address without shell metacharacters"
+  fi
   log "Detected ${OS_ID} ${OS_VERSION} ${ARCH}, profile=${PROFILE}, address=${PUBLIC_IP}"
   if [ "$NONINTERACTIVE" = 1 ]; then
     log "Running non-interactively"

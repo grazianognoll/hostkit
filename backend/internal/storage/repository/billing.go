@@ -38,6 +38,7 @@ type BillingRepository interface {
 	StripeInvoices(context.Context, int64, int, int) ([]StripeInvoice, error)
 	StripeState(context.Context, int64) (StripeState, error)
 	ByStripeCustomer(context.Context, string) (int64, error)
+	BySubscriptionID(context.Context, string) (int64, error)
 	SaveStripeState(context.Context, StripeState) error
 	StripeEventClaimed(context.Context, string) (bool, error)
 	ClaimStripeEvent(context.Context, string, int64) (bool, error)

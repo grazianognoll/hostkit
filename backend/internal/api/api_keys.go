@@ -157,7 +157,7 @@ func (s *Server) withAPIKey(mux *routeMux) http.Handler {
 		if !admin {
 			tenantRateKey = fmt.Sprintf("tenant:%d", *key.TenantID)
 			tenant, err := s.store.Tenants().ByID(ctx, *key.TenantID)
-			if err != nil || repository.TenantDeleting(tenant.Status) || (tenant.Status == "suspended" && !s.allowSuspendedBilling(r, tenant)) {
+			if err != nil || repository.TenantDeleting(tenant.Status) || tenant.Status == "pending_payment" || (tenant.Status == "suspended" && !s.allowSuspendedBilling(r, tenant)) {
 				keyError(out, 403, "tenant_unavailable", "account unavailable")
 				return
 			}

@@ -2,7 +2,11 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +21,7 @@ import (
 func (s *Server) registerSignup(mux *routeMux) {
 	mux.Handle("/api/signup/status", s.withBrowserOrigin(http.HandlerFunc(s.handleSignupStatus), GET), sessionOnly)
 	mux.Handle("/api/signup", s.withAuthBrowserOrigin(http.HandlerFunc(s.handleSignup)), sessionOnly)
+	mux.Handle("/api/signup/verify", s.withAuthBrowserOrigin(http.HandlerFunc(s.handleSignupVerify)), sessionOnly)
 }
 
 func (s *Server) handleSignupStatus(w http.ResponseWriter, r *http.Request) {
@@ -25,11 +30,23 @@ func (s *Server) handleSignupStatus(w http.ResponseWriter, r *http.Request) {
 	plans := s.signupPlans(r)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enabled": enabled, "setup_required": required, "plans": plans,
-		"require_stripe": panelsettings.NormalizeBool(s.setting(panelsettings.SignupRequireStripe)) == "1",
-		"allow_free":     panelsettings.NormalizeBool(firstNonEmpty(s.setting(panelsettings.SignupAllowFree), "1")) == "1",
-		"default_plan":   s.setting(panelsettings.SignupDefaultPlan),
-		"stripe_enabled": s.stripe() != nil,
+		"require_stripe":         panelsettings.NormalizeBool(s.setting(panelsettings.SignupRequireStripe)) == "1",
+		"allow_free":             panelsettings.NormalizeBool(firstNonEmpty(s.setting(panelsettings.SignupAllowFree), "1")) == "1",
+		"default_plan":           s.setting(panelsettings.SignupDefaultPlan),
+		"stripe_enabled":         s.stripe() != nil,
+		"payment_gateway_origin": s.paymentGatewayOrigin(),
 	})
+}
+
+func (s *Server) paymentGatewayOrigin() string {
+	if s.cfg.PaymentGateway == nil {
+		return ""
+	}
+	u, err := url.Parse(s.cfg.PaymentGateway.BaseURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
@@ -95,19 +112,28 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "signup unavailable"})
 		return
 	}
+	verifyEmail := s.cfg.Notifications != nil && s.cfg.Notifications.Enabled()
+	userStatus := "active"
+	tenantStatus := "provisioning"
+	if paid {
+		tenantStatus = "pending_payment"
+	}
+	if verifyEmail {
+		userStatus = "pending_verification"
+	}
 	var tenant repository.Tenant
 	var user repository.User
 	var job repository.Job
 	err = s.store.WithDatabaseTransaction(r.Context(), 0, func(ctx context.Context) error {
 		var createErr error
-		tenant, createErr = s.store.Tenants().Create(ctx, repository.Tenant{ClientName: name, Status: "provisioning"})
+		tenant, createErr = s.store.Tenants().Create(ctx, repository.Tenant{ClientName: name, Status: tenantStatus})
 		if createErr != nil {
 			return createErr
 		}
 		if _, createErr = placement.PlaceTenant(ctx, s.store, tenant.ID, nil); createErr != nil {
 			return createErr
 		}
-		user, createErr = s.store.Users().Create(ctx, repository.User{TenantID: &tenant.ID, Role: repository.RoleClient, Username: email, PasswordHash: hash, Status: "active"})
+		user, createErr = s.store.Users().Create(ctx, repository.User{TenantID: &tenant.ID, Role: repository.RoleClient, Username: email, PasswordHash: hash, Status: userStatus})
 		if createErr != nil {
 			return createErr
 		}
@@ -115,8 +141,10 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		if createErr != nil {
 			return createErr
 		}
-		if err := s.store.Plans().Assign(ctx, tenant.ID, plan.ID); err != nil {
-			return err
+		if !paid {
+			if err := s.store.Plans().Assign(ctx, tenant.ID, plan.ID); err != nil {
+				return err
+			}
 		}
 		if err := s.store.Notifications().SetContact(ctx, user.ID, email); err != nil {
 			return err
@@ -134,17 +162,49 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 	checkout := ""
 	if paid && s.hostedBillingEnabled() {
 		var checkoutErr error
-		var url string
+		var raw string
 		if s.cfg.PaymentGateway != nil {
-			url, checkoutErr = s.startGatewayCheckout(r.Context(), user, tenant.ID, plan.ID)
+			raw, checkoutErr = s.startGatewayCheckout(r.Context(), user, tenant.ID, plan.ID)
 		} else {
-			url, checkoutErr = s.startStripeCheckout(r.Context(), user, tenant.ID, plan.ID)
+			raw, checkoutErr = s.startStripeCheckout(r.Context(), user, tenant.ID, plan.ID)
 		}
-		if checkoutErr != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "account created but checkout could not start"})
+		if checkoutErr != nil || !s.allowedCheckoutURL(raw) {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "paid checkout could not start"})
 			return
 		}
-		checkout = url
+		checkout = raw
+	}
+	if paid && checkout == "" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "paid plans require completed checkout"})
+		return
+	}
+	if verifyEmail {
+		token, tokenErr := auth.NewToken(24)
+		if tokenErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "verification token"})
+			return
+		}
+		sum := sha256.Sum256([]byte(token))
+		if err := s.store.Setup().SaveSignupVerification(r.Context(), user.ID, hex.EncodeToString(sum[:]), time.Now().Add(24*time.Hour).Unix()); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "store verification"})
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"verification_required": true,
+			"checkout_url":          checkout,
+			"tenant_id":             tenant.ID,
+			"job_id":                job.ID,
+		})
+		return
+	}
+	if paid {
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"checkout_url":     checkout,
+			"payment_required": true,
+			"tenant_id":        tenant.ID,
+			"job_id":           job.ID,
+		})
+		return
 	}
 	sessionToken, err := auth.NewToken(32)
 	if err != nil {
@@ -173,6 +233,54 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		"job_id":       job.ID,
 		"tenant_id":    tenant.ID,
 	})
+}
+
+func (s *Server) handleSignupVerify(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Token string `json:"token"`
+	}
+	if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	sum := sha256.Sum256([]byte(strings.TrimSpace(req.Token)))
+	userID, err := s.store.Setup().ConsumeSignupVerification(r.Context(), hex.EncodeToString(sum[:]), time.Now().Unix())
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired verification token"})
+		return
+	}
+	user, err := s.store.Users().ByID(r.Context(), userID)
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired verification token"})
+		return
+	}
+	user.Status = "active"
+	if _, err := s.store.Users().Update(r.Context(), user); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "activate account failed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"verified": true})
+}
+
+func (s *Server) allowedCheckoutURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || u.User != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	loopback := host == "localhost" || host == "127.0.0.1" || host == "::1" || net.ParseIP(host) != nil && net.ParseIP(host).IsLoopback()
+	if u.Scheme != "https" && !(u.Scheme == "http" && loopback) {
+		return false
+	}
+	if host == "checkout.stripe.com" {
+		return true
+	}
+	if s.cfg.PaymentGateway != nil {
+		if gw, err := url.Parse(s.cfg.PaymentGateway.BaseURL); err == nil && strings.EqualFold(gw.Hostname(), host) {
+			return true
+		}
+	}
+	return loopback
 }
 
 func (s *Server) signupPlans(r *http.Request) []repository.Plan {

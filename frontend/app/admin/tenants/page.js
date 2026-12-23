@@ -98,7 +98,7 @@ function CreateTenant({ onClose, onCreated }) {
             <option key={agent.id} value={agent.id}>{agent.name}</option>)}
         </select>
       </Field>
-      {!emailSetup && <Field label="Initial password" hint="Use at least 8 characters, or generate a password." error={errors.password} required>
+      {!emailSetup && <Field label="Initial password" hint="Use at least 12 characters with upper, lower, and a number, or generate a password." error={errors.password} required>
         <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)} onGenerate={setPassword} copy strength autoComplete="new-password" />
       </Field>}
       {mutation.error && <Alert tone="danger">{mutation.error.message}</Alert>}

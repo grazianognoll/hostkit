@@ -1,4 +1,6 @@
 # Public HTTP panel for first-run installs that do not yet have a DNS name.
+# COOKIE_INSECURE=1 is required here because browsers will not store Secure cookies
+# on cleartext HTTP. Prefer a DNS name and HTTPS as soon as the panel is reachable.
 services:
   backend:
     environment:

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -242,7 +243,7 @@ func NewServer(store repository.Store, cfg Config) *Server {
 		runtimeSettings:        map[string]string{},
 		envLocked:              map[string]bool{},
 		setupLimiter:           auth.NewAPIRateLimiter(8, 1.0/30),
-		signupLimiter:          auth.NewAPIRateLimiter(6, 1.0/20),
+		signupLimiter:          auth.NewAPIRateLimiter(4, 1.0/30),
 	}
 }
 
@@ -259,6 +260,7 @@ func (s *Server) routes() *routeMux {
 	registerFunc("GET /api/auth/oidc/status", s.handleOIDCStatus, sessionOnly)
 	registerFunc("GET /api/auth/oidc/start", s.handleOIDCStart, sessionOnly)
 	registerFunc("GET /api/auth/oidc/callback", s.handleOIDCCallback, sessionOnly)
+	register("/api/auth/oidc/mfa", s.withAuthBrowserOrigin(http.HandlerFunc(s.handleOIDCMFA)), sessionOnly)
 	register("/api/auth/login/passkey/finish", s.withAuthBrowserOrigin(http.HandlerFunc(s.handlePasskeyLoginFinish)), sessionOnly)
 	register("/api/auth/logout", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleLogout)))), sessionOnly)
 	register("/api/me", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMe), repository.RoleAdmin, repository.RoleClient, repository.RoleReseller)), sessionOnly)
@@ -1582,9 +1584,11 @@ func (s *Server) handleAdminTenants(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if len(password) < 8 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password must be at least 8 characters"})
-			return
+		if !setup {
+			if err := strongPassword(password); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
 		}
 		hash, err := auth.HashPassword(password)
 		if err != nil {
@@ -3254,6 +3258,9 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "MFA enrollment required", "code": mfaEnrollmentRequired})
 				return
 			}
+		} else if strings.HasPrefix(session.TokenID, pendingMFASessionPrefix) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "complete MFA to continue"})
+			return
 		} else if (user.Role == repository.RoleAdmin || user.Role == repository.RoleReseller) && !s.cfg.DisableAdminMFA && !strings.HasPrefix(session.TokenID, mfaSessionPrefix) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "sign in again to complete MFA"})
 			return
@@ -3271,7 +3278,7 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 		// Block suspended tenants
 		if user.TenantID != nil && user.Role == repository.RoleClient {
 			tenant, tErr := s.store.Tenants().ByID(r.Context(), *user.TenantID)
-			if tErr != nil || repository.TenantDeleting(tenant.Status) || (tenant.Status == "suspended" && !s.allowSuspendedBilling(r, tenant)) {
+			if tErr != nil || repository.TenantDeleting(tenant.Status) || ((tenant.Status == "suspended" || tenant.Status == "pending_payment") && !s.allowSuspendedBilling(r, tenant) && !s.allowPendingPaymentBilling(r, tenant)) {
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "account suspended"})
 				return
 			}
@@ -3304,7 +3311,7 @@ func (s *Server) withCSRF(next http.Handler) http.Handler {
 		}
 		p := principalFromContext(r.Context())
 		token := r.Header.Get(csrfHeaderName)
-		if p.APIKey == nil && (token == "" || token != p.Session.CSRFToken) {
+		if p.APIKey == nil && (token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(p.Session.CSRFToken)) != 1) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "csrf token missing or invalid"})
 			return
 		}

@@ -40,7 +40,7 @@ On a new Ubuntu or Debian machine, including 64-bit Raspberry Pi, run:
 curl -fsSL https://raw.githubusercontent.com/grazianognoll/hostkit/main/scripts/install.sh | sudo bash
 ```
 
-The installer detects the OS and architecture, installs Docker if needed, writes secrets, starts the stack, and prints a one-time setup URL such as `https://panel.example.com/setup?token=...`. Open that URL to create the administrator, set the panel hostname, and optionally connect mail, DNS, Stripe, backups, and customer signup. Re-running the installer keeps existing secrets and data.
+The installer detects the OS and architecture, installs Docker if needed, writes secrets, starts the stack, and prints `https://panel.example.com/setup` plus the one-time setup token on a separate line. Open `/setup`, paste the token, and create the administrator, set the panel hostname, and optionally connect mail, DNS, Stripe, backups, and customer signup. Re-running the installer keeps existing secrets and data.
 
 For unattended installs, pass `--yes`, `--domain`, `--email`, and `--profile pi` or set `HOSTKIT_NONINTERACTIVE=1`. Headless deployments that already seed an administrator from `HOSTKIT_ADMIN_PASSWORD` skip the wizard.
 

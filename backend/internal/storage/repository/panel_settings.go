@@ -25,6 +25,9 @@ type SetupRepository interface {
 	Complete(context.Context) error
 	PlatformAdminExists(context.Context) (bool, error)
 	PlatformAdmin(context.Context) (User, error)
+	CreatePlatformAdmin(context.Context, User) (User, error)
+	SaveSignupVerification(context.Context, int64, string, int64) error
+	ConsumeSignupVerification(context.Context, string, int64) (int64, error)
 }
 
 type PanelSettingsRepository interface {
@@ -75,6 +78,35 @@ func (r SQLSetup) PlatformAdminExists(ctx context.Context) (bool, error) {
 	var count int
 	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role='admin' AND tenant_id IS NULL`).Scan(&count)
 	return count > 0, err
+}
+
+func (r SQLSetup) CreatePlatformAdmin(ctx context.Context, user User) (User, error) {
+	result, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, `INSERT INTO users (tenant_id, role, username, password_hash, status, created_at, updated_at)
+SELECT NULL, 'admin', $1, $2, 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+WHERE NOT EXISTS (SELECT 1 FROM users WHERE role='admin' AND tenant_id IS NULL)`, user.Username, user.PasswordHash)
+	if err != nil {
+		return User{}, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return User{}, err
+	}
+	if n == 0 {
+		return User{}, errors.New("administrator already exists")
+	}
+	return r.PlatformAdmin(ctx)
+}
+
+func (r SQLSetup) SaveSignupVerification(ctx context.Context, userID int64, tokenHash string, expiresAt int64) error {
+	_, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, `INSERT INTO signup_verifications (user_id, token_hash, expires_at) VALUES ($1,$2,$3)
+ON CONFLICT(user_id) DO UPDATE SET token_hash=excluded.token_hash, expires_at=excluded.expires_at`, userID, tokenHash, expiresAt)
+	return err
+}
+
+func (r SQLSetup) ConsumeSignupVerification(ctx context.Context, tokenHash string, now int64) (int64, error) {
+	var userID int64
+	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `DELETE FROM signup_verifications WHERE token_hash=$1 AND expires_at>$2 RETURNING user_id`, tokenHash, now).Scan(&userID)
+	return userID, err
 }
 
 func (r SQLSetup) PlatformAdmin(ctx context.Context) (User, error) {

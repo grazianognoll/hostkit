@@ -106,6 +106,9 @@ func ProbeSMTP(ctx context.Context, cfg SMTPConfig) error {
 	if port == "" {
 		port = "587"
 	}
+	if port != "587" && port != "465" && os.Getenv("HOSTKIT_SMTP_PROBE_ALLOW_PRIVATE") != "1" {
+		return errors.New("SMTP probe is limited to ports 587 and 465")
+	}
 	transport := &smtpTransport{host: cfg.Host, port: port, username: cfg.Username, password: cfg.Password, from: cfg.From, implicitTLS: port == "465"}
 	return transport.Probe(ctx)
 }

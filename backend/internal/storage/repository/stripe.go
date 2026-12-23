@@ -32,7 +32,14 @@ func (b StripeState) DesiredServiceStatus(tenant Tenant, now int64) string {
 		if tenant.Status == "active" {
 			return "suspended"
 		}
+	case (b.Provider == "stripe" || b.Provider == "payment_gateway") && (b.Status == "" || b.Status == "incomplete" || b.Status == "manual"):
+		if tenant.Status == "pending_payment" {
+			return ""
+		}
 	case b.Provider == "manual" || b.Status == "active" || b.Status == "trialing":
+		if tenant.Status == "pending_payment" {
+			return ""
+		}
 		if b.BillingSuspended(tenant) {
 			return "active"
 		}
@@ -66,6 +73,12 @@ func (r SQLBilling) SaveStripeState(ctx context.Context, b StripeState) error {
 func (r SQLBilling) ByStripeCustomer(ctx context.Context, customer string) (int64, error) {
 	var id int64
 	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT tenant_id FROM tenant_billing WHERE customer_id=$1`, customer).Scan(&id)
+	return id, err
+}
+
+func (r SQLBilling) BySubscriptionID(ctx context.Context, subscription string) (int64, error) {
+	var id int64
+	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT tenant_id FROM tenant_billing WHERE subscription_id=$1`, subscription).Scan(&id)
 	return id, err
 }
 

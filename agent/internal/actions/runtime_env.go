@@ -9,6 +9,18 @@ import (
 
 var runtimeEnvMu sync.Mutex
 
+var runtimeEnvAllowlist = map[string]bool{
+	"HOSTKIT_MAIL_HOST":    true,
+	"HOSTKIT_WEBMAIL_HOST": true,
+	"HOSTKIT_MAIL_BACKEND": true,
+	"BACKUP_S3_ENDPOINT":   true,
+	"BACKUP_S3_BUCKET":     true,
+	"BACKUP_S3_REGION":     true,
+	"BACKUP_S3_ACCESS_KEY": true,
+	"BACKUP_S3_SECRET_KEY": true,
+	"BACKUP_S3_PREFIX":     true,
+}
+
 func ApplyRuntimeEnv() { applyRuntimeEnv() }
 
 func applyRuntimeEnv() {
@@ -30,7 +42,7 @@ func applyRuntimeEnv() {
 			continue
 		}
 		key, value, ok := strings.Cut(line, "=")
-		if !ok || key == "" || os.Getenv(key) != "" {
+		if !ok || key == "" || !runtimeEnvAllowlist[key] || os.Getenv(key) != "" {
 			continue
 		}
 		_ = os.Setenv(key, value)

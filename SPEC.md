@@ -14,7 +14,7 @@ The panel provides self-service tools for clients and management/provisioning to
 
 ### In Scope
 
-- Authentication with password + optional TOTP + optional WebAuthn passkeys, plus optional OIDC SSO that bridges to existing local accounts. [OIDC SSO](docs/OIDC.md)
+- Authentication with password + optional TOTP + optional WebAuthn passkeys, plus optional OIDC SSO that links existing local accounts only by `(issuer, sub)` or a verified full email match. [OIDC SSO](docs/OIDC.md)
 - Client self-service for SFTP password/auth mode, SSH keys, domains, email forwarding
 - Admin provisioning of new client accounts and feature toggles
 - Administrator customer deletion with typed confirmation, tenant-scoped cleanup including cron and notification data, backup retention, and audit-preserving tombstones

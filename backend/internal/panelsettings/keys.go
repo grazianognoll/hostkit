@@ -74,10 +74,7 @@ func Mask(value string) string {
 	if value == "" {
 		return ""
 	}
-	if len(value) <= 4 {
-		return "••••"
-	}
-	return "••••" + value[len(value)-4:]
+	return "••••"
 }
 
 func NormalizeBool(value string) string {

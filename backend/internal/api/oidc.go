@@ -1,7 +1,10 @@
 package api
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/url"
@@ -12,6 +15,9 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/oidc"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
+
+const oidcStateCookie = "hostkit_oidc_state"
+const pendingMFASessionPrefix = "pending-mfa."
 
 func (s *Server) handleOIDCStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -47,6 +53,7 @@ func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "store OIDC login state"})
 		return
 	}
+	s.setOIDCStateCookie(w, start.State)
 	http.Redirect(w, r, start.RedirectURL, http.StatusFound)
 }
 
@@ -57,6 +64,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	frontend := s.oidcFrontend()
 	fail := func(reason string) {
+		s.clearOIDCStateCookie(w)
 		http.Redirect(w, r, frontend+"/login?sso_error="+url.QueryEscape(reason), http.StatusFound)
 	}
 	if s.cfg.OIDC == nil {
@@ -68,11 +76,16 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state, code := r.URL.Query().Get("state"), r.URL.Query().Get("code")
+	if !s.validOIDCStateCookie(r, state) {
+		fail("invalid_state")
+		return
+	}
 	saved, err := s.store.OIDC().TakeLoginState(r.Context(), state, time.Now())
 	if err != nil {
 		fail("invalid_state")
 		return
 	}
+	s.clearOIDCStateCookie(w)
 	identity, err := s.cfg.OIDC.Complete(r.Context(), oidc.Start{State: saved.State, Nonce: saved.Nonce, Verifier: saved.Verifier}, code, state)
 	if err != nil {
 		fail("invalid_token")
@@ -83,14 +96,34 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		fail("unlinked_account")
 		return
 	}
+	if user.TenantID != nil {
+		tenant, tenantErr := s.store.Tenants().ByID(r.Context(), *user.TenantID)
+		if tenantErr != nil || tenant.Status == "pending_payment" || tenant.Status == "suspended" || repository.TenantDeleting(tenant.Status) {
+			fail("unlinked_account")
+			return
+		}
+	}
 	prefix, dest := s.oidcSessionPrefix(r, user)
-	csrf, err := s.issueBrowserSession(w, r, user, prefix, `{"mfa":"oidc"}`)
+	if prefix == mfaSessionPrefix && !oidc.TrustedMFA(s.cfg.OIDC.Config(), identity.Claims) {
+		prefix = pendingMFASessionPrefix
+		dest = "/login?sso_mfa=1"
+	}
+	_, err = s.issueBrowserSession(w, r, user, prefix, `{"mfa":"oidc"}`)
 	if err != nil {
 		fail("session")
 		return
 	}
 	if prefix == enrollmentSessionPrefix {
-		http.Redirect(w, r, frontend+"/login?sso_enroll=1&csrf="+url.QueryEscape(csrf), http.StatusFound)
+		http.Redirect(w, r, frontend+"/login?sso_enroll=1", http.StatusFound)
+		return
+	}
+	if prefix == pendingMFASessionPrefix {
+		next := saved.Next
+		target := frontend + "/login?sso_mfa=1"
+		if next != "" {
+			target += "&next=" + url.QueryEscape(next)
+		}
+		http.Redirect(w, r, target, http.StatusFound)
 		return
 	}
 	if saved.Next != "" {
@@ -102,7 +135,74 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 			dest = "/"
 		}
 	}
-	http.Redirect(w, r, frontend+"/login?sso=1&csrf="+url.QueryEscape(csrf)+"&next="+url.QueryEscape(dest), http.StatusFound)
+	http.Redirect(w, r, frontend+"/login?sso=1&next="+url.QueryEscape(dest), http.StatusFound)
+}
+
+func (s *Server) handleOIDCMFA(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	cookie, err := r.Cookie(sessionCookieName)
+	if err != nil || cookie.Value == "" || !strings.HasPrefix(cookie.Value, pendingMFASessionPrefix) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "MFA challenge required"})
+		return
+	}
+	session, err := s.store.Sessions().ByTokenID(r.Context(), cookie.Value)
+	if err != nil || session.ExpiresAt.Before(time.Now().UTC()) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "MFA challenge required"})
+		return
+	}
+	token := r.Header.Get(csrfHeaderName)
+	if token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(session.CSRFToken)) != 1 {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "csrf token missing or invalid"})
+		return
+	}
+	user, err := s.store.Users().ByID(r.Context(), session.UserID)
+	if err != nil || user.Status != "active" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "account unavailable"})
+		return
+	}
+	var req struct {
+		TOTPCode     string `json:"totp_code"`
+		RecoveryCode string `json:"recovery_code"`
+	}
+	if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	factors, err := s.store.AuthFactors().ListByUserID(r.Context(), user.ID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load auth factors"})
+		return
+	}
+	totpEnabled, passkeyEnabled := enabledMethods(factors)
+	ok := false
+	if req.TOTPCode != "" && totpEnabled && hasValidTOTP(factors, req.TOTPCode) {
+		ok = true
+	}
+	if !ok && strings.TrimSpace(req.RecoveryCode) != "" && (totpEnabled || passkeyEnabled) {
+		codes, err := s.store.RecoveryCodes().ListUnusedByUserID(r.Context(), user.ID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load recovery codes failed"})
+			return
+		}
+		for _, rc := range codes {
+			if match, _ := auth.VerifyPassword(rc.CodeHash, req.RecoveryCode); match {
+				if err := s.store.RecoveryCodes().MarkUsed(r.Context(), rc.ID); err != nil {
+					continue
+				}
+				ok = true
+				break
+			}
+		}
+	}
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid MFA code", "mfa_required": true})
+		return
+	}
+	_ = s.store.Sessions().DeleteByTokenID(r.Context(), session.TokenID)
+	s.createSessionAndRespond(w, r, user, mfaSessionPrefix, `{"mfa":"oidc"}`)
 }
 
 func (s *Server) resolveOIDCUser(r *http.Request, identity oidc.Identity) (repository.User, error) {
@@ -117,10 +217,18 @@ func (s *Server) resolveOIDCUser(r *http.Request, identity oidc.Identity) (repos
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return repository.User{}, err
 	}
-	for _, candidate := range oidcUsernames(identity) {
-		user, err := s.store.Users().ByUsername(ctx, candidate)
-		if err == nil && user.Status == "active" {
-			return user, s.store.OIDC().SaveIdentity(ctx, repository.OIDCIdentity{Issuer: issuer, Subject: identity.Subject, UserID: user.ID, Email: identity.Email})
+	email := strings.ToLower(strings.TrimSpace(identity.Email))
+	if identity.Claims.EmailVerified && email != "" {
+		user, err := s.store.Users().ByUsername(ctx, email)
+		if err == nil && user.Status == "active" && strings.EqualFold(user.Username, email) {
+			if existing, linkErr := s.store.OIDC().IdentityByUser(ctx, user.ID); linkErr == nil {
+				if existing.Issuer != issuer || existing.Subject != identity.Subject {
+					return repository.User{}, errors.New("local account is already linked to a different OIDC identity")
+				}
+			} else if !errors.Is(linkErr, sql.ErrNoRows) {
+				return repository.User{}, linkErr
+			}
+			return user, s.store.OIDC().SaveIdentity(ctx, repository.OIDCIdentity{Issuer: issuer, Subject: identity.Subject, UserID: user.ID, Email: email})
 		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return repository.User{}, err
@@ -137,7 +245,7 @@ func (s *Server) resolveOIDCUser(r *http.Request, identity oidc.Identity) (repos
 	if err != nil {
 		return repository.User{}, err
 	}
-	username := identity.Username
+	username := email
 	if username == "" {
 		username = "oidc-" + identity.Subject
 	}
@@ -157,7 +265,7 @@ func (s *Server) oidcSessionPrefix(r *http.Request, user repository.User) (strin
 	if !totpEnabled && !passkeyEnabled && user.Role == repository.RoleAdmin && !s.cfg.DisableAdminMFA {
 		return enrollmentSessionPrefix, "/mfa/totp"
 	}
-	if totpEnabled || passkeyEnabled || user.Role == repository.RoleAdmin {
+	if totpEnabled || passkeyEnabled || (user.Role == repository.RoleAdmin && !s.cfg.DisableAdminMFA) {
 		return mfaSessionPrefix, ""
 	}
 	return "", ""
@@ -174,7 +282,7 @@ func (s *Server) issueBrowserSession(w http.ResponseWriter, r *http.Request, use
 	}
 	sessionToken = tokenPrefix + sessionToken
 	ttl := s.cfg.SessionTTL
-	if tokenPrefix == enrollmentSessionPrefix {
+	if tokenPrefix == enrollmentSessionPrefix || tokenPrefix == pendingMFASessionPrefix {
 		ttl = min(ttl, 10*time.Minute)
 	}
 	session := repository.Session{
@@ -196,7 +304,10 @@ func (s *Server) issueBrowserSession(w http.ResponseWriter, r *http.Request, use
 
 func (s *Server) oidcFrontend() string {
 	if s.cfg.OIDC != nil && s.cfg.OIDC.Config().FrontendURL != "" {
-		return s.cfg.OIDC.Config().FrontendURL
+		frontend := s.cfg.OIDC.Config().FrontendURL
+		if oidc.ValidFrontendURL(frontend) {
+			return frontend
+		}
 	}
 	if s.cfg.WebAuthnOrigin != "" {
 		return strings.TrimRight(s.cfg.WebAuthnOrigin, "/")
@@ -204,24 +315,29 @@ func (s *Server) oidcFrontend() string {
 	return ""
 }
 
-func oidcUsernames(identity oidc.Identity) []string {
-	seen := map[string]bool{}
-	var out []string
-	add := func(value string) {
-		value = strings.TrimSpace(value)
-		if value == "" || seen[strings.ToLower(value)] {
-			return
-		}
-		seen[strings.ToLower(value)] = true
-		out = append(out, value)
+func (s *Server) setOIDCStateCookie(w http.ResponseWriter, state string) {
+	sum := sha256.Sum256([]byte(state))
+	http.SetCookie(w, &http.Cookie{
+		Name: oidcStateCookie, Value: hex.EncodeToString(sum[:]), Path: "/", HttpOnly: true,
+		Secure: s.cfg.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: 600,
+	})
+}
+
+func (s *Server) clearOIDCStateCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name: oidcStateCookie, Value: "", Path: "/", HttpOnly: true,
+		Secure: s.cfg.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: -1,
+	})
+}
+
+func (s *Server) validOIDCStateCookie(r *http.Request, state string) bool {
+	cookie, err := r.Cookie(oidcStateCookie)
+	if err != nil || cookie.Value == "" || state == "" {
+		return false
 	}
-	add(identity.Username)
-	add(identity.Email)
-	if local, _, ok := strings.Cut(identity.Email, "@"); ok {
-		add(local)
-	}
-	add(identity.Subject)
-	return out
+	sum := sha256.Sum256([]byte(state))
+	want := hex.EncodeToString(sum[:])
+	return subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(want)) == 1
 }
 
 func safeOIDCNext(value string) string {

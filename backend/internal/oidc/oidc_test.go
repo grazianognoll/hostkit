@@ -36,6 +36,30 @@ func TestConfigDisabledByDefault(t *testing.T) {
 	}
 }
 
+func TestConfigRejectsUnsafeFrontendURL(t *testing.T) {
+	_, err := ConfigFromEnv(func(key string) string {
+		switch key {
+		case "HOSTKIT_OIDC_ENABLED":
+			return "1"
+		case "HOSTKIT_OIDC_ISSUER_URL":
+			return "https://idp.example"
+		case "HOSTKIT_OIDC_CLIENT_ID":
+			return "hostkit"
+		case "HOSTKIT_OIDC_CLIENT_SECRET":
+			return "secret"
+		case "HOSTKIT_OIDC_REDIRECT_URL":
+			return "https://panel.example/api/auth/oidc/callback"
+		case "HOSTKIT_OIDC_FRONTEND_URL":
+			return "http://evil.example"
+		default:
+			return ""
+		}
+	})
+	if err == nil {
+		t.Fatal("expected unsafe frontend URL to fail")
+	}
+}
+
 func TestConfigRequiresIssuerAndClient(t *testing.T) {
 	_, err := ConfigFromEnv(func(key string) string {
 		if key == "HOSTKIT_OIDC_ENABLED" {
@@ -50,8 +74,8 @@ func TestConfigRequiresIssuerAndClient(t *testing.T) {
 
 func TestRoleMapping(t *testing.T) {
 	cfg := Config{AdminGroups: []string{"hostkit-admin", "ops"}}
-	if role := MapRole(cfg, Claims{Roles: []string{"admin"}}); role != "admin" {
-		t.Fatalf("roles admin mapped to %s", role)
+	if role := MapRole(cfg, Claims{Roles: []string{"admin"}}); role != "client" {
+		t.Fatalf("unconfigured admin role mapped to %s", role)
 	}
 	if role := MapRole(cfg, Claims{Groups: []string{"ops"}}); role != "admin" {
 		t.Fatalf("groups ops mapped to %s", role)

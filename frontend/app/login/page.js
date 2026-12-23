@@ -9,7 +9,7 @@ import { Alert } from "../../components/ui/feedback";
 import { Field } from "../../components/ui/field";
 import { Input } from "../../components/ui/input";
 import { PasswordInput } from "../../components/ui/password-input";
-import { api, apiURL, storeCsrf } from "../../lib/api";
+import { api, apiURL, readCsrf, storeCsrf } from "../../lib/api";
 import { loginDestination, safeRedirect } from "../../lib/safe-redirect.mjs";
 import { publicKeyForGet, serializeAssertionCredential } from "../../lib/webauthn";
 
@@ -27,6 +27,7 @@ export default function LoginPage() {
   const [sso, setSso] = useState(null);
   const codeRef = useRef(null);
   const [signupEnabled, setSignupEnabled] = useState(false);
+  const [ssoMfa, setSsoMfa] = useState(false);
   useEffect(() => { if (challenge) codeRef.current?.focus(); }, [challenge, method]);
   useEffect(() => {
     api("/api/setup/status", { redirectOnUnauthorized: false }).then((payload) => {
@@ -35,16 +36,24 @@ export default function LoginPage() {
     }).catch(() => {});
     const params = new URLSearchParams(window.location.search);
     if (params.get("sso_error")) setError("SSO sign-in failed. Try again or use your local account.");
-    if (params.get("sso_enroll") && params.get("csrf")) {
-      sessionStorage.setItem("hostkit_enrollment_csrf", params.get("csrf"));
+    if (params.get("sso_enroll")) {
+      const csrf = readCsrf();
+      sessionStorage.setItem("hostkit_enrollment_csrf", csrf);
       const next = safeRedirect(params.get("next"));
       if (next) sessionStorage.setItem("hostkit_enrollment_next", next);
-      storeCsrf(params.get("csrf"));
+      storeCsrf(csrf);
       router.replace("/mfa/totp");
       return;
     }
-    if (params.get("sso") && params.get("csrf")) {
-      storeCsrf(params.get("csrf"));
+    if (params.get("sso_mfa")) {
+      setSsoMfa(true);
+      setChallenge("code");
+      setMethod("totp");
+      return;
+    }
+    if (params.get("sso")) {
+      const csrf = readCsrf();
+      if (csrf) storeCsrf(csrf);
       api("/api/me", { redirectOnUnauthorized: false }).then((user) => {
         window.location.replace(loginDestination(params.get("next"), user.role));
       }).catch((failure) => setError(failure.message));
@@ -66,7 +75,12 @@ export default function LoginPage() {
     setLoading(true);
     setError("");
     try {
-      const payload = await api("/api/auth/login", { ...loginOptions, body: {
+      const payload = ssoMfa
+        ? await api("/api/auth/oidc/mfa", { ...loginOptions, body: {
+          totp_code: method === "totp" ? code.trim() : "",
+          ...(method === "recovery_code" ? { recovery_code: code.trim() } : {}),
+        } })
+        : await api("/api/auth/login", { ...loginOptions, body: {
         username, password, totp_code: challenge && method === "totp" ? code.trim() : "",
         ...(challenge && method === "recovery_code" ? { recovery_code: code.trim() } : {}),
       } });
@@ -105,10 +119,12 @@ export default function LoginPage() {
   return <AuthLayout title="Sign in" subtitle="Manage your hosting account.">
     <form onSubmit={submit}>
       {error && <Alert tone="danger">{error}</Alert>}
+      {!ssoMfa && <>
       <Field label="Username" required><Input name="username" autoComplete="username" value={username}
         onChange={(event) => { setUsername(event.target.value); setChallenge(null); setCode(""); setError(""); }} /></Field>
       <Field label="Password" required><PasswordInput name="password" autoComplete="current-password" value={password}
         onChange={(event) => { setPassword(event.target.value); setChallenge(null); setCode(""); setError(""); }} /></Field>
+      </>}
       {challenge && <>
         <Field label={method === "totp" ? "Authenticator code" : "Recovery code"} required={challenge === "code"}
           hint={method === "totp" ? "Enter the current code from your authenticator app." : "Enter one of your saved recovery codes."}>
