@@ -75,6 +75,10 @@ func (s *Store) Placements() repository.PlacementRepository {
 	return repository.SQLPlacements{DB: s.db}
 }
 
+func (s *Store) Migrations() repository.MigrationRepository {
+	return repository.SQLMigrations{DB: s.db, Postgres: false}
+}
+
 func (s *Store) ManagedDatabases() repository.ManagedDatabaseRepository {
 	return &managedDatabaseRepository{db: s.db}
 }

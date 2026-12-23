@@ -143,6 +143,11 @@
       }
     ]
   },
+  "GET /api/admin/migrations": {
+    "migrations": [
+      {"id": 4, "tenant_id": 1, "source_node_id": 1, "target_node_id": 2, "status": "verifying", "placement_generation": 1, "error": ""}
+    ]
+  },
   "GET /api/admin/agents": {
     "agents": [
       {
@@ -166,6 +171,11 @@
         "protocol_version": "2",
         "signing_key_id": "k1",
         "key_rotation_pending": false,
+        "public_ipv4": "203.0.113.10",
+        "public_ipv6": "2001:db8::10",
+        "ingress_endpoint": "https://edge.example.test",
+        "backup_target_configured": true,
+        "backup_target": {"kind":"s3","bucket":"hostkit","prefix":"node-a","access_key_configured":true,"secret_key_configured":true},
         "last_seen_at": "2026-01-02T03:04:05Z"
       }
     ]

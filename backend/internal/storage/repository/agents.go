@@ -11,7 +11,7 @@ type SQLAgents struct {
 	Postgres bool
 }
 
-const agentColumns = `id,name,url,token,status,state,region,arch,host_mode,public_ipv4,public_ipv6,capabilities_json,
+const agentColumns = `id,name,url,token,status,state,region,arch,host_mode,public_ipv4,public_ipv6,ingress_endpoint,backup_target_json,capabilities_json,
 	capacity_cpu_millicores,capacity_ram_mb,capacity_disk_mb,capacity_max_tenants,
 	reserved_cpu_millicores,reserved_ram_mb,reserved_disk_mb,reserved_tenants,
 	agent_build,protocol_version,tls_san,spki_pins_json,signing_key_id,secondary_signing_key_id,secondary_token_enc,
@@ -21,7 +21,7 @@ func scanAgent(row interface{ Scan(...any) error }) (Agent, error) {
 	var a Agent
 	var lastSeen sql.NullTime
 	err := row.Scan(&a.ID, &a.Name, &a.URL, &a.Token, &a.Status, &a.State, &a.Region, &a.Arch, &a.HostMode,
-		&a.PublicIPv4, &a.PublicIPv6, &a.CapabilitiesJSON,
+		&a.PublicIPv4, &a.PublicIPv6, &a.IngressEndpoint, &a.BackupTargetJSON, &a.CapabilitiesJSON,
 		&a.CapacityCPUMillicores, &a.CapacityRAMMB, &a.CapacityDiskMB, &a.CapacityMaxTenants,
 		&a.ReservedCPUMillicores, &a.ReservedRAMMB, &a.ReservedDiskMB, &a.ReservedTenants,
 		&a.AgentBuild, &a.ProtocolVersion, &a.TLSSAN, &a.SPKIPinsJSON, &a.SigningKeyID, &a.SecondarySigningKeyID, &a.SecondaryTokenEnc,
@@ -82,17 +82,17 @@ func (r SQLAgents) Create(ctx context.Context, a Agent) (Agent, error) {
 	a = normalizeAgent(a)
 	db := DatabaseConn(ctx, r.DB)
 	if r.Postgres {
-		return scanAgent(db.QueryRowContext(ctx, `INSERT INTO agents (name,url,token,status,state,region,arch,host_mode,public_ipv4,public_ipv6,capabilities_json,
+		return scanAgent(db.QueryRowContext(ctx, `INSERT INTO agents (name,url,token,status,state,region,arch,host_mode,public_ipv4,public_ipv6,ingress_endpoint,backup_target_json,capabilities_json,
 			capacity_cpu_millicores,capacity_ram_mb,capacity_disk_mb,capacity_max_tenants,tls_san,spki_pins_json,signing_key_id)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
 			RETURNING `+agentColumns,
-			a.Name, a.URL, a.Token, a.Status, a.State, a.Region, a.Arch, a.HostMode, a.PublicIPv4, a.PublicIPv6, a.CapabilitiesJSON,
+			a.Name, a.URL, a.Token, a.Status, a.State, a.Region, a.Arch, a.HostMode, a.PublicIPv4, a.PublicIPv6, a.IngressEndpoint, a.BackupTargetJSON, a.CapabilitiesJSON,
 			a.CapacityCPUMillicores, a.CapacityRAMMB, a.CapacityDiskMB, a.CapacityMaxTenants, a.TLSSAN, a.SPKIPinsJSON, a.SigningKeyID))
 	}
-	res, err := db.ExecContext(ctx, `INSERT INTO agents (name,url,token,status,state,region,arch,host_mode,public_ipv4,public_ipv6,capabilities_json,
+	res, err := db.ExecContext(ctx, `INSERT INTO agents (name,url,token,status,state,region,arch,host_mode,public_ipv4,public_ipv6,ingress_endpoint,backup_target_json,capabilities_json,
 		capacity_cpu_millicores,capacity_ram_mb,capacity_disk_mb,capacity_max_tenants,tls_san,spki_pins_json,signing_key_id,created_at,updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`,
-		a.Name, a.URL, a.Token, a.Status, a.State, a.Region, a.Arch, a.HostMode, a.PublicIPv4, a.PublicIPv6, a.CapabilitiesJSON,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`,
+		a.Name, a.URL, a.Token, a.Status, a.State, a.Region, a.Arch, a.HostMode, a.PublicIPv4, a.PublicIPv6, a.IngressEndpoint, a.BackupTargetJSON, a.CapabilitiesJSON,
 		a.CapacityCPUMillicores, a.CapacityRAMMB, a.CapacityDiskMB, a.CapacityMaxTenants, a.TLSSAN, a.SPKIPinsJSON, a.SigningKeyID)
 	if err != nil {
 		return Agent{}, err
@@ -107,9 +107,9 @@ func (r SQLAgents) Create(ctx context.Context, a Agent) (Agent, error) {
 func (r SQLAgents) Update(ctx context.Context, a Agent) (Agent, error) {
 	a = normalizeAgent(a)
 	_, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, `UPDATE agents SET name=$1,url=$2,token=$3,status=$4,state=$5,region=$6,arch=$7,host_mode=$8,
-		public_ipv4=$9,public_ipv6=$10,capabilities_json=$11,capacity_cpu_millicores=$12,capacity_ram_mb=$13,capacity_disk_mb=$14,capacity_max_tenants=$15,
-		tls_san=$16,spki_pins_json=$17,signing_key_id=$18,secondary_signing_key_id=$19,secondary_token_enc=$20,updated_at=CURRENT_TIMESTAMP WHERE id=$21`,
-		a.Name, a.URL, a.Token, a.Status, a.State, a.Region, a.Arch, a.HostMode, a.PublicIPv4, a.PublicIPv6, a.CapabilitiesJSON,
+		public_ipv4=$9,public_ipv6=$10,ingress_endpoint=$11,backup_target_json=$12,capabilities_json=$13,capacity_cpu_millicores=$14,capacity_ram_mb=$15,capacity_disk_mb=$16,capacity_max_tenants=$17,
+		tls_san=$18,spki_pins_json=$19,signing_key_id=$20,secondary_signing_key_id=$21,secondary_token_enc=$22,updated_at=CURRENT_TIMESTAMP WHERE id=$23`,
+		a.Name, a.URL, a.Token, a.Status, a.State, a.Region, a.Arch, a.HostMode, a.PublicIPv4, a.PublicIPv6, a.IngressEndpoint, a.BackupTargetJSON, a.CapabilitiesJSON,
 		a.CapacityCPUMillicores, a.CapacityRAMMB, a.CapacityDiskMB, a.CapacityMaxTenants, a.TLSSAN, a.SPKIPinsJSON, a.SigningKeyID,
 		a.SecondarySigningKeyID, a.SecondaryTokenEnc, a.ID)
 	if err != nil {

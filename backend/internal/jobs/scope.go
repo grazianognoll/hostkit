@@ -31,7 +31,8 @@ func (w *Worker) scopeJob(ctx context.Context, job repository.Job, payload *JobP
 		}
 	}
 	switch payload.Action {
-	case SiteApplyEnvironment, SiteApplyRuntime, "site_deploy", "site_start", "site_stop", "site_restart", "site_delete", "set_disk_quota", "scaffold_tenant_files", "deploy_tenant_stack", "update_domain_routing", "set_container_limits", "collect_resource_usage", "create_linux_user", "delete_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys":
+	case SiteApplyEnvironment, SiteApplyRuntime, "site_deploy", "site_start", "site_stop", "site_restart", "site_delete", "set_disk_quota", "scaffold_tenant_files", "deploy_tenant_stack", "update_domain_routing", "set_container_limits", "collect_resource_usage", "create_linux_user", "delete_linux_user", "rotate_sftp_password", "set_sftp_password_auth", "sync_authorized_keys",
+		"tenant_migration_stage", "tenant_migration_sync", "tenant_migration_verify", "tenant_migration_cutover", "tenant_migration_cleanup", "tenant_migration_rollback":
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(payload.Input, &fields); err != nil || fields == nil {
 			return repository.Tenant{}, "", fmt.Errorf("invalid account job input")

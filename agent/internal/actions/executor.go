@@ -133,6 +133,8 @@ func (e *Executor) execute(action string, payload json.RawMessage) (string, erro
 		return e.mysqlGrant(payload)
 	case ActionMysqlRevoke:
 		return e.mysqlRevoke(payload)
+	case ActionTenantMigrationStage, ActionTenantMigrationSync, ActionTenantMigrationVerify, ActionTenantMigrationCutover, ActionTenantMigrationCleanup, ActionTenantMigrationRollback:
+		return e.tenantMigration(action, payload)
 	default:
 		return "", fmt.Errorf("action not implemented: %s", action)
 	}

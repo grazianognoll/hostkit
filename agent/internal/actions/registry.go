@@ -55,6 +55,13 @@ const (
 	ActionMailcowEditMailbox    = "mailcow_edit_mailbox"
 	ActionMailcowDeleteMailbox  = "mailcow_delete_mailbox"
 	ActionMailcowSyncAliases    = "mailcow_sync_aliases"
+
+	ActionTenantMigrationStage    = "tenant_migration_stage"
+	ActionTenantMigrationSync     = "tenant_migration_sync"
+	ActionTenantMigrationVerify   = "tenant_migration_verify"
+	ActionTenantMigrationCutover  = "tenant_migration_cutover"
+	ActionTenantMigrationCleanup  = "tenant_migration_cleanup"
+	ActionTenantMigrationRollback = "tenant_migration_rollback"
 )
 
 type actionScope uint8
@@ -160,6 +167,13 @@ func NewRegistry() Registry {
 		ActionWordPressStagingTransfer: scopeFilesystem,
 		ActionWordPressStagingHealth:   scopeFilesystem,
 		ActionWordPressStagingDelete:   scopeFilesystem,
+
+		ActionTenantMigrationStage:    scopeFilesystem,
+		ActionTenantMigrationSync:     scopeFilesystem,
+		ActionTenantMigrationVerify:   scopeFilesystem,
+		ActionTenantMigrationCutover:  scopeFilesystem,
+		ActionTenantMigrationCleanup:  scopeFilesystem,
+		ActionTenantMigrationRollback: scopeFilesystem,
 	}}
 }
 

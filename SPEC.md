@@ -29,17 +29,17 @@ The panel provides self-service tools for clients and management/provisioning to
 - One-line installer, first-run `/setup` wizard, and optional customer `/signup`. [Install](docs/INSTALL.md)
 - Prometheus metrics on dedicated listeners. [Observability](docs/OBSERVABILITY.md)
 - One-click Roundcube webmail SSO and a documented Mailcow SOGo login fallback. [Email hosting](docs/EMAIL.md)
-- Multi-server Phase 1 node registry, capacity placement, job generation fencing and signing-key rotation. [Multi-server hosting](docs/MULTI-SERVER.md)
+- Multi-server Phase 1 node registry, capacity placement, job generation fencing and signing-key rotation, plus Phase 2 per-node topology and tenant migration. [Multi-server hosting](docs/MULTI-SERVER.md)
 
 ### Out of Scope (v1)
 
 - Customer self-service account deletion
-- Managed tenant migration. Reseller branding, keys and the usage ledger are implemented. See [Resellers](docs/RESELLERS.md), [Multi-server hosting](docs/MULTI-SERVER.md) and the [reseller and multi-server design](docs/design/RESELLERS-MULTISERVER.md).
+- Reseller commercial billing. Reseller branding, keys, the usage ledger, and multi-server topology plus tenant migration are implemented. See [Resellers](docs/RESELLERS.md), [Multi-server hosting](docs/MULTI-SERVER.md) and the [reseller and multi-server design](docs/design/RESELLERS-MULTISERVER.md).
 - HostKit-generated invoices and metered payments
 - Blocking domain activation solely because public DNS pointing diagnostics fail. Ownership still requires DNS TXT proof or an administrator override before proxy routes and ACME requests.
 - Multi-user client accounts (exactly one panel user per client in v1)
 - Streamed file transfers, archive creation and extraction
-- Multi-server failover and managed tenant migration
+- Multi-server failover
 
 ## 3. Roles and Access Model
 

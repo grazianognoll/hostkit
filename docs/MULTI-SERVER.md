@@ -7,7 +7,7 @@ HostKit can keep serving a single local agent with no extra configuration. When 
 Register a node from **Admin → Agents**. Each record extends the existing agent registry with:
 
 - state: `enabled`, `draining`, or `quarantined`
-- region, architecture, host mode, public IPv4/IPv6
+- region, architecture, host mode, public IPv4/IPv6, ingress endpoint, and backup target status
 - reported capabilities, build, and protocol version
 - configured capacity and current reservations
 - TLS SAN and optional SPKI pins
@@ -53,6 +53,39 @@ Rotate a node signing key without downtime:
 4. **Retire** the previous key on the panel and remove the secondary token from the agent.
 
 If `AGENT_NODE_ID` is set, the agent rejects requests whose signed node audience does not match.
+
+## Service topology
+
+Each node can publish its own public addresses and ingress:
+
+- `public_ipv4` / `public_ipv6` become the A/AAAA targets for tenants placed on that node
+- `ingress_endpoint` records the node Traefik or proxy URL or hostname
+- `backup_target` stores a local path or S3-compatible bucket and prefix
+
+Update topology with `PUT /api/admin/agents/{id}/topology`. API responses never include backup access keys or secrets. They expose `backup_target_configured` and `access_key_configured` / `secret_key_configured` flags instead.
+
+Inspect the DNS targets HostKit would publish for a tenant with `GET /api/admin/tenants/{id}/dns-targets`. Record generation, Cloudflare cutover preview, and DNS pointing checks use the placed node's addresses first. If the node has no public IPs, HostKit falls back to `HOSTKIT_PUBLIC_IPS`, so single-host and Compose-only installs keep working with no extra configuration.
+
+Mail stays on the designated mail service. A web move updates owned A/AAAA records only.
+
+## Tenant migration
+
+Move a tenant from **Admin → Migrations** or the tenant detail page. The operation is journaled in `tenant_migrations` and audited.
+
+1. **Plan** reserves capacity on the target node. The request is rejected if the target is draining, offline, or quarantined, if it lacks capacity, or if the tenant already has an active migration.
+2. **Staging → syncing → verifying** enqueue allowlisted agent actions (`tenant_migration_stage`, `tenant_migration_sync`, `tenant_migration_verify`). Compose-only and fake multi-node agents accept these actions as scoped stubs so the state machine can be rehearsed safely.
+3. **Cutover** is explicit after verification. HostKit updates the tenant placement, increments `placement_generation` so in-flight jobs on the source node fail closed, and publishes node-aware DNS when a provider is configured.
+4. **Completion** releases the source reservation. The target reservation becomes the tenant's live placement.
+5. **Rollback or cancel** before cutover releases the target reservation and leaves the tenant on the source node.
+
+Operator APIs:
+
+- `POST /api/admin/tenants/{id}/migrations`
+- `GET /api/admin/migrations` and `GET /api/admin/migrations/{id}`
+- `POST /api/admin/migrations/{id}/advance` with `{"cutover":true}` after verification
+- `POST /api/admin/migrations/{id}/rollback` or `/cancel`
+
+Keep the source copy until DNS caches expire and the destination has been checked. After destination writes reopen, roll back only with a reverse migration.
 
 ## Compatibility
 

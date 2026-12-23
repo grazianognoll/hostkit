@@ -220,7 +220,7 @@ func (w *Worker) process(ctx context.Context, job repository.Job, payload JobPay
 		return w.handleFailure(ctx, job, err.Error())
 	}
 
-	client, err := agentclient.ForTenant(callCtx, w.store, w.defaultAgent, tenant)
+	client, err := agentclient.ForJob(callCtx, w.store, w.defaultAgent, tenant, job)
 	if err != nil {
 		return w.handleFailure(ctx, job, err.Error())
 	}
@@ -533,7 +533,13 @@ func (w *Worker) finish(ctx context.Context, job repository.Job, status reposito
 			Action: "jobs.outcome", Target: fmt.Sprintf("job:%d", job.ID),
 			Result: string(finished.Status), Metadata: "{}",
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		if finished.Type == placement.TenantMigrationJob {
+			return placement.OnMigrationJob(ctx, w.store, finished)
+		}
+		return nil
 	}
 	if job.TenantID != nil {
 		err := w.store.WithDatabaseTransaction(ctx, *job.TenantID, finish)
@@ -635,7 +641,8 @@ func ActionMaxAttempts(action string) int {
 		"set_disk_quota", "set_container_limits", "set_tenant_suspension", "site_start", "site_stop", "site_deploy", SiteApplyEnvironment, SiteApplyRuntime,
 		"mysql_create_database", "mysql_drop_database", "mysql_create_user", "mysql_set_password", "postgres_set_password", "mysql_drop_user", "mysql_grant", "mysql_revoke",
 		"postgres_create_database", "postgres_drop_database", "postgres_create_user", "postgres_drop_user", "postgres_grant", "postgres_revoke",
-		"mailcow_add_domain", "mailcow_edit_mailbox", "mailcow_delete_mailbox":
+		"mailcow_add_domain", "mailcow_edit_mailbox", "mailcow_delete_mailbox",
+		"tenant_migration_stage", "tenant_migration_sync", "tenant_migration_verify", "tenant_migration_cutover", "tenant_migration_cleanup", "tenant_migration_rollback":
 		return 3
 	default:
 		return 1

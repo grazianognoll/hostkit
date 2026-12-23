@@ -51,6 +51,7 @@ export default function AgentsPage() {
                 <div className="admin-stack"><strong>{agent.name}</strong><code>{agent.url}</code><CopyButton value={agent.url} label="Copy agent URL" />
                   <span>{agent.region || "default"} · {agent.arch || "arch unknown"} · {agent.host_mode || "mode unknown"}</span>
                   <span>{[agent.public_ipv4, agent.public_ipv6].filter(Boolean).join(" · ") || "No public IPs recorded"}</span>
+                  <span>{agent.ingress_endpoint || "No ingress endpoint"} · backup {agent.backup_target_configured ? "configured" : "not configured"}</span>
                   <span>{agent.agent_build || "build unknown"} · protocol {agent.protocol_version || "1"}</span></div>,
                 <StatusPill status={agent.state || agent.status} />,
                 agentHealth(agent) === "unknown" ? <StatusPill status="unknown" /> : <HealthPill value={agentHealth(agent)} />,
@@ -147,9 +148,18 @@ function NodeActions({ agent, refresh }) {
   const remove = useMutation(`${path}/${agent.id}`, { method: "DELETE" });
   const operation = useOperation();
   const confirm = useConfirm();
+  const topology = useMutation(`${path}/${agent.id}/topology`);
   const [stageOpen, setStageOpen] = useState(false);
+  const [topologyOpen, setTopologyOpen] = useState(false);
   const [token, setToken] = useState("");
   const [keyID, setKeyID] = useState("");
+  const [fields, setFields] = useState({
+    public_ipv4: agent.public_ipv4 || "", public_ipv6: agent.public_ipv6 || "",
+    ingress_endpoint: agent.ingress_endpoint || "", backup_kind: agent.backup_target?.kind || "",
+    backup_bucket: agent.backup_target?.bucket || "", backup_prefix: agent.backup_target?.prefix || "",
+    backup_endpoint: agent.backup_target?.endpoint || "", backup_path: agent.backup_target?.path || "",
+    access_key: "", secret_key: "",
+  });
   async function setState(state) {
     operation.run(async () => { await stateMutation.mutate({ state }); refresh(); return `Node marked ${state}.`; });
   }
@@ -160,6 +170,7 @@ function NodeActions({ agent, refresh }) {
       <Button size="sm" variant="secondary" onClick={() => setState("quarantined")}>Quarantine</Button>
     </div>
     <div className="ui-actions">
+      <Button size="sm" variant="secondary" onClick={() => setTopologyOpen(true)}>Topology</Button>
       <Button size="sm" variant="secondary" onClick={() => setStageOpen(true)}>Stage key</Button>
       <Button size="sm" variant="secondary" onClick={() => operation.run(async () => { await rotate.mutate({ action: "promote" }); refresh(); return "Staged key promoted."; })}>Promote</Button>
       <Button size="sm" variant="secondary" onClick={() => operation.run(async () => { await rotate.mutate({ action: "retire" }); refresh(); return "Previous key retired."; })}>Retire</Button>
@@ -169,6 +180,39 @@ function NodeActions({ agent, refresh }) {
         body: "HostKit will remove this agent from the registry. Check tenant assignments before you continue so operations can reach their services." }))) return;
       operation.run(async () => { await remove.mutate(); refresh(); return "Agent removed."; });
     }}>Remove</Button>
+    {topologyOpen && <Dialog open className="admin-dialog" title={`Topology for ${agent.name}`} onClose={() => setTopologyOpen(false)}>
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        operation.run(async () => {
+          await topology.mutate({
+            public_ipv4: fields.public_ipv4, public_ipv6: fields.public_ipv6, ingress_endpoint: fields.ingress_endpoint,
+            backup_target: {
+              kind: fields.backup_kind, bucket: fields.backup_bucket, prefix: fields.backup_prefix,
+              endpoint: fields.backup_endpoint, path: fields.backup_path, access_key: fields.access_key, secret_key: fields.secret_key,
+            },
+          });
+          setTopologyOpen(false); refresh();
+          return "Node topology saved.";
+        });
+      }}>
+        <Field label="Public IPv4"><Input value={fields.public_ipv4} onChange={(event) => setFields({ ...fields, public_ipv4: event.target.value })} /></Field>
+        <Field label="Public IPv6"><Input value={fields.public_ipv6} onChange={(event) => setFields({ ...fields, public_ipv6: event.target.value })} /></Field>
+        <Field label="Ingress endpoint"><Input value={fields.ingress_endpoint} onChange={(event) => setFields({ ...fields, ingress_endpoint: event.target.value })} /></Field>
+        <Field label="Backup target kind"><Select value={fields.backup_kind} onChange={(event) => setFields({ ...fields, backup_kind: event.target.value })}>
+          <option value="">Not configured</option><option value="local">Local path</option><option value="s3">S3-compatible</option>
+        </Select></Field>
+        {fields.backup_kind === "s3" && <>
+          <Field label="Bucket"><Input value={fields.backup_bucket} onChange={(event) => setFields({ ...fields, backup_bucket: event.target.value })} /></Field>
+          <Field label="Prefix"><Input value={fields.backup_prefix} onChange={(event) => setFields({ ...fields, backup_prefix: event.target.value })} /></Field>
+          <Field label="Endpoint"><Input value={fields.backup_endpoint} onChange={(event) => setFields({ ...fields, backup_endpoint: event.target.value })} /></Field>
+          <Field label="Access key"><PasswordInput autoComplete="off" value={fields.access_key} onChange={(event) => setFields({ ...fields, access_key: event.target.value })} /></Field>
+          <Field label="Secret key"><PasswordInput autoComplete="off" value={fields.secret_key} onChange={(event) => setFields({ ...fields, secret_key: event.target.value })} /></Field>
+        </>}
+        {fields.backup_kind === "local" && <Field label="Local path"><Input value={fields.backup_path} onChange={(event) => setFields({ ...fields, backup_path: event.target.value })} /></Field>}
+        <p>Backup secrets stay write-only. The panel only reports whether credentials are configured.</p>
+        <div className="ui-actions"><Button variant="secondary" onClick={() => setTopologyOpen(false)}>Cancel</Button><Button type="submit">Save topology</Button></div>
+      </form>
+    </Dialog>}
     {stageOpen && <Dialog open className="admin-dialog" title={`Stage a key for ${agent.name}`} onClose={() => setStageOpen(false)}>
       <form onSubmit={(event) => {
         event.preventDefault();

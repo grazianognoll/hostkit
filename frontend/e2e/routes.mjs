@@ -21,6 +21,7 @@ export const routes = [
   ["/mfa/totp", "Set up an authenticator", "client"],
   ["/admin/api-keys", "Admin API keys", "admin"],
   ["/admin/agents", "Agents", "admin"],
+  ["/admin/migrations", "Tenant migrations", "admin"],
   ["/admin/backups", "Tenant backups", "admin"],
   ["/admin/cpanel", "cPanel imports", "admin"],
   ["/admin/billing", "Billing", "admin"],

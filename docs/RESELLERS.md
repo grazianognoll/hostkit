@@ -42,4 +42,4 @@ Foreign customer or plan IDs return `404`. Suspended resellers cannot use `/api/
 - Operators manage resellers at `/admin/resellers`, including branding, billing and usage snapshots.
 - Reseller users sign in to `/reseller` to review capacity, customers, plans, branding, usage and API keys.
 
-See [the design](design/RESELLERS-MULTISERVER.md) for remaining multi-server topology and tenant migration.
+See [the design](design/RESELLERS-MULTISERVER.md) for remaining commercial billing and multi-server failover. Topology and tenant migration are in [Multi-server hosting](MULTI-SERVER.md).

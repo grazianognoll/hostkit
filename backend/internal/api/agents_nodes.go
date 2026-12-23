@@ -7,14 +7,17 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/emanuele/hostkit/backend/internal/placement"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
 
-func publicAgent(a repository.Agent) map[string]any {
+func (s *Server) publicAgent(a repository.Agent) map[string]any {
+	backup := placement.PublicBackupTarget(s.openBackupTarget(a))
 	return map[string]any{
 		"id": a.ID, "name": a.Name, "url": a.URL, "status": a.Status, "state": a.State,
 		"region": a.Region, "arch": a.Arch, "host_mode": a.HostMode,
-		"public_ipv4": a.PublicIPv4, "public_ipv6": a.PublicIPv6,
+		"public_ipv4": a.PublicIPv4, "public_ipv6": a.PublicIPv6, "ingress_endpoint": a.IngressEndpoint,
+		"backup_target": backup, "backup_target_configured": backup["backup_target_configured"],
 		"capabilities":            json.RawMessage(emptyJSON(a.CapabilitiesJSON, "[]")),
 		"capacity_cpu_millicores": a.CapacityCPUMillicores, "capacity_ram_mb": a.CapacityRAMMB,
 		"capacity_disk_mb": a.CapacityDiskMB, "capacity_max_tenants": a.CapacityMaxTenants,
@@ -68,7 +71,7 @@ func (s *Server) handleAdminAgentAction(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 		_ = s.audit(r.Context(), &p.User, "admin.agent.state", fmt.Sprintf("agent:%d", agent.ID), "success", fmt.Sprintf(`{"state":%q}`, agent.State))
-		writeJSON(w, http.StatusOK, map[string]any{"agent": publicAgent(agent)})
+		writeJSON(w, http.StatusOK, map[string]any{"agent": s.publicAgent(agent)})
 	case "capacity":
 		if r.Method != http.MethodPatch && r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
@@ -131,7 +134,7 @@ func (s *Server) handleAdminAgentAction(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 		_ = s.audit(r.Context(), &p.User, "admin.agent.capacity", fmt.Sprintf("agent:%d", agent.ID), "success", "{}")
-		writeJSON(w, http.StatusOK, map[string]any{"agent": publicAgent(agent)})
+		writeJSON(w, http.StatusOK, map[string]any{"agent": s.publicAgent(agent)})
 	case "rotate-key":
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
@@ -192,7 +195,74 @@ func (s *Server) handleAdminAgentAction(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 		_ = s.audit(r.Context(), &p.User, "admin.agent.rotate_key", fmt.Sprintf("agent:%d", agent.ID), "success", fmt.Sprintf(`{"action":%q}`, req.Action))
-		writeJSON(w, http.StatusOK, map[string]any{"agent": publicAgent(agent)})
+		writeJSON(w, http.StatusOK, map[string]any{"agent": s.publicAgent(agent)})
+	case "topology":
+		if r.Method != http.MethodPut && r.Method != http.MethodPatch && r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+			return
+		}
+		var req struct {
+			PublicIPv4      *string                 `json:"public_ipv4"`
+			PublicIPv6      *string                 `json:"public_ipv6"`
+			IngressEndpoint *string                 `json:"ingress_endpoint"`
+			BackupTarget    *placement.BackupTarget `json:"backup_target"`
+		}
+		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if req.PublicIPv4 != nil {
+			value, err := placement.ValidatePublicIPv4(*req.PublicIPv4)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			agent.PublicIPv4 = value
+		}
+		if req.PublicIPv6 != nil {
+			value, err := placement.ValidatePublicIPv6(*req.PublicIPv6)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			agent.PublicIPv6 = value
+		}
+		if req.IngressEndpoint != nil {
+			value, err := placement.ValidateIngressEndpoint(*req.IngressEndpoint)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			agent.IngressEndpoint = value
+		}
+		if req.BackupTarget != nil {
+			current := s.openBackupTarget(agent)
+			next := *req.BackupTarget
+			if next.AccessKey == "" {
+				next.AccessKey = current.AccessKey
+			}
+			if next.SecretKey == "" {
+				next.SecretKey = current.SecretKey
+			}
+			normalized, err := placement.NormalizeBackupTarget(next)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			sealed, err := s.sealBackupTarget(agent.ID, normalized)
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "store backup target failed"})
+				return
+			}
+			agent.BackupTargetJSON = sealed
+		}
+		agent, err = s.store.Agents().Update(r.Context(), agent)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update agent topology failed"})
+			return
+		}
+		_ = s.audit(r.Context(), &p.User, "admin.agent.topology", fmt.Sprintf("agent:%d", agent.ID), "success", "{}")
+		writeJSON(w, http.StatusOK, map[string]any{"agent": s.publicAgent(agent)})
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	}

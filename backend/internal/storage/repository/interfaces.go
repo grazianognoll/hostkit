@@ -44,6 +44,7 @@ type Store interface {
 	RecoveryCodes() RecoveryCodeRepository
 	Agents() AgentRepository
 	Placements() PlacementRepository
+	Migrations() MigrationRepository
 	WithDatabaseTransaction(context.Context, int64, func(context.Context) error) error
 	DatabaseOperation(context.Context, string, int64, int64) (DatabaseOperation, error)
 	SetDatabaseOperation(context.Context, string, int64, int64, DatabaseOperation) error
@@ -194,6 +195,15 @@ type PlacementRepository interface {
 	Upsert(context.Context, TenantPlacement) (TenantPlacement, error)
 	ByTenantID(context.Context, int64) (TenantPlacement, error)
 	DeleteByTenantID(context.Context, int64) error
+}
+
+type MigrationRepository interface {
+	Create(context.Context, TenantMigration) (TenantMigration, error)
+	Update(context.Context, TenantMigration) (TenantMigration, error)
+	ByID(context.Context, int64) (TenantMigration, error)
+	ByIdempotencyKey(context.Context, string) (TenantMigration, error)
+	ActiveByTenantID(context.Context, int64) (TenantMigration, error)
+	List(context.Context, int) ([]TenantMigration, error)
 }
 
 var ErrDatabaseLimit = errors.New("database limit reached")

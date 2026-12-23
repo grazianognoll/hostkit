@@ -28,6 +28,7 @@ const admin = [
   ["Operations", [
     ["Jobs", "/admin/jobs", "activity"], ["Notifications", "/admin/notifications", "mail"], ["Health", "/admin/health", "activity"],
     ["Backups", "/admin/backups", "archive"], ["cPanel imports", "/admin/cpanel", "archive"], ["Agents", "/admin/agents", "database"],
+    ["Migrations", "/admin/migrations", "activity"],
   ]],
   ["Platform", [["Features", "/admin/features", "grid"], ["Settings", "/admin/settings", "grid"], ["Security", "/admin/security", "shield"], ["API keys", "/admin/api-keys", "key"]]],
   ["Account", account],
