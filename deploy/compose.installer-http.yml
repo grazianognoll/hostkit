@@ -1,0 +1,32 @@
+# Public HTTP panel for first-run installs that do not yet have a DNS name.
+services:
+  backend:
+    environment:
+      COOKIE_INSECURE: "1"
+      WEBAUTHN_RPID: "${HOSTKIT_PANEL_HOST:?Set HOSTKIT_PANEL_HOST}"
+      WEBAUTHN_ORIGIN: "${HOSTKIT_PANEL_ORIGIN:?Set HOSTKIT_PANEL_ORIGIN}"
+      TRUSTED_PROXY_CIDRS: 172.31.252.2/32
+    ports: !reset []
+    networks: [default, agent-control, panel-ingress]
+    labels:
+      traefik.enable: "true"
+      hostkit.edge: hostkit-edge
+      traefik.docker.network: hostkit-panel-ingress
+      traefik.http.routers.hostkit-panel-api.rule: "PathPrefix(`/api/`) || PathPrefix(`/hooks/deploy/`) || Path(`/llms.txt`) || Path(`/mcp`) || Path(`/readyz`) || Path(`/healthz`)"
+      traefik.http.routers.hostkit-panel-api.priority: "10001"
+      traefik.http.routers.hostkit-panel-api.entrypoints: web
+      traefik.http.services.hostkit-panel-api.loadbalancer.server.port: "8080"
+  frontend:
+    build:
+      args:
+        NEXT_PUBLIC_API_BASE: "${HOSTKIT_PANEL_ORIGIN:?Set HOSTKIT_PANEL_ORIGIN}"
+    ports: !reset []
+    networks: !override [panel-ingress]
+    labels:
+      traefik.enable: "true"
+      hostkit.edge: hostkit-edge
+      traefik.docker.network: hostkit-panel-ingress
+      traefik.http.routers.hostkit-panel.rule: "PathPrefix(`/`)"
+      traefik.http.routers.hostkit-panel.priority: "10000"
+      traefik.http.routers.hostkit-panel.entrypoints: web
+      traefik.http.services.hostkit-panel.loadbalancer.server.port: "3000"

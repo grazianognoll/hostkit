@@ -89,7 +89,7 @@ func (s *Server) syncInvoiceEvent(ctx context.Context, event stripe.Event) error
 		}
 		// Stripe invoices have no revision field. Read the current invoice while
 		// holding the same tenant lock used by resync and customer binding.
-		invoice, err := s.cfg.Stripe.Client.V1Invoices.Retrieve(ctx, ref.ID, nil)
+		invoice, err := s.stripe().Client.V1Invoices.Retrieve(ctx, ref.ID, nil)
 		if err != nil {
 			var upstream *stripe.Error
 			if errors.As(err, &upstream) && upstream.Code == stripe.ErrorCodeResourceMissing {
@@ -140,7 +140,7 @@ func billingOffset(r *http.Request) (int, error) {
 }
 
 func (s *Server) handleStripeInvoices(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.Stripe == nil && s.cfg.PaymentGateway == nil {
+	if s.stripe() == nil && s.cfg.PaymentGateway == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -173,7 +173,7 @@ func (s *Server) handleStripeInvoices(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if r.Method == http.MethodPost {
-		if s.cfg.Stripe == nil {
+		if s.stripe() == nil {
 			http.NotFound(w, r)
 			return
 		}
@@ -194,7 +194,7 @@ func (s *Server) handleStripeInvoices(w http.ResponseWriter, r *http.Request) {
 			}
 			params := &stripe.InvoiceListParams{Customer: stripe.String(state.CustomerID)}
 			params.Limit = stripe.Int64(100)
-			for invoice, err := range s.cfg.Stripe.Client.V1Invoices.List(ctx, params).All(ctx) {
+			for invoice, err := range s.stripe().Client.V1Invoices.List(ctx, params).All(ctx) {
 				if err != nil {
 					return err
 				}

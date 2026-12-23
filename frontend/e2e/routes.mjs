@@ -36,4 +36,7 @@ export const routes = [
   ["/auth/forgot-password", "Forgot your password?", null],
   ["/auth/reset-password", "Reset your password", null],
   ["/login", "Sign in", null],
+  ["/setup", "Set up HostKit", null],
+  ["/signup", "Create your account", null],
+  ["/admin/settings", "Platform settings", "admin"],
 ].map(([url, heading, role, pattern, tabs = []]) => ({ url, heading, role, pattern: pattern ?? url.split("?")[0], tabs }));

@@ -165,3 +165,11 @@ func (s *Store) Cron() repository.CronRepository { return repository.SQLCron{DB:
 func (s *Store) WordPress() repository.WordPressRepository {
 	return repository.SQLWordPress{DB: s.db}
 }
+
+func (s *Store) Setup() repository.SetupRepository {
+	return repository.SQLSetup{DB: s.db, Postgres: true}
+}
+
+func (s *Store) PanelSettings() repository.PanelSettingsRepository {
+	return repository.SQLPanelSettings{DB: s.db, Postgres: true}
+}

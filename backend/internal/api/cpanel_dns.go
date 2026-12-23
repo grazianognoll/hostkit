@@ -119,7 +119,7 @@ func (s *Server) cutoverProvider(scope cutoverScope) (cutoverDNSProvider, error)
 	if scope.mail.DNSProvider != "cloudflare" {
 		return nil, nil
 	}
-	token := os.Getenv("HOSTKIT_CLOUDFLARE_TOKEN")
+	token := s.cloudflareToken()
 	if scope.mail.DNSToken != "" {
 		raw, err := s.cfg.JobSecrets.Open(scope.mail.DNSToken, mailTokenAAD(scope.mail))
 		if err != nil || len(raw) == 0 {

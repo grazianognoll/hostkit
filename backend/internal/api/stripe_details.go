@@ -24,7 +24,7 @@ type billingDiscount struct {
 }
 
 func (s *Server) handleStripeDetails(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.Stripe == nil {
+	if s.stripe() == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -43,7 +43,7 @@ func (s *Server) handleStripeDetails(w http.ResponseWriter, r *http.Request) {
 		if err != nil || state.CustomerID == "" {
 			return err
 		}
-		for id, err := range s.cfg.Stripe.Client.V1TaxIDs.List(ctx, &stripe.TaxIDListParams{Customer: stripe.String(state.CustomerID)}).All(ctx) {
+		for id, err := range s.stripe().Client.V1TaxIDs.List(ctx, &stripe.TaxIDListParams{Customer: stripe.String(state.CustomerID)}).All(ctx) {
 			if err != nil {
 				return err
 			}
@@ -85,7 +85,7 @@ func (s *Server) ownedStripeSubscription(ctx context.Context, customer, subscrip
 	if expand {
 		p.AddExpand("discounts.source.coupon")
 	}
-	sub, err := s.cfg.Stripe.Client.V1Subscriptions.Retrieve(ctx, subscription, p)
+	sub, err := s.stripe().Client.V1Subscriptions.Retrieve(ctx, subscription, p)
 	if err != nil {
 		return nil, err
 	}

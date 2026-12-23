@@ -26,8 +26,13 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [sso, setSso] = useState(null);
   const codeRef = useRef(null);
+  const [signupEnabled, setSignupEnabled] = useState(false);
   useEffect(() => { if (challenge) codeRef.current?.focus(); }, [challenge, method]);
   useEffect(() => {
+    api("/api/setup/status", { redirectOnUnauthorized: false }).then((payload) => {
+      if (payload.required) window.location.replace("/setup");
+      setSignupEnabled(payload.signup_enabled === true);
+    }).catch(() => {});
     const params = new URLSearchParams(window.location.search);
     if (params.get("sso_error")) setError("SSO sign-in failed. Try again or use your local account.");
     if (params.get("sso_enroll") && params.get("csrf")) {
@@ -120,6 +125,6 @@ export default function LoginPage() {
       const next = safeRedirect(new URLSearchParams(window.location.search).get("next"));
       window.location.assign(apiURL("/api/auth/oidc/start") + (next ? "?next=" + encodeURIComponent(next) : ""));
     }}>Sign in with SSO</Button></p>}
-    <p className="auth-footer"><Link href="/auth/forgot-password">Forgot password?</Link></p>
+    <p className="auth-footer"><Link href="/auth/forgot-password">Forgot password?</Link>{signupEnabled && <> · <Link href="/signup">Create an account</Link></>}</p>
   </AuthLayout>;
 }

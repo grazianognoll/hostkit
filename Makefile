@@ -46,6 +46,10 @@ agent-test-integration:
 frontend-lint:
 	@npm --prefix frontend run lint
 
+.PHONY: install-lint
+install-lint:
+	@scripts/test-install.sh
+
 frontend-test:
 	@npm --prefix frontend run test
 

@@ -67,6 +67,49 @@ func FromEnv(store repository.Store, box *secretbox.Box) (*Service, error) {
 
 func (s *Service) Enabled() bool { return s != nil && s.transport != nil }
 
+type SMTPConfig struct {
+	Host, Port, Username, Password, From, PublicURL string
+}
+
+func (s *Service) ConfigureSMTP(cfg SMTPConfig) error {
+	if s == nil {
+		return errors.New("notification service unavailable")
+	}
+	if strings.TrimSpace(cfg.Host) == "" {
+		s.transport, s.from, s.publicURL = nil, "", ""
+		return nil
+	}
+	port := cfg.Port
+	if port == "" {
+		port = "587"
+	}
+	if (port != "587" && port != "465") || !ValidAddress(cfg.From) ||
+		cfg.Username == "" || cfg.Password == "" || strings.ContainsAny(cfg.Host+cfg.Username+cfg.Password, "\x00\r\n") ||
+		strings.ContainsAny(cfg.Host, " /\\\t") {
+		return errors.New("invalid SMTP submission configuration")
+	}
+	publicURL := strings.TrimRight(cfg.PublicURL, "/")
+	u, err := url.Parse(publicURL)
+	if err != nil || !validHTTPS(publicURL) || u.Path != "" || u.ForceQuery || u.RawQuery != "" || strings.Contains(publicURL, "#") || len(publicURL) > 512 {
+		return errors.New("HOSTKIT_PUBLIC_URL must be an HTTPS origin")
+	}
+	s.transport = &smtpTransport{host: cfg.Host, port: port, username: cfg.Username, password: cfg.Password, from: cfg.From, implicitTLS: port == "465"}
+	s.from, s.publicURL = cfg.From, publicURL
+	if s.Product == "" {
+		s.Product = "HostKit"
+	}
+	return nil
+}
+
+func ProbeSMTP(ctx context.Context, cfg SMTPConfig) error {
+	port := cfg.Port
+	if port == "" {
+		port = "587"
+	}
+	transport := &smtpTransport{host: cfg.Host, port: port, username: cfg.Username, password: cfg.Password, from: cfg.From, implicitTLS: port == "465"}
+	return transport.Probe(ctx)
+}
+
 func (s *Service) EnqueueUser(ctx context.Context, key, template string, userID int64, p Params) error {
 	if s == nil {
 		return nil

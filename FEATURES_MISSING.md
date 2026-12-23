@@ -22,6 +22,7 @@
 - Optional Stripe subscriptions with hosted Checkout and Customer Portal, linked plan prices, and billing-specific grace, suspension and recovery.
 - Opt-in recreation for missing managed databases, logins, grants, mail resources and routes on running sites. Manual recreation uses the same tenant safeguards. Recovery creates empty databases and mailboxes, and affected users must set a new password.
 - Production installation and upgrade instructions, secret generation, doctor, SQLite/PostgreSQL migration parity and a disposable Compose smoke workflow.
+- One-line Ubuntu/Debian installer, first-run web setup wizard, and optional customer self-signup.
 
 - Compose-only panel, database, agent and OpenSSH SFTP stack with loop-backed ext4 disk limits when the host supports them. The standalone smoke flow exercises SFTP, quota enforcement or panel fallback, and restic recovery.
 - Native Linux arm64 standalone image builds and an opt-in database memory overlay for Raspberry Pi 4 (8 GB). Physical Pi load and loop-quota testing is pending. [Raspberry Pi installation](docs/INSTALL.md#raspberry-pi--low-memory)
