@@ -39,7 +39,7 @@ Webhook event IDs are stored in `payment_gateway_events`. A duplicate delivery i
 
 ### Manual QA for payment-gateway
 
-1. Apply migrations, including `0057_oidc_payment_gateway.sql` on SQLite or `0047_oidc_payment_gateway.sql` on PostgreSQL.
+1. Apply migrations, including `0058_oidc_payment_gateway.sql` on SQLite or `0048_oidc_payment_gateway.sql` on PostgreSQL.
 2. Run a disposable payment-gateway and create a HostKit application API key and signing secret.
 3. Set `HOSTKIT_BILLING_PROVIDER=payment_gateway` and the gateway URL, API key, and webhook secret. Restart the API.
 4. Create an active plan with a price. Sign in as a client, open **My Billing**, and complete checkout on the gateway payment page.
@@ -48,8 +48,6 @@ Webhook event IDs are stored in `payment_gateway_events`. A duplicate delivery i
 7. Post a callback with a bad signature and confirm HTTP 400. Disable the provider and confirm standalone Stripe or manual billing still works.
 
 ## Configure a Stripe test deployment
-
-## Configure a test deployment
 
 1. Use a Stripe sandbox and a disposable HostKit database. Apply all migrations before starting the API, including `0053_stripe_invoices.sql` on SQLite or `0043_stripe_invoices.sql` on PostgreSQL, and the later OIDC/payment-gateway migration.
 2. In the sandbox, configure the Customer Portal to allow payment-method updates, invoice history, and customer information updates for name, billing address and tax ID. HostKit uses the default portal configuration for the Stripe account and mode. To allow upgrades and downgrades, enable subscription updates and select only recurring Prices linked to HostKit plans. Keep each subscription to one fixed-price item with quantity one. Configure Stripe’s retry and final dunning actions to match your grace policy. [Stripe Customer Portal configuration](https://docs.stripe.com/customer-management/configure-portal)

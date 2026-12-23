@@ -38,6 +38,7 @@ type Store interface {
 	FeatureToggles() FeatureToggleRepository
 	MailcowDomains() MailcowDomainRepository
 	MailcowMailboxes() MailcowMailboxRepository
+	WebmailSSO() WebmailSSORepository
 	PasswordResetTokens() PasswordResetTokenRepository
 	RecoveryCodes() RecoveryCodeRepository
 	Agents() AgentRepository

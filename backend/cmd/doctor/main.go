@@ -256,6 +256,10 @@ func (r *report) agent(client *agentclient.Client) {
 	if mailconfig.Backend() == "docker-mailserver" && mailconfig.WebmailURL() != "" {
 		r.check("Webmail container", mail.Backend == "docker-mailserver" && mail.Checks["webmail_container"] == "ok",
 			"check the Roundcube profile, container health, and HOSTKIT_WEBMAIL_HOST on the agent")
+		r.check("Webmail SSO master", mail.Checks["webmail_sso"] == "ok",
+			"apply the Roundcube overlay so DMS has the hostkit-webmail master account")
+		r.check("Webmail SSO secret", mailconfig.SSOConfigured(),
+			"set HOSTKIT_WEBMAIL_SSO_SECRET to the same 32+ character value on the API and Roundcube")
 	}
 }
 

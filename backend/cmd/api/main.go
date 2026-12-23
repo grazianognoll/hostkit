@@ -69,6 +69,9 @@ func main() {
 		slog.Error("webmail configuration", "error", err)
 		os.Exit(1)
 	}
+	if mailconfig.Backend() == "docker-mailserver" && mailconfig.WebmailURL() != "" && !mailconfig.SSOConfigured() {
+		slog.Warn("Roundcube webmail SSO is disabled until HOSTKIT_WEBMAIL_SSO_SECRET is set")
+	}
 
 	var store repository.Store
 	dbDriver := storage.Driver(dbPath)
