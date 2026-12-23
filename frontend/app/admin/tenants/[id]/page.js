@@ -6,6 +6,7 @@ import Link from "next/link";
 import { AppShell } from "../../../../components/layout/app-shell";
 import { AdminSection, Resource, useOperation } from "../../../../components/admin-operations";
 import { AdminLink } from "../../../../components/admin-fields";
+import { MigrateTenant } from "../../migrations/page";
 import { AdminTenantDeletion } from "../../../../components/admin-tenant-deletion";
 import { AdminTenantPlan } from "../../../../components/admin-tenant-plan";
 import { AdminBackupPanel } from "../../../../components/admin-backups";
@@ -86,6 +87,8 @@ function Overview({ tenant, user, busy, onQueued }) {
   const confirm = useConfirm();
   const statusMutation = useMutation("/api/admin/tenants/status");
   const impersonation = useMutation("/api/admin/impersonation/start");
+  const agents = useApi("/api/admin/agents");
+  const [migrateOpen, setMigrateOpen] = useState(false);
   const suspend = status === "active";
   const action = { active: "Suspend services", suspended: "Resume services", provisioning: "Activate services" }[status];
   async function change() {
@@ -116,7 +119,9 @@ function Overview({ tenant, user, busy, onQueued }) {
         disabled={busy || impersonation.loading} disabledReason="Wait for the current tenant operation to finish.">{action}</Button>}
       <Button variant="secondary" onClick={viewAsTenant} loading={impersonation.loading} disabled={!user || !action || operation.busy}
         disabledReason={!user ? "The tenant audit log must identify the provisioned client account." : "Wait for the current request."}>View as tenant</Button>
+      <Button variant="secondary" onClick={() => setMigrateOpen(true)}>Migrate tenant</Button>
     </div>
+    {migrateOpen && <MigrateTenant tenants={[{ ID: id, ClientName: name }]} agents={agents.data?.agents ?? []} tenantId={id} close={() => setMigrateOpen(false)} />}
     <Disclosure summary="Account security guidance">
       <p>Ask the client account holder to set up MFA and recovery codes in Account security. In Access settings, they can add an SSH key and test it before switching to key-only SFTP.</p>
     </Disclosure>

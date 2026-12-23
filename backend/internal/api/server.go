@@ -332,6 +332,10 @@ func (s *Server) routes() *routeMux {
 	register("/api/admin/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet), sessionOnly)
 	register("/api/admin/tenants/{tenant}/billing/outbox", s.withBrowserOrigin(admin(s.handleBillingOutbox), http.MethodGet, http.MethodPost), sessionOnly)
 	register("/api/admin/tenants/{tenant}/deletion", s.withBrowserOrigin(admin(s.handleTenantDeletion), GET, POST), sessionOnly)
+	register("/api/admin/tenants/{tenant}/migrations", s.withBrowserOrigin(admin(s.handleAdminTenantMigrations), POST), sessionOnly)
+	register("GET /api/admin/tenants/{tenant}/dns-targets", admin(s.handleAdminTenantDNSTargets), sessionOnly)
+	register("/api/admin/migrations", s.withBrowserOrigin(admin(s.handleAdminMigrations), GET), sessionOnly)
+	register("/api/admin/migrations/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminMigrationByID), repository.RoleAdmin))), sessionOnly)
 	register("GET /api/admin/tenants/{tenant}/cron", admin(s.handleAdminCron), sessionOnly)
 	register("/api/admin/tenants/{tenant}/plan", admin(s.handleTenantPlan), sessionOnly)
 	register("/api/admin/tenants/{tenant}/billing/usage", admin(s.handleBillingUsage), sessionOnly)
@@ -2242,7 +2246,7 @@ func (s *Server) handleAdminAgents(w http.ResponseWriter, r *http.Request) {
 		// Mask tokens in response
 		var safe []map[string]any
 		for _, a := range agents {
-			safe = append(safe, publicAgent(a))
+			safe = append(safe, s.publicAgent(a))
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"agents": safe})
 	case http.MethodPost:
@@ -2298,7 +2302,7 @@ func (s *Server) handleAdminAgentByID(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "agent not found"})
 			return
 		}
-		writeJSON(w, http.StatusOK, publicAgent(agent))
+		writeJSON(w, http.StatusOK, s.publicAgent(agent))
 	case http.MethodPatch:
 		agent, err := s.store.Agents().ByID(r.Context(), agentID)
 		if err != nil {

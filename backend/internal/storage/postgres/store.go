@@ -71,6 +71,10 @@ func (s *Store) Placements() repository.PlacementRepository {
 	return repository.SQLPlacements{DB: s.db}
 }
 
+func (s *Store) Migrations() repository.MigrationRepository {
+	return repository.SQLMigrations{DB: s.db, Postgres: true}
+}
+
 type userRepo struct{ db *sql.DB }
 type agentRepo struct{ db *sql.DB }
 type tenantRepo struct{ db *sql.DB }

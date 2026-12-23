@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/jobs"
+	"github.com/emanuele/hostkit/backend/internal/placement"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"golang.org/x/net/publicsuffix"
 )
@@ -76,6 +77,10 @@ func newDomainToken() string {
 }
 
 func (d domainDNS) check(ctx context.Context, hostname, token string, ownership bool) (bool, string) {
+	return d.checkIPs(ctx, hostname, token, ownership, d.publicIPs)
+}
+
+func (d domainDNS) checkIPs(ctx context.Context, hostname, token string, ownership bool, publicIPs map[netip.Addr]bool) (bool, string) {
 	if len(d.resolvers) == 0 {
 		return false, "unchecked"
 	}
@@ -101,7 +106,7 @@ func (d domainDNS) check(ctx context.Context, hostname, token string, ownership 
 				}
 			}
 			result.pointing = "unconfigured"
-			if len(d.publicIPs) > 0 {
+			if len(publicIPs) > 0 {
 				lookup, cancel := context.WithTimeout(ctx, 2*time.Second)
 				// The upstream resolver follows CNAMEs to terminal A/AAAA records.
 				ips, err := resolver.LookupIPs(lookup, hostname+".")
@@ -112,7 +117,7 @@ func (d domainDNS) check(ctx context.Context, hostname, token string, ownership 
 				default:
 					result.pointing = "pointing"
 					for _, ip := range ips {
-						if !d.publicIPs[ip.Unmap()] {
+						if !publicIPs[ip.Unmap()] {
 							result.pointing = "mismatch"
 							break
 						}
@@ -124,7 +129,7 @@ func (d domainDNS) check(ctx context.Context, hostname, token string, ownership 
 	}
 	verified := ownership
 	pointing := "unconfigured"
-	if len(d.publicIPs) > 0 {
+	if len(publicIPs) > 0 {
 		pointing = "pointing"
 	}
 	for range d.resolvers {
@@ -154,11 +159,11 @@ func (s *Server) checkDomain(ctx context.Context, domain repository.Domain) (rep
 	}
 	status := domain.VerificationStatus
 	checkOwnership := status == "verified" || ((status == "pending" || status == "failed") && stamp < domain.ClaimExpiresAt)
-	match, pointing := s.domainDNS.check(ctx, domain.Hostname, domain.VerificationToken, checkOwnership)
 	site, err := s.store.Sites().ByID(ctx, domain.SiteID)
 	if err != nil {
 		return domain, err
 	}
+	match, pointing := s.domainDNS.checkIPs(ctx, domain.Hostname, domain.VerificationToken, checkOwnership, s.tenantPublicIPs(ctx, site.TenantID))
 	link, err := s.store.WordPress().Staging(ctx, site.TenantID, site.ID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return domain, err
@@ -342,4 +347,19 @@ func (s *Server) retryDomainRouting(ctx context.Context) {
 			slog.Error("enqueue website route retry", "site_id", site.ID, "error", err)
 		}
 	}
+}
+
+func (s *Server) tenantPublicIPs(ctx context.Context, tenantID int64) map[netip.Addr]bool {
+	targets, err := placement.PublicIPsForTenant(ctx, s.store, tenantID, s.domainDNS.publicIPs)
+	if err != nil || len(targets.AddressSet) == 0 {
+		return s.domainDNS.publicIPs
+	}
+	out := make(map[netip.Addr]bool, len(s.domainDNS.publicIPs)+len(targets.AddressSet))
+	for ip := range s.domainDNS.publicIPs {
+		out[ip] = true
+	}
+	for ip := range targets.AddressSet {
+		out[ip] = true
+	}
+	return out
 }

@@ -1670,6 +1670,8 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		host_mode TEXT NOT NULL DEFAULT '',
 		public_ipv4 TEXT NOT NULL DEFAULT '',
 		public_ipv6 TEXT NOT NULL DEFAULT '',
+		ingress_endpoint TEXT NOT NULL DEFAULT '',
+		backup_target_json TEXT NOT NULL DEFAULT '',
 		capabilities_json TEXT NOT NULL DEFAULT '[]',
 		capacity_cpu_millicores INTEGER NOT NULL DEFAULT 0,
 		capacity_ram_mb INTEGER NOT NULL DEFAULT 0,
@@ -1700,6 +1702,25 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		state TEXT NOT NULL DEFAULT 'active',
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE TABLE tenant_migrations (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		tenant_id INTEGER NOT NULL,
+		source_node_id INTEGER,
+		target_node_id INTEGER NOT NULL,
+		status TEXT NOT NULL DEFAULT 'planned',
+		placement_generation INTEGER NOT NULL DEFAULT 1,
+		reserved_cpu_millicores INTEGER NOT NULL DEFAULT 0,
+		reserved_ram_mb INTEGER NOT NULL DEFAULT 0,
+		reserved_disk_mb INTEGER NOT NULL DEFAULT 0,
+		reserved_tenants INTEGER NOT NULL DEFAULT 1,
+		current_job_id INTEGER,
+		error TEXT NOT NULL DEFAULT '',
+		actor_id INTEGER,
+		idempotency_key TEXT UNIQUE,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		completed_at DATETIME
 	);
 	CREATE TABLE managed_databases (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,

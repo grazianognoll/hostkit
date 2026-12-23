@@ -259,7 +259,7 @@ func allowedDuringSuspension(action string) bool {
 func createsTenantDirectory(action string) bool {
 	switch action {
 	case ActionTenantDeletionSuspend, ActionCreateLinuxUser, ActionScaffoldTenantFiles, ActionDeployTenantStack,
-		ActionSiteDeploy, ActionSiteStart:
+		ActionSiteDeploy, ActionSiteStart, ActionTenantMigrationStage:
 		return true
 	default:
 		return false

@@ -282,7 +282,8 @@ func (s *Server) previewCPanelDNS(ctx context.Context, id string, scope cutoverS
 		}
 		return preview, err
 	}
-	if len(s.domainDNS.publicIPs) == 0 {
+	ips := s.tenantPublicIPs(ctx, scope.tenant)
+	if len(ips) == 0 {
 		return unavailable(errCutoverIPs)
 	}
 
@@ -302,7 +303,7 @@ func (s *Server) previewCPanelDNS(ctx context.Context, id string, scope cutoverS
 		return unavailable(err)
 	}
 	sortDNSRecords(preview.Current)
-	preview.Target = targetCPanelDNS(scope.archive, scope.web, s.domainDNS.publicIPs, mail, preview.Current)
+	preview.Target = targetCPanelDNS(scope.archive, scope.web, ips, mail, preview.Current)
 	check := s.cutoverDNSNameCheck(ctx, scope, preview.Current)
 	filtered := preview.Target[:0]
 	for _, record := range preview.Target {

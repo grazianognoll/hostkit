@@ -11,6 +11,17 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
 
+func ForJob(ctx context.Context, store repository.Store, fallback *Client, tenant repository.Tenant, job repository.Job) (*Client, error) {
+	if job.NodeID != nil {
+		generation := int64(0)
+		if job.PlacementGeneration != nil {
+			generation = *job.PlacementGeneration
+		}
+		return clientForNode(ctx, store, *job.NodeID, generation)
+	}
+	return ForTenant(ctx, store, fallback, tenant)
+}
+
 func ForTenant(ctx context.Context, store repository.Store, fallback *Client, tenant repository.Tenant) (*Client, error) {
 	placement, err := store.Placements().ByTenantID(ctx, tenant.ID)
 	if err == nil && placement.WebNodeID != nil {

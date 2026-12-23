@@ -297,7 +297,7 @@ func FenceJob(ctx context.Context, store repository.Store, job repository.Job) e
 	if err != nil {
 		return err
 	}
-	if job.PlacementGeneration != nil && *job.PlacementGeneration != placement.Generation {
+	if job.Type != TenantMigrationJob && job.PlacementGeneration != nil && *job.PlacementGeneration != placement.Generation {
 		return fmt.Errorf("%w: job generation %d, current generation %d", ErrStaleGeneration, *job.PlacementGeneration, placement.Generation)
 	}
 	nodeID := job.NodeID

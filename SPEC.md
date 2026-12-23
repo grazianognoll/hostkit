@@ -30,7 +30,7 @@ The panel provides self-service tools for clients and management/provisioning to
 ### Out of Scope (v1)
 
 - Customer self-service account deletion
-- Reseller billing, branding and managed tenant migration. Phase 1 reseller ownership and multi-server node placement are implemented. See [Resellers](docs/RESELLERS.md), [Multi-server hosting](docs/MULTI-SERVER.md) and the [reseller and multi-server design](docs/design/RESELLERS-MULTISERVER.md).
+- Reseller billing and branding. Phase 1 reseller ownership and multi-server node placement, topology, and tenant migration are implemented. See [Resellers](docs/RESELLERS.md), [Multi-server hosting](docs/MULTI-SERVER.md) and the [reseller and multi-server design](docs/design/RESELLERS-MULTISERVER.md).
 - HostKit-generated invoices and metered payments
 - Domain ownership blocking, approval and periodic DNS revalidation
 - Multi-user client accounts (exactly one panel user per client in v1)

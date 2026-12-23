@@ -48,6 +48,8 @@ type Agent struct {
 	HostMode              string
 	PublicIPv4            string
 	PublicIPv6            string
+	IngressEndpoint       string
+	BackupTargetJSON      string `json:"-"`
 	CapabilitiesJSON      string
 	CapacityCPUMillicores int64
 	CapacityRAMMB         int64
@@ -79,6 +81,26 @@ type TenantPlacement struct {
 	State      string
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+}
+
+type TenantMigration struct {
+	ID                    int64
+	TenantID              int64
+	SourceNodeID          *int64
+	TargetNodeID          int64
+	Status                string
+	PlacementGeneration   int64
+	ReservedCPUMillicores int64
+	ReservedRAMMB         int64
+	ReservedDiskMB        int64
+	ReservedTenants       int64
+	CurrentJobID          *int64
+	Error                 string
+	ActorID               *int64
+	IdempotencyKey        *string
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+	CompletedAt           *time.Time
 }
 
 type Session struct {
