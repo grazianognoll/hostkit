@@ -5,7 +5,7 @@
 - `agent/` — privileged operations service (allowlisted actions only).
 - `frontend/` — Next.js app, UI components, pages.
 - `docs/` — ADRs, AI workflow, project documentation.
-- Root: `docker-compose.yml`, `Makefile`, `SPEC.md`, `ROADMAP.md`, `TASKS.md`.
+- Root: `docker-compose.yml`, `Makefile`, `SPEC.md`, `ROADMAP.md`, `TASKS.md`, `CHANGELOG.md`.
 
 ## Build, Test, and Development Commands
 - `make lint` — Go format/vet + frontend lint.

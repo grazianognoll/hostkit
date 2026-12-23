@@ -25,7 +25,7 @@
 - One-line Ubuntu/Debian installer, first-run web setup wizard, and optional customer self-signup.
 
 - Compose-only panel, database, agent and OpenSSH SFTP stack with loop-backed ext4 disk limits when the host supports them. The standalone smoke flow exercises SFTP, quota enforcement or panel fallback, and restic recovery.
-- Native Linux arm64 standalone image builds and an opt-in database memory overlay for Raspberry Pi 4 (8 GB). Physical Pi load and loop-quota testing is pending. [Raspberry Pi installation](docs/INSTALL.md#raspberry-pi--low-memory)
+- Native Linux arm64 standalone image builds and an opt-in database memory overlay for Raspberry Pi 4 (8 GB). Compose-only loop quotas, cron binds, archive deployments, WordPress health probes and concurrent site status were exercised on physical Pi 4 hardware; remaining live rechecks are listed in [ACCEPTANCE-v1.0.0.md](docs/ACCEPTANCE-v1.0.0.md). [Raspberry Pi installation](docs/INSTALL.md#raspberry-pi--low-memory)
 
 - Customer MCP over the panel HTTPS endpoint or stdio, a scriptable Go CLI, and copyable agent configurations in API key settings. Binary deployment upload uses the CLI or API. [Agent setup](docs/AGENTS.md) · [CLI](docs/CLI.md)
 
@@ -41,7 +41,7 @@
 
 ## Still missing
 
-- Reseller accounts, white-label panels, and reseller billing. Capacity-aware node placement and managed moves are also unimplemented. See the [reseller and multi-server design](docs/design/RESELLERS-MULTISERVER.md).
+- Reseller branding, reseller billing, reseller keys/MCP, managed tenant migration, multi-server failover and tenant moves. Reseller Phase 1 and multi-server Phase 1 placement are implemented. See [Resellers](docs/RESELLERS.md), [Multi-server hosting](docs/MULTI-SERVER.md) and the [design](docs/design/RESELLERS-MULTISERVER.md).
 
 - Automatic cPanel application configuration rewrites, PostgreSQL restore, and archive downloads using only a cPanel account token. Direct DNS mutation requires a configured Cloudflare zone and applies to HostKit-managed changes. Other providers and conflicting unmanaged records require operator action. [cPanel migration](docs/MIGRATION-CPANEL.md)
 

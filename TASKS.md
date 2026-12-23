@@ -9,7 +9,7 @@
 - [x] Tenant provisioning and suspension, SFTP policy, site runtimes and routing, disk quotas and per-tenant aggregate container limits.
 - [x] Administrator customer deletion with preview, checkpoints, cron cancellation, notification cleanup, backup retention or purge, and audited tombstones. [Customer deletion](docs/TENANT-DELETION.md)
 - [x] Release 0 [site file manager](docs/FILES.md) with bounded JSON transfers, webroot browsing, and file editing.
-- [ ] Streamed file transfers, archive creation and extraction.
+- [ ] Streamed file transfers, archive creation and extraction. **Phase 2**
 - [x] [One-click WordPress installation](docs/WORDPRESS.md) with managed MySQL, PHP settings, job resume, and one-time credentials.
 - [x] Read the installed WordPress core version and check for available core, plugin, and theme updates.
 - [x] Managed WordPress core, plugin, and theme updates with snapshots and automatic rollback.
@@ -32,29 +32,31 @@
 - [x] Standalone Compose mode with chrooted SFTP, loop-backed ext4 or measured quota, and a disposable provisioning and restore smoke flow.
 - [x] CI formatting, vet, race tests, frontend lint/test/build, logical schema parity and disposable Compose restore workflow.
 - [x] Multi-server Phase 1: node registry, capacity placement, job generation fencing and signing-key rotation. [Multi-server hosting](docs/MULTI-SERVER.md)
-
+- [x] Reseller tenancy Phase 1: operator backfill, scoped customer lifecycle, reseller plans and allocation ledger. See [Resellers](docs/RESELLERS.md).
 - [x] Opt-in and on-demand recreation of missing managed resources with throttling, alerts, auditing and password resets.
+- [x] Automated `v1.0.0` acceptance pass recorded in [ACCEPTANCE-v1.0.0.md](docs/ACCEPTANCE-v1.0.0.md).
+- [x] `v1.0.0` changelog and release checklist. See [CHANGELOG.md](CHANGELOG.md) and [RELEASE.md](docs/RELEASE.md).
 
 ## Operator acceptance
 
+These items need the target host and provider credentials. They are not automated in CI.
+
 - [ ] Exercise customer deletion with a disposable tenant on the Linux deployment, including the configured DNS, mail, billing, and backup providers.
-
-- Verify the cPanel workflow on a real WHM and UAPI source, including restricted SSH authorization and revocation, Debian or Ubuntu staging mounts, and a live test Cloudflare cutover and rollback.
-
+- [ ] Verify the cPanel workflow on a real WHM and UAPI source, including restricted SSH authorization and revocation, Debian or Ubuntu staging mounts, and a live test Cloudflare cutover and rollback.
 - [ ] Run the production guide with the systemd agent on Debian or Ubuntu and validate host firewall, SFTP, quotas and public HTTPS.
+- [ ] Reconfirm Raspberry Pi 4 Compose-only bring-up, doctor, SFTP, and loop quotas on the physical host after tagging.
 - [ ] Validate monitoring, real mail delivery, DNS changes, backup escrow and off-host restore.
 - [ ] Validate panel disaster recovery, customer PostgreSQL import and remote MySQL policy.
-- [ ] Complete acceptance and tag a release.
+- [ ] Complete the credentialed live checks in [ACCEPTANCE-v1.0.0.md](docs/ACCEPTANCE-v1.0.0.md).
+- [ ] Tag and publish `v1.0.0` after this release commit is on `main`. Follow [RELEASE.md](docs/RELEASE.md). Do not tag from a release-prep branch.
 
 ## Completed security follow-ups
 
 - [x] Isolate generated site bridges and FastCGI, authenticate agent transport, and enforce verified production customer database administration.
 
-## Open engineering work
+## Open engineering work (Phase 2+)
 
-- [x] Reseller tenancy Phase 1: operator backfill, scoped customer lifecycle, reseller plans and allocation ledger. See [Resellers](docs/RESELLERS.md).
 - [ ] Branding, reseller billing, reseller keys/MCP, and remaining multi-server topology and tenant migration. See the [design and implementation sequence](docs/design/RESELLERS-MULTISERVER.md).
-
 - [x] Agent-mediated PostgreSQL cleanup windows for hard-blocked databases.
 - [ ] General database credential rotation and table-level PostgreSQL ACL drift.
 - [ ] Certificate status and automated SMTP delivery probes.
@@ -62,7 +64,6 @@
 - [x] Cached Stripe invoice history and admin resync, tax ID display, Stripe Tax or manual rates, and audited coupons and promotion codes. [Stripe billing](docs/BILLING.md)
 - [ ] Stripe metered usage and HostKit-generated invoices.
 - [ ] Tenant automation credentials, team roles and richer client self-service. [Feature roadmap](ROADMAP_FEATURES.md)
-
 - [x] Versioned customer automation API, OpenAPI discovery, idempotency, confirmation, dry-run and job waiting. See [Customer API v1](docs/API-V1.md).
 - [x] Customer MCP over HTTP and stdio, a scriptable CLI, and copyable agent setup on the API keys page. See [Agent setup](docs/AGENTS.md) and [CLI](docs/CLI.md).
 - [x] Per-site PHP version, settings and optional modules with validated job application and rollback. Split access, web errors and PHP-FPM logs with time and text filters. [Website operations](docs/WEBSITES.md#php-settings)
