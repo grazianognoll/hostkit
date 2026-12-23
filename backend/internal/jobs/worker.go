@@ -20,6 +20,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/alerting"
 	"github.com/emanuele/hostkit/backend/internal/cpanel"
 	"github.com/emanuele/hostkit/backend/internal/notify"
+	"github.com/emanuele/hostkit/backend/internal/placement"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
@@ -128,6 +129,11 @@ func (w *Worker) processNext(ctx context.Context, claim func(context.Context) (r
 	}
 	ctx, stop := w.heartbeat(ctx, job)
 	defer stop()
+	if job.TenantID != nil {
+		if err := placement.FenceJob(ctx, w.store, job); err != nil {
+			return w.finish(ctx, job, repository.JobFailed, err.Error())
+		}
+	}
 	if job.Type == repository.TenantBackupExpiryJob {
 		return w.expireTenantBackups(ctx, job)
 	}

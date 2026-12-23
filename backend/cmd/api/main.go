@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"log/slog"
 	"net"
 	"net/http"
@@ -356,13 +357,23 @@ func main() {
 				}
 				for _, a := range agents {
 					hctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-					err := agentclient.New(a.URL, a.Token).Ping(hctx)
-					cancel()
+					client := agentclient.New(a.URL, a.Token)
+					if a.SigningKeyID != "" || a.TLSSAN != "" {
+						client = agentclient.NewForNode(a.URL, a.Token, a.SigningKeyID, "", 0, a.TLSSAN, nil)
+					}
+					err := client.Ping(hctx)
 					if err == nil {
-						_ = store.Agents().TouchLastSeen(ctx, a.ID)
+						report, capErr := client.Capabilities(hctx)
+						if capErr == nil {
+							raw, _ := json.Marshal(report.AllowedActions)
+							_ = store.Agents().UpdateHeartbeat(ctx, a.ID, report.AgentBuild, report.ProtocolVersion, string(raw), report.HostMode, report.Arch)
+						} else {
+							_ = store.Agents().TouchLastSeen(ctx, a.ID)
+						}
 					} else if a.Status == "active" {
 						slog.Warn("registered agent unreachable", "agent_id", a.ID)
 					}
+					cancel()
 				}
 			}
 		}

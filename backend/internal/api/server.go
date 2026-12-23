@@ -33,6 +33,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/mailconfig"
 	"github.com/emanuele/hostkit/backend/internal/notify"
 	"github.com/emanuele/hostkit/backend/internal/oidc"
+	"github.com/emanuele/hostkit/backend/internal/placement"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/go-webauthn/webauthn/protocol"
@@ -1556,6 +1557,7 @@ func (s *Server) handleAdminTenants(w http.ResponseWriter, r *http.Request) {
 			LinuxUser  string `json:"linux_user"` // Legacy input, ignored.
 			Password   string `json:"password"`
 			Address    string `json:"notification_email"`
+			NodeID     *int64 `json:"node_id"`
 		}
 		if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -1595,6 +1597,9 @@ func (s *Server) handleAdminTenants(w http.ResponseWriter, r *http.Request) {
 		err = s.store.WithDatabaseTransaction(r.Context(), 0, func(ctx context.Context) error {
 			tenant, err = s.store.Tenants().Create(ctx, repository.Tenant{ClientName: clientName, Status: "provisioning"})
 			if err != nil {
+				return err
+			}
+			if _, err = placement.PlaceTenant(ctx, s.store, tenant.ID, req.NodeID); err != nil {
 				return err
 			}
 			user, err = s.store.Users().Create(ctx, repository.User{
@@ -2233,10 +2238,7 @@ func (s *Server) handleAdminAgents(w http.ResponseWriter, r *http.Request) {
 		// Mask tokens in response
 		var safe []map[string]any
 		for _, a := range agents {
-			safe = append(safe, map[string]any{
-				"id": a.ID, "name": a.Name, "url": a.URL, "status": a.Status,
-				"last_seen_at": a.LastSeenAt, "created_at": a.CreatedAt,
-			})
+			safe = append(safe, publicAgent(a))
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"agents": safe})
 	case http.MethodPost:
@@ -2272,10 +2274,15 @@ func (s *Server) handleAdminAgents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminAgentByID(w http.ResponseWriter, r *http.Request) {
-	raw := strings.TrimPrefix(r.URL.Path, "/api/admin/agents/")
-	agentID, err := strconv.ParseInt(strings.Trim(raw, "/"), 10, 64)
+	raw := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/admin/agents/"), "/")
+	idPart, action, _ := strings.Cut(raw, "/")
+	agentID, err := strconv.ParseInt(idPart, 10, 64)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid agent id"})
+		return
+	}
+	if action != "" {
+		s.handleAdminAgentAction(w, r, agentID, action)
 		return
 	}
 	p := principalFromContext(r.Context())
@@ -2287,10 +2294,7 @@ func (s *Server) handleAdminAgentByID(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "agent not found"})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"id": agent.ID, "name": agent.Name, "url": agent.URL,
-			"status": agent.Status, "last_seen_at": agent.LastSeenAt,
-		})
+		writeJSON(w, http.StatusOK, publicAgent(agent))
 	case http.MethodPatch:
 		agent, err := s.store.Agents().ByID(r.Context(), agentID)
 		if err != nil {
@@ -2376,6 +2380,10 @@ func (s *Server) handleAdminTenantAssignAgent(w http.ResponseWriter, r *http.Req
 		}
 	}
 	tenant.AgentID = req.AgentID
+	if err := placement.ReassignTenant(r.Context(), s.store, tenant.ID, req.AgentID); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
 	tenant, err = s.store.Tenants().Update(r.Context(), tenant)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update tenant failed"})

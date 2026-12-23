@@ -37,12 +37,46 @@ type Tenant struct {
 }
 
 type Agent struct {
-	ID         int64
-	Name       string
-	URL        string
-	Token      string
-	Status     string
-	LastSeenAt *time.Time
+	ID                    int64
+	Name                  string
+	URL                   string
+	Token                 string `json:"-"`
+	Status                string
+	State                 string
+	Region                string
+	Arch                  string
+	HostMode              string
+	PublicIPv4            string
+	PublicIPv6            string
+	CapabilitiesJSON      string
+	CapacityCPUMillicores int64
+	CapacityRAMMB         int64
+	CapacityDiskMB        int64
+	CapacityMaxTenants    int64
+	ReservedCPUMillicores int64
+	ReservedRAMMB         int64
+	ReservedDiskMB        int64
+	ReservedTenants       int64
+	AgentBuild            string
+	ProtocolVersion       string
+	TLSSAN                string
+	SPKIPinsJSON          string
+	SigningKeyID          string
+	SecondarySigningKeyID string
+	SecondaryTokenEnc     string `json:"-"`
+	LastSeenAt            *time.Time
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+}
+
+type TenantPlacement struct {
+	TenantID   int64
+	WebNodeID  *int64
+	DBNodeID   *int64
+	MailNodeID *int64
+	Generation int64
+	Pinned     bool
+	State      string
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 }
@@ -147,23 +181,25 @@ const (
 )
 
 type Job struct {
-	WorkerID       string `json:"-"`
-	LeaseUntil     *time.Time
-	IdempotencyKey *string `json:"-"`
-	ID             int64
-	Type           string
-	Attempts       int
-	MaxAttempts    int
-	ActorID        int64
-	TenantID       *int64
-	Payload        string
-	Status         JobStatus
-	NextRunAt      *time.Time
-	StartedAt      *time.Time
-	FinishedAt     *time.Time
-	Error          *string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	WorkerID            string `json:"-"`
+	LeaseUntil          *time.Time
+	IdempotencyKey      *string `json:"-"`
+	ID                  int64
+	Type                string
+	Attempts            int
+	MaxAttempts         int
+	ActorID             int64
+	TenantID            *int64
+	NodeID              *int64
+	PlacementGeneration *int64
+	Payload             string
+	Status              JobStatus
+	NextRunAt           *time.Time
+	StartedAt           *time.Time
+	FinishedAt          *time.Time
+	Error               *string
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
 }
 
 type AuditAPIKey struct {

@@ -68,7 +68,11 @@ func (s *Store) FeatureToggles() repository.FeatureToggleRepository {
 }
 
 func (s *Store) Agents() repository.AgentRepository {
-	return &agentRepository{db: s.db}
+	return repository.SQLAgents{DB: s.db, Postgres: false}
+}
+
+func (s *Store) Placements() repository.PlacementRepository {
+	return repository.SQLPlacements{DB: s.db}
 }
 
 func (s *Store) ManagedDatabases() repository.ManagedDatabaseRepository {

@@ -30,6 +30,7 @@
 - [x] One-line installer, first-run setup wizard, and optional customer self-signup.
 - [x] Standalone Compose mode with chrooted SFTP, loop-backed ext4 or measured quota, and a disposable provisioning and restore smoke flow.
 - [x] CI formatting, vet, race tests, frontend lint/test/build, logical schema parity and disposable Compose restore workflow.
+- [x] Multi-server Phase 1: node registry, capacity placement, job generation fencing and signing-key rotation. [Multi-server hosting](docs/MULTI-SERVER.md)
 
 - [x] Opt-in and on-demand recreation of missing managed resources with throttling, alerts, auditing and password resets.
 
@@ -51,7 +52,7 @@
 ## Open engineering work
 
 - [x] Reseller tenancy Phase 1: operator backfill, scoped customer lifecycle, reseller plans and allocation ledger. See [Resellers](docs/RESELLERS.md).
-- [ ] Branding, reseller billing, reseller keys/MCP, and managed multi-server hosting. See the [design and implementation sequence](docs/design/RESELLERS-MULTISERVER.md).
+- [ ] Branding, reseller billing, reseller keys/MCP, and remaining multi-server topology and tenant migration. See the [design and implementation sequence](docs/design/RESELLERS-MULTISERVER.md).
 
 - [x] Agent-mediated PostgreSQL cleanup windows for hard-blocked databases.
 - [ ] General database credential rotation and table-level PostgreSQL ACL drift.

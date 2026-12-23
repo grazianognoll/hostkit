@@ -109,7 +109,8 @@ function Overview({ tenant, user, busy, onQueued }) {
     });
   }
   return <AdminSection title="Service status">
-    <KeyValue items={[["Status", <StatusPill status={status} />], ["Tenant ID", id], ["System account", <code>{tenant.SystemID || account || "—"}</code>]]} />
+    <KeyValue items={[["Status", <StatusPill status={status} />], ["Tenant ID", id], ["System account", <code>{tenant.SystemID || account || "—"}</code>],
+      ["Placement", tenant.placement ? `${tenant.placement.WebNodeID ?? tenant.placement.web_node_id ?? "local"} · generation ${tenant.placement.Generation ?? tenant.placement.generation ?? 1}` : "Local agent"]]} />
     <div className="ui-actions">
       {action && <Button variant={suspend ? "danger" : "primary"} onClick={change} loading={statusMutation.loading}
         disabled={busy || impersonation.loading} disabledReason="Wait for the current tenant operation to finish.">{action}</Button>}
