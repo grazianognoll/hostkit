@@ -28,7 +28,7 @@ func (b StripeState) BillingSuspended(tenant Tenant) bool {
 
 func (b StripeState) DesiredServiceStatus(tenant Tenant, now int64) string {
 	switch {
-	case b.Provider == "stripe" && (b.Status == "unpaid" || b.Status == "canceled" || b.Status == "paused" || (b.Status == "past_due" && b.GraceUntil > 0 && b.GraceUntil <= now)):
+	case (b.Provider == "stripe" || b.Provider == "payment_gateway") && (b.Status == "unpaid" || b.Status == "canceled" || b.Status == "paused" || (b.Status == "past_due" && b.GraceUntil > 0 && b.GraceUntil <= now)):
 		if tenant.Status == "active" {
 			return "suspended"
 		}
@@ -69,6 +69,15 @@ func (r SQLBilling) ByStripeCustomer(ctx context.Context, customer string) (int6
 	return id, err
 }
 
+func (r SQLBilling) ClaimGatewayEvent(ctx context.Context, id string, now int64) (bool, error) {
+	result, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, `INSERT INTO payment_gateway_events (id,received_at) VALUES ($1,$2) ON CONFLICT(id) DO NOTHING`, id, now)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}
+
 func (r SQLBilling) StripeEventClaimed(ctx context.Context, id string) (bool, error) {
 	var exists bool
 	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM stripe_events WHERE id=$1)`, id).Scan(&exists)
@@ -86,7 +95,7 @@ func (r SQLBilling) ClaimStripeEvent(ctx context.Context, id string, now int64) 
 
 func (r SQLBilling) StripeReconcileIDs(ctx context.Context, now int64) ([]int64, error) {
 	rows, err := DatabaseConn(ctx, r.DB).QueryContext(ctx, `SELECT b.tenant_id FROM tenant_billing b JOIN tenants t ON t.id=b.tenant_id
- WHERE (t.status='active' AND b.provider='stripe' AND (b.status IN ('unpaid','canceled','paused') OR
+ WHERE (t.status='active' AND b.provider IN ('stripe','payment_gateway') AND (b.status IN ('unpaid','canceled','paused') OR
  (b.status='past_due' AND b.grace_until>0 AND b.grace_until<=$1)))
  OR (t.status='suspended' AND b.suspension_job>0 AND b.suspension_job=t.service_status_job_id
  AND (b.provider='manual' OR b.status IN ('active','trialing'))) ORDER BY b.tenant_id`, now)

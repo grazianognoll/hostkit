@@ -1,10 +1,55 @@
-# Stripe billing
+# Billing
 
-HostKit can assign hosting plans from Stripe subscriptions and suspend or restore tenant services through the existing signed agent job. The backend defaults to `BILLING_PROVIDER=none`. Existing tenants start with manual billing and retain their plans and overrides.
+HostKit can assign hosting plans from hosted checkout and suspend or restore tenant services through the existing signed agent job. The backend defaults to `BILLING_PROVIDER=none` and native Stripe when `BILLING_PROVIDER=stripe` or `HOSTKIT_BILLING_PROVIDER=stripe`. Existing tenants start with manual billing and retain their plans and overrides. Standalone installs keep working with no payment processor configured.
 
-## Configure a test deployment
+`HOSTKIT_BILLING_PROVIDER` accepts `stripe` or `payment_gateway` and overrides `BILLING_PROVIDER` when set. Leave both unset or `none` for manual billing.
 
-1. Use a Stripe sandbox and a disposable HostKit database. Apply all migrations before starting the API, including `0053_stripe_invoices.sql` on SQLite or `0043_stripe_invoices.sql` on PostgreSQL.
+## Optional payment-gateway adapter
+
+Set `HOSTKIT_BILLING_PROVIDER=payment_gateway` to send checkout, invoice lookup, and webhooks to `Neonix-Labs/payment-gateway` instead of talking to Stripe directly. Native Stripe remains the default hosted processor.
+
+| Variable | Purpose |
+| --- | --- |
+| `HOSTKIT_BILLING_PROVIDER` | `stripe` or `payment_gateway`. |
+| `HOSTKIT_PAYMENT_GATEWAY_URL` | Gateway API origin, for example `https://pay.example.com`. |
+| `HOSTKIT_PAYMENT_GATEWAY_API_KEY` | Application API key sent as `Authorization: Bearer …`. |
+| `HOSTKIT_PAYMENT_GATEWAY_WEBHOOK_SECRET` | Application signing secret used to verify `X-Neonix-Signature`. |
+| `HOSTKIT_PAYMENT_GATEWAY_SUCCESS_URL` | Optional portal fallback URL. |
+| `HOSTKIT_PAYMENT_GATEWAY_PORTAL_URL` | Optional billing portal URL. |
+| `HOSTKIT_PAYMENT_GATEWAY_GRACE_PERIOD` | Past-due grace window. Defaults to `STRIPE_GRACE_PERIOD` or `168h`. |
+
+Checkout creates a pending gateway invoice for the selected HostKit plan and redirects the customer to the returned `payment_url`. Invoice lookup uses `GET /api/v1/invoices`. The billing portal opens `HOSTKIT_PAYMENT_GATEWAY_PORTAL_URL` when set, otherwise the latest invoice payment URL.
+
+Register the application callback URL as `https://panel.example.com/api/billing/payment-gateway/webhook`. HostKit verifies:
+
+1. `X-Neonix-Signature: sha256=<hex HMAC-SHA256>`
+2. When `X-Neonix-Timestamp` is present, HMAC over `timestamp + "." + raw_body` and a five-minute tolerance
+3. Otherwise HMAC over the raw body, matching the documented `sha256=` body digest
+
+Payment status mapping:
+
+| Gateway event or status | HostKit billing status | Tenant effect |
+| --- | --- | --- |
+| `invoice.paid`, `paid`, `active` | `active` | Assign the plan in invoice metadata and restore billing-suspended service |
+| `invoice.overdue`, `overdue`, `past_due` | `past_due` | Keep entitlements during grace, then suspend |
+| `invoice.cancelled`, `invoice.refunded`, `cancelled` | `canceled` | Queue billing suspension |
+| `pending`, `draft` | `incomplete` | No plan assignment yet |
+
+Webhook event IDs are stored in `payment_gateway_events`. A duplicate delivery is acknowledged and ignored. Include `tenant_id` and `plan_id` in invoice metadata so HostKit can bind the payment to the tenant.
+
+### Manual QA for payment-gateway
+
+1. Apply migrations, including `0058_oidc_payment_gateway.sql` on SQLite or `0048_oidc_payment_gateway.sql` on PostgreSQL.
+2. Run a disposable payment-gateway and create a HostKit application API key and signing secret.
+3. Set `HOSTKIT_BILLING_PROVIDER=payment_gateway` and the gateway URL, API key, and webhook secret. Restart the API.
+4. Create an active plan with a price. Sign in as a client, open **My Billing**, and complete checkout on the gateway payment page.
+5. Confirm the signed `invoice.paid` callback marks the tenant subscription `active` and assigns the plan. Replay the same callback and confirm HostKit does not enqueue a second suspension or plan change.
+6. Send `invoice.overdue` and confirm **My Billing** shows the grace deadline. After grace, confirm billing suspension. Pay the invoice and confirm recovery.
+7. Post a callback with a bad signature and confirm HTTP 400. Disable the provider and confirm standalone Stripe or manual billing still works.
+
+## Configure a Stripe test deployment
+
+1. Use a Stripe sandbox and a disposable HostKit database. Apply all migrations before starting the API, including `0053_stripe_invoices.sql` on SQLite or `0043_stripe_invoices.sql` on PostgreSQL, and the later OIDC/payment-gateway migration.
 2. In the sandbox, configure the Customer Portal to allow payment-method updates, invoice history, and customer information updates for name, billing address and tax ID. HostKit uses the default portal configuration for the Stripe account and mode. To allow upgrades and downgrades, enable subscription updates and select only recurring Prices linked to HostKit plans. Keep each subscription to one fixed-price item with quantity one. Configure Stripe’s retry and final dunning actions to match your grace policy. [Stripe Customer Portal configuration](https://docs.stripe.com/customer-management/configure-portal)
 3. Sign in with the Stripe CLI and start forwarding sandbox events. Keep this command running while testing. [Stripe webhook forwarding](https://docs.stripe.com/webhooks#test-webhook)
 

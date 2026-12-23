@@ -24,6 +24,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/jobs"
 	"github.com/emanuele/hostkit/backend/internal/mailconfig"
 	"github.com/emanuele/hostkit/backend/internal/notify"
+	"github.com/emanuele/hostkit/backend/internal/oidc"
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage"
 	"github.com/emanuele/hostkit/backend/internal/storage/postgres"
@@ -119,8 +120,10 @@ func main() {
 		os.Exit(1)
 	}
 	var stripeBilling *billing.Stripe
-	switch envOrDefault("BILLING_PROVIDER", "none") {
-	case "none":
+	var gatewayBilling *billing.Gateway
+	billingProvider := envOrDefault("HOSTKIT_BILLING_PROVIDER", envOrDefault("BILLING_PROVIDER", "none"))
+	switch billingProvider {
+	case "none", "":
 	case "stripe":
 		stripeGrace, err := time.ParseDuration(envOrDefault("STRIPE_GRACE_PERIOD", "168h"))
 		if err != nil || stripeGrace < time.Second {
@@ -139,9 +142,41 @@ func main() {
 			slog.Error("Stripe billing configuration failed", "error", err)
 			os.Exit(1)
 		}
+	case "payment_gateway":
+		gatewayGrace, err := time.ParseDuration(envOrDefault("HOSTKIT_PAYMENT_GATEWAY_GRACE_PERIOD", envOrDefault("STRIPE_GRACE_PERIOD", "168h")))
+		if err != nil || gatewayGrace < time.Second {
+			slog.Error("HOSTKIT_PAYMENT_GATEWAY_GRACE_PERIOD must be a duration of at least one second")
+			os.Exit(1)
+		}
+		gatewayBilling, err = billing.NewGateway(billing.GatewayConfig{
+			BaseURL: os.Getenv("HOSTKIT_PAYMENT_GATEWAY_URL"), APIKey: os.Getenv("HOSTKIT_PAYMENT_GATEWAY_API_KEY"),
+			WebhookSecret: os.Getenv("HOSTKIT_PAYMENT_GATEWAY_WEBHOOK_SECRET"),
+			SuccessURL:    firstNonEmpty(os.Getenv("HOSTKIT_PAYMENT_GATEWAY_SUCCESS_URL"), os.Getenv("STRIPE_SUCCESS_URL")),
+			PortalURL:     os.Getenv("HOSTKIT_PAYMENT_GATEWAY_PORTAL_URL"), Grace: gatewayGrace,
+		})
+		if err != nil {
+			slog.Error("payment gateway billing configuration failed", "error", err)
+			os.Exit(1)
+		}
 	default:
-		slog.Error("BILLING_PROVIDER must be none or stripe")
+		slog.Error("billing provider must be none, stripe or payment_gateway")
 		os.Exit(1)
+	}
+	oidcCfg, err := oidc.ConfigFromEnv(os.Getenv)
+	if err != nil {
+		slog.Error("OIDC configuration failed", "error", err)
+		os.Exit(1)
+	}
+	var oidcClient *oidc.Client
+	if oidcCfg.Enabled {
+		if oidcCfg.FrontendURL == "" {
+			oidcCfg.FrontendURL = envOrDefault("WEBAUTHN_ORIGIN", "http://localhost:3000")
+		}
+		oidcClient, err = oidc.New(oidcCfg, nil)
+		if err != nil {
+			slog.Error("OIDC client setup failed", "error", err)
+			os.Exit(1)
+		}
 	}
 	keyConfig, err := apikeys.ConfigFromEnv()
 	if err != nil {
@@ -159,6 +194,8 @@ func main() {
 		PostgresCleanupMaxOpens: cleanupMaxOpens,
 		PostgresCleanupPeriod:   cleanupPeriod,
 		Stripe:                  stripeBilling,
+		PaymentGateway:          gatewayBilling,
+		OIDC:                    oidcClient,
 		JobSecrets:              secrets,
 		TrustedProxyCIDRs:       os.Getenv("TRUSTED_PROXY_CIDRS"),
 		BackupsEnabled:          backupsEnabled,
@@ -249,6 +286,12 @@ func main() {
 	go srv.RunForgotPassword(ctx)
 	go srv.RunBillingUsage(ctx)
 	go srv.RunStripeBilling(ctx)
+	if stripeBilling != nil || gatewayBilling != nil {
+		slog.Info("hosted billing enabled", "provider", billingProvider)
+	}
+	if oidcClient != nil {
+		slog.Info("OIDC SSO enabled", "issuer", oidcCfg.Issuer)
+	}
 	if billingWebhook != nil {
 		go billing.Run(ctx, store.Billing(), billingWebhook.SendJSON)
 	}
@@ -385,4 +428,13 @@ func envOrDefault(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
 }

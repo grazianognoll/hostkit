@@ -86,6 +86,7 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
     }
 
     const publicMutation = ["POST /api/auth/forgot-password", "POST /api/auth/reset-password"].includes(key);
+    const publicRead = key === "GET /api/auth/oidc/status";
     const loginFinish = key === "POST /api/auth/login/passkey/finish";
     const identityRequest = key === "GET /api/me" || key === "GET /api/me/profile";
     const dynamicRead = [
@@ -101,16 +102,17 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
     const webmailLaunch = key === "POST /api/me/mailcow/webmail";
     const cronItem = url.pathname.match(/^\/api\/me\/cron\/(\d+)(\/run)?$/);
     const mutation = mutations[key] ?? mutations[template];
-    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || cronItem || mutation || fileOperation || envMutation || phpMutation || wordpressRequest || loginFinish || keyRequest || tenantDeletionRequest || webmailLaunch)) {
+    if (!(Object.hasOwn(data, key) || identityRequest || dynamicRead || cronItem || mutation || fileOperation || envMutation || phpMutation || wordpressRequest || loginFinish || keyRequest || tenantDeletionRequest || publicRead || webmailLaunch)) {
       unmocked.push(`${key}${url.search}`);
       return send(404, { error: "Unmocked API call" });
     }
+    if (publicRead) return send(200, { enabled: false, start_url: "/api/auth/oidc/start", provider: "oidc" });
 
     if (loginFinish) {
       role = "admin";
       return send(200, { user: accounts.admin.identity, csrf_token: csrf });
     }
-    if (!role && !publicMutation) return send(401, { error: "Unauthorized" });
+    if (!role && !publicMutation && !publicRead) return send(401, { error: "Unauthorized" });
     if (url.pathname.startsWith("/api/admin/") && role !== "admin" && key !== "POST /api/admin/impersonation/stop") {
       violations.push(`Unexpected admin API call as ${role}: ${key}`);
       return send(403, { error: "Forbidden" });
