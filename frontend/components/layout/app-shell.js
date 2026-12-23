@@ -11,6 +11,7 @@ import { Icon } from "../ui/icons";
 import { PageHeader } from "../ui/data";
 import { Alert, Skeleton } from "../ui/feedback";
 import { Brand } from "./auth-layout";
+import { useBranding } from "./branding";
 import { PageTitle } from "./page-title";
 import { ThemePicker } from "./theme";
 
@@ -30,11 +31,12 @@ function PrimaryNav({ groups, path, onNavigate }) {
 export function SessionGate({ children }) {
   const path = usePathname();
   const session = useSession();
+  const branding = useBranding();
   if (path === "/login" || path === "/setup" || path === "/signup" || path === "/auth/reset-password" || path === "/auth/forgot-password" || path.startsWith("/mfa/")) return children;
   const { loading, error, user, role, impersonating, refresh } = session;
   if (loading || error?.status === 401) return <div className="app-frame shell-loading">
     <aside className="app-sidebar"><Brand /><Skeleton label="Loading navigation" rows={7} /></aside>
-    <header className="app-topbar"><span>HostKit</span><ThemePicker /></header>
+    <header className="app-topbar"><span>{branding.brand_name || "HostKit"}</span><ThemePicker /></header>
     <main className="app-main"><Skeleton label="Checking your session" rows={4} /></main>
   </div>;
   if (error || !user) {

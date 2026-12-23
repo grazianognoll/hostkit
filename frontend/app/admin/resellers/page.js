@@ -11,6 +11,7 @@ import { PasswordInput } from "../../../components/ui/password-input";
 import { Alert, StatusPill, useToast } from "../../../components/ui/feedback";
 import { useApi, useMutation } from "../../../hooks/use-api";
 import { generatePassword } from "../../../lib/password.mjs";
+import { BrandingForm } from "../../../components/reseller-branding";
 
 const path = "/api/admin/resellers";
 
@@ -77,12 +78,21 @@ function ResellerEditor({ reseller, onClose, onSaved }) {
 
 function ResellerManager({ reseller, onClose, onSaved }) {
   const detail = useApi(`${path}/${reseller.id}`);
+  const branding = useApi(`${path}/${reseller.id}/branding`);
+  const ledger = useApi(`${path}/${reseller.id}/usage`);
+  const snapshots = useApi(`${path}/${reseller.id}/usage/snapshots`);
   const mutation = useMutation(`${path}/${reseller.id}`);
   const members = useMutation(`${path}/${reseller.id}/members`);
+  const billing = useMutation(`${path}/${reseller.id}/billing`, { method: "PUT" });
+  const snapshot = useMutation(`${path}/${reseller.id}/usage/snapshots`);
   const toast = useToast();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState(generatePassword);
   const [editing, setEditing] = useState(false);
+  const [billingMode, setBillingMode] = useState("offline");
+  const [currency, setCurrency] = useState("USD");
+  const [cents, setCents] = useState("0");
+  const [externalId, setExternalId] = useState("");
   async function setStatus(status) {
     try {
       await mutation.mutate({ status }, { method: "PATCH" });
@@ -105,6 +115,35 @@ function ResellerManager({ reseller, onClose, onSaved }) {
       {(mutation.error || members.error) && <Alert tone="danger">{(mutation.error || members.error).message}</Alert>}
       <p>Status: <StatusPill status={current.status} /></p>
       <p>Customers: {usage?.customer_count ?? 0}. Reserved tenants {usage?.tenants ?? 0} of {limitLabel(current.max_tenants)}.</p>
+      <Resource resource={ledger}>{(summary) => <div className="admin-stack">
+        <p>Usage and billing: {summary.active_tenants ?? 0} active, {summary.suspended_tenants ?? 0} suspended. Mode {summary.billing_mode || "offline"}.</p>
+        <p>Allocated disk {summary.allocated_disk_mb ?? 0} / RAM {summary.allocated_ram_mb ?? 0} / domains {summary.allocated_domains ?? 0} / mailboxes {summary.allocated_mailboxes ?? 0}.</p>
+      </div>}</Resource>
+      <form className="admin-stack" onSubmit={async (event) => {
+        event.preventDefault();
+        try {
+          await billing.mutate({ billing_mode: billingMode, wholesale_currency: currency, wholesale_monthly_cents: Number(cents), billing_external_customer_id: externalId });
+          toast("Billing settings saved.");
+          ledger.refresh();
+        } catch { /* shown below */ }
+      }}>
+        {billing.error && <Alert tone="danger">{billing.error.message}</Alert>}
+        <Field label="Billing mode"><Input value={billingMode} onChange={(event) => setBillingMode(event.target.value)} /></Field>
+        <Field label="Wholesale currency"><Input value={currency} onChange={(event) => setCurrency(event.target.value)} /></Field>
+        <Field label="Wholesale monthly cents"><Input type="number" min="0" value={cents} onChange={(event) => setCents(event.target.value)} /></Field>
+        <Field label="External customer ID"><Input value={externalId} onChange={(event) => setExternalId(event.target.value)} /></Field>
+        <Button type="submit" loading={billing.loading}>Save billing</Button>
+      </form>
+      <Resource resource={branding}>{(item) => <BrandingForm initial={item} path={`${path}/${reseller.id}/branding`} onSaved={branding.refresh} />}</Resource>
+      <div className="ui-actions">
+        <Button variant="secondary" loading={snapshot.loading} onClick={async () => {
+          try { await snapshot.mutate({}); toast("Usage snapshot recorded."); snapshots.refresh(); } catch { /* shown below */ }
+        }}>Record usage snapshot</Button>
+      </div>
+      <Resource resource={snapshots}>{({ snapshots: rows = [] }) =>
+        <Table columns={["Snapshot", "Period", "Created"]} empty="No usage snapshots yet"
+          rows={rows.map((row) => [row.id, row.id, `${row.period_start} – ${row.period_end}`, row.created_at])} />
+      }</Resource>
       <div className="ui-actions">
         <Button variant="secondary" onClick={() => setEditing(true)}>Edit allocation</Button>
         {current.status === "suspended"

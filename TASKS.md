@@ -56,7 +56,9 @@ These items need the target host and provider credentials. They are not automate
 
 ## Open engineering work (Phase 2+)
 
-- [ ] Branding, reseller billing, reseller keys/MCP, and remaining multi-server topology and tenant migration. See the [design and implementation sequence](docs/design/RESELLERS-MULTISERVER.md).
+- [x] Reseller Phase 2: white-label branding, reseller API keys/MCP isolation, and commercial usage ledger. See [Resellers](docs/RESELLERS.md).
+- [ ] Remaining multi-server topology and tenant migration. See the [design and implementation sequence](docs/design/RESELLERS-MULTISERVER.md).
+
 - [x] Agent-mediated PostgreSQL cleanup windows for hard-blocked databases.
 - [ ] General database credential rotation and table-level PostgreSQL ACL drift.
 - [ ] Certificate status and automated SMTP delivery probes.

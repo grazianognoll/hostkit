@@ -17,23 +17,27 @@ import (
 )
 
 const (
-	Read               = "read"
-	SitesWrite         = "sites:write"
-	Deploy             = "deploy"
-	DatabasesWrite     = "databases:write"
-	MailWrite          = "mail:write"
-	DNSWrite           = "dns:write"
-	BackupsWrite       = "backups:write"
-	BillingRead        = "billing:read"
-	NotificationsWrite = "notifications:write"
-	AdminRead          = "admin:read"
-	AdminWrite         = "admin:write"
-	DefaultRate        = 60
+	Read                   = "read"
+	SitesWrite             = "sites:write"
+	Deploy                 = "deploy"
+	DatabasesWrite         = "databases:write"
+	MailWrite              = "mail:write"
+	DNSWrite               = "dns:write"
+	BackupsWrite           = "backups:write"
+	BillingRead            = "billing:read"
+	NotificationsWrite     = "notifications:write"
+	AdminRead              = "admin:read"
+	AdminWrite             = "admin:write"
+	ResellerRead           = "reseller:read"
+	ResellerCustomersWrite = "reseller:customers:write"
+	ResellerPlansWrite     = "reseller:plans:write"
+	DefaultRate            = 60
 )
 
 type scope struct {
-	admin   bool
-	feature string
+	admin    bool
+	reseller bool
+	feature  string
 }
 
 var scopes = map[string]scope{
@@ -41,15 +45,23 @@ var scopes = map[string]scope{
 	MailWrite: {feature: "mailcow"}, DNSWrite: {},
 	BackupsWrite: {}, BillingRead: {}, NotificationsWrite: {},
 	AdminRead: {admin: true}, AdminWrite: {admin: true},
+	ResellerRead: {reseller: true}, ResellerCustomersWrite: {reseller: true}, ResellerPlansWrite: {reseller: true},
 }
 
 func NormalizeScopes(input []string, admin bool, entitled func(string) bool) ([]string, error) {
+	return NormalizeScopesForRole(input, admin, false, entitled)
+}
+
+func NormalizeScopesForRole(input []string, admin, reseller bool, entitled func(string) bool) ([]string, error) {
+	if admin && reseller {
+		return nil, errors.New("invalid scope list")
+	}
 	if len(input) == 0 || len(input) > len(scopes) {
 		return nil, errors.New("invalid scope list")
 	}
 	for _, name := range input {
 		spec, ok := scopes[name]
-		if !ok || spec.admin != admin || (spec.feature != "" && !entitled(spec.feature)) {
+		if !ok || spec.admin != admin || spec.reseller != reseller || (spec.feature != "" && !entitled(spec.feature)) {
 			return nil, errors.New("scope unavailable")
 		}
 	}
@@ -174,9 +186,13 @@ func ConfigFromEnv() (Config, error) {
 }
 
 func AvailableScopes(admin bool, allowed func(string) bool) []string {
+	return AvailableScopesForRole(admin, false, allowed)
+}
+
+func AvailableScopesForRole(admin, reseller bool, allowed func(string) bool) []string {
 	names := make([]string, 0, len(scopes))
 	for name, spec := range scopes {
-		if spec.admin == admin && allowed(name) {
+		if spec.admin == admin && spec.reseller == reseller && allowed(name) {
 			names = append(names, name)
 		}
 	}

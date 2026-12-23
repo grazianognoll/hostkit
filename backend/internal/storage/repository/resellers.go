@@ -103,6 +103,13 @@ type ResellerRepository interface {
 	SavePlan(ctx context.Context, resellerID string, plan Plan) (Plan, error)
 	ListTenants(context.Context, string) ([]Tenant, error)
 	TenantByID(ctx context.Context, resellerID string, tenantID int64) (Tenant, error)
+	Branding(context.Context, string) (ResellerBranding, error)
+	BrandingByDomain(context.Context, string) (ResellerBranding, Reseller, error)
+	SaveBranding(context.Context, ResellerBranding) (ResellerBranding, error)
+	SaveBilling(context.Context, ResellerBranding) (ResellerBranding, error)
+	CommercialUsage(context.Context, string) (ResellerCommercialUsage, error)
+	SaveUsageSnapshot(context.Context, ResellerUsageSnapshot) (ResellerUsageSnapshot, error)
+	ListUsageSnapshots(context.Context, string) ([]ResellerUsageSnapshot, error)
 }
 
 type SQLResellers struct {
@@ -189,10 +196,15 @@ func (r SQLResellers) Create(ctx context.Context, item Reseller) (Reseller, erro
 		item.Status = "active"
 	}
 	item.AllowedFeaturesRaw = encodeFeatures(item.AllowedFeatures)
-	return scanReseller(DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `INSERT INTO resellers
+	created, err := scanReseller(DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `INSERT INTO resellers
 		(id,slug,display_name,status,max_tenants,max_sites,max_disk_mb,max_db_mb,max_mail_mb,max_ram_mb,max_cpu_millicores,allowed_features_json,billing_ref,branding_ref)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING `+resellerColumns,
 		item.ID, item.Slug, item.DisplayName, item.Status, item.MaxTenants, item.MaxSites, item.MaxDiskMB, item.MaxDBMB, item.MaxMailMB, item.MaxRAMMB, item.MaxCPUMillicores, item.AllowedFeaturesRaw, item.BillingRef, item.BrandingRef))
+	if err != nil {
+		return Reseller{}, err
+	}
+	_, err = DatabaseConn(ctx, r.DB).ExecContext(ctx, `INSERT INTO reseller_branding (reseller_id, brand_name) VALUES ($1,$2)`, created.ID, created.DisplayName)
+	return created, err
 }
 
 func (r SQLResellers) Update(ctx context.Context, item Reseller) (Reseller, error) {
@@ -525,4 +537,183 @@ func PlanWithinReseller(reseller Reseller, plan Plan) error {
 		return ErrPlanCeiling
 	}
 	return nil
+}
+
+type ResellerBranding struct {
+	ResellerID                string    `json:"reseller_id"`
+	CustomDomain              string    `json:"custom_domain"`
+	BrandName                 string    `json:"brand_name"`
+	LogoURL                   string    `json:"logo_url"`
+	PrimaryColor              string    `json:"primary_color"`
+	SupportEmail              string    `json:"support_email"`
+	SupportURL                string    `json:"support_url"`
+	BillingMode               string    `json:"billing_mode"`
+	WholesaleCurrency         string    `json:"wholesale_currency"`
+	WholesaleMonthlyCents     int64     `json:"wholesale_monthly_cents"`
+	BillingExternalCustomerID string    `json:"billing_external_customer_id"`
+	UpdatedAt                 time.Time `json:"updated_at"`
+}
+
+type ResellerCommercialUsage struct {
+	ResellerID             string `json:"reseller_id"`
+	ActiveTenants          int64  `json:"active_tenants"`
+	SuspendedTenants       int64  `json:"suspended_tenants"`
+	CommittedTenants       int64  `json:"committed_tenants"`
+	AllocatedTenants       int64  `json:"allocated_tenants"`
+	CommittedDiskMB        int64  `json:"committed_disk_mb"`
+	AllocatedDiskMB        int64  `json:"allocated_disk_mb"`
+	CommittedRAMMB         int64  `json:"committed_ram_mb"`
+	AllocatedRAMMB         int64  `json:"allocated_ram_mb"`
+	CommittedCPUMillicores int64  `json:"committed_cpu_millicores"`
+	AllocatedCPUMillicores int64  `json:"allocated_cpu_millicores"`
+	AllocatedDomains       int64  `json:"allocated_domains"`
+	AllocatedMailboxes     int64  `json:"allocated_mailboxes"`
+	WholesaleMonthlyCents  int64  `json:"wholesale_monthly_cents"`
+	WholesaleCurrency      string `json:"wholesale_currency"`
+	BillingMode            string `json:"billing_mode"`
+	PeriodStart            string `json:"period_start"`
+	PeriodEnd              string `json:"period_end"`
+}
+
+type ResellerUsageSnapshot struct {
+	ID          int64     `json:"id"`
+	ResellerID  string    `json:"reseller_id"`
+	PeriodStart time.Time `json:"period_start"`
+	PeriodEnd   time.Time `json:"period_end"`
+	PayloadJSON string    `json:"payload_json"`
+	CreatedBy   *int64    `json:"created_by,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+const brandingColumns = "reseller_id,custom_domain,brand_name,logo_url,primary_color,support_email,support_url,billing_mode,wholesale_currency,wholesale_monthly_cents,billing_external_customer_id,updated_at"
+
+func scanBranding(row interface{ Scan(...any) error }) (ResellerBranding, error) {
+	var item ResellerBranding
+	var domain sql.NullString
+	err := row.Scan(&item.ResellerID, &domain, &item.BrandName, &item.LogoURL, &item.PrimaryColor, &item.SupportEmail, &item.SupportURL, &item.BillingMode, &item.WholesaleCurrency, &item.WholesaleMonthlyCents, &item.BillingExternalCustomerID, &item.UpdatedAt)
+	if domain.Valid {
+		item.CustomDomain = domain.String
+	}
+	return item, err
+}
+
+func (r SQLResellers) Branding(ctx context.Context, resellerID string) (ResellerBranding, error) {
+	item, err := scanBranding(DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT `+brandingColumns+` FROM reseller_branding WHERE reseller_id=$1`, resellerID))
+	if errors.Is(err, sql.ErrNoRows) {
+		reseller, loadErr := r.ByID(ctx, resellerID)
+		if loadErr != nil {
+			return ResellerBranding{}, loadErr
+		}
+		if _, insertErr := DatabaseConn(ctx, r.DB).ExecContext(ctx, `INSERT INTO reseller_branding (reseller_id, brand_name, billing_mode, wholesale_currency) VALUES ($1,$2,'offline','USD')`, resellerID, reseller.DisplayName); insertErr != nil {
+			return ResellerBranding{}, insertErr
+		}
+		return r.Branding(ctx, resellerID)
+	}
+	return item, err
+}
+
+func (r SQLResellers) BrandingByDomain(ctx context.Context, domain string) (ResellerBranding, Reseller, error) {
+	item, err := scanBranding(DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT `+brandingColumns+` FROM reseller_branding WHERE custom_domain=$1`, domain))
+	if errors.Is(err, sql.ErrNoRows) {
+		return ResellerBranding{}, Reseller{}, ErrResellerNotFound
+	}
+	if err != nil {
+		return ResellerBranding{}, Reseller{}, err
+	}
+	reseller, err := r.ByID(ctx, item.ResellerID)
+	return item, reseller, err
+}
+
+func brandingDomainArg(domain string) any {
+	if strings.TrimSpace(domain) == "" {
+		return nil
+	}
+	return domain
+}
+
+func (r SQLResellers) SaveBranding(ctx context.Context, item ResellerBranding) (ResellerBranding, error) {
+	if _, err := r.Branding(ctx, item.ResellerID); err != nil {
+		return ResellerBranding{}, err
+	}
+	_, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, `UPDATE reseller_branding SET custom_domain=$1,brand_name=$2,logo_url=$3,primary_color=$4,support_email=$5,support_url=$6,updated_at=CURRENT_TIMESTAMP WHERE reseller_id=$7`,
+		brandingDomainArg(item.CustomDomain), item.BrandName, item.LogoURL, item.PrimaryColor, item.SupportEmail, item.SupportURL, item.ResellerID)
+	if err != nil {
+		return ResellerBranding{}, err
+	}
+	return r.Branding(ctx, item.ResellerID)
+}
+
+func (r SQLResellers) SaveBilling(ctx context.Context, item ResellerBranding) (ResellerBranding, error) {
+	if _, err := r.Branding(ctx, item.ResellerID); err != nil {
+		return ResellerBranding{}, err
+	}
+	_, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, `UPDATE reseller_branding SET billing_mode=$1,wholesale_currency=$2,wholesale_monthly_cents=$3,billing_external_customer_id=$4,updated_at=CURRENT_TIMESTAMP WHERE reseller_id=$5`,
+		item.BillingMode, item.WholesaleCurrency, item.WholesaleMonthlyCents, item.BillingExternalCustomerID, item.ResellerID)
+	if err != nil {
+		return ResellerBranding{}, err
+	}
+	return r.Branding(ctx, item.ResellerID)
+}
+
+func (r SQLResellers) CommercialUsage(ctx context.Context, resellerID string) (ResellerCommercialUsage, error) {
+	reseller, err := r.ByID(ctx, resellerID)
+	if err != nil {
+		return ResellerCommercialUsage{}, err
+	}
+	usage, err := r.Usage(ctx, resellerID)
+	if err != nil {
+		return ResellerCommercialUsage{}, err
+	}
+	branding, err := r.Branding(ctx, resellerID)
+	if err != nil {
+		return ResellerCommercialUsage{}, err
+	}
+	now := time.Now().UTC()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 1, 0)
+	out := ResellerCommercialUsage{
+		ResellerID: resellerID, CommittedTenants: reseller.MaxTenants, AllocatedTenants: usage.Tenants,
+		CommittedDiskMB: reseller.MaxDiskMB, AllocatedDiskMB: usage.DiskMB,
+		CommittedRAMMB: reseller.MaxRAMMB, AllocatedRAMMB: usage.RAMMB,
+		CommittedCPUMillicores: reseller.MaxCPUMillicores, AllocatedCPUMillicores: usage.CPUMillicores,
+		WholesaleMonthlyCents: branding.WholesaleMonthlyCents, WholesaleCurrency: branding.WholesaleCurrency,
+		BillingMode: branding.BillingMode, PeriodStart: start.Format(time.RFC3339), PeriodEnd: end.Format(time.RFC3339),
+	}
+	if err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT COALESCE(SUM(CASE WHEN status IN ('active','provisioning') THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN status='suspended' THEN 1 ELSE 0 END),0) FROM tenants WHERE reseller_id=$1 AND status<>'deleted'`, resellerID).
+		Scan(&out.ActiveTenants, &out.SuspendedTenants); err != nil {
+		return ResellerCommercialUsage{}, err
+	}
+	if err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT COUNT(*) FROM domains d JOIN sites s ON s.id=d.site_id JOIN tenants t ON t.id=s.tenant_id WHERE t.reseller_id=$1 AND t.status<>'deleted'`, resellerID).
+		Scan(&out.AllocatedDomains); err != nil {
+		return ResellerCommercialUsage{}, err
+	}
+	if err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT COUNT(*) FROM mailcow_mailboxes m JOIN tenants t ON t.id=m.tenant_id WHERE t.reseller_id=$1 AND t.status<>'deleted'`, resellerID).
+		Scan(&out.AllocatedMailboxes); err != nil {
+		return ResellerCommercialUsage{}, err
+	}
+	return out, nil
+}
+
+func (r SQLResellers) SaveUsageSnapshot(ctx context.Context, item ResellerUsageSnapshot) (ResellerUsageSnapshot, error) {
+	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `INSERT INTO reseller_usage_snapshots (reseller_id,period_start,period_end,payload_json,created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id,reseller_id,period_start,period_end,payload_json,created_by,created_at`,
+		item.ResellerID, item.PeriodStart, item.PeriodEnd, item.PayloadJSON, item.CreatedBy).
+		Scan(&item.ID, &item.ResellerID, &item.PeriodStart, &item.PeriodEnd, &item.PayloadJSON, &item.CreatedBy, &item.CreatedAt)
+	return item, err
+}
+
+func (r SQLResellers) ListUsageSnapshots(ctx context.Context, resellerID string) ([]ResellerUsageSnapshot, error) {
+	rows, err := DatabaseConn(ctx, r.DB).QueryContext(ctx, `SELECT id,reseller_id,period_start,period_end,payload_json,created_by,created_at FROM reseller_usage_snapshots WHERE reseller_id=$1 ORDER BY id DESC`, resellerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ResellerUsageSnapshot, 0)
+	for rows.Next() {
+		var item ResellerUsageSnapshot
+		if err := rows.Scan(&item.ID, &item.ResellerID, &item.PeriodStart, &item.PeriodEnd, &item.PayloadJSON, &item.CreatedBy, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }

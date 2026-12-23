@@ -36,7 +36,7 @@ Choose each scope explicitly. Add `read` for general inventory or to poll worker
 | `admin:read` | GET on exactly `/api/admin/tenants`, `/api/admin/jobs`, `/api/admin/health`, and `/api/admin/plans`. |
 | `admin:write` | Reserved. Grants zero routes. |
 
-Administrator keys are a separate credential class created by administrator sessions. They have no tenant and accept only administrator scopes. All routes use an explicit key allowlist. Sign-in and sign-out, profile and password changes, MFA and recovery, SFTP password and SSH key management, key management, impersonation, billing checkout and portal, and tenant administration mutations require their existing authentication flows.
+Administrator keys are a separate credential class created by administrator sessions. They have no tenant and accept only administrator scopes. Reseller keys are created by reseller sessions, bind to one reseller, and accept only `reseller:read`, `reseller:customers:write` and `reseller:plans:write`. All routes use an explicit key allowlist. Sign-in and sign-out, profile and password changes, MFA and recovery, SFTP password and SSH key management, key management, impersonation, billing checkout and portal, and tenant administration mutations require their existing authentication flows.
 
 ## Management endpoints
 

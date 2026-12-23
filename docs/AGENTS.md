@@ -1,10 +1,11 @@
 # Connect an agent to HostKit
 
-In HostKit, open **Settings → API keys** and create a customer key for one integration. Choose an expiry, restrict the IP range when the client has fixed egress, and save the one-time key to a secret manager. The **Connect an agent** panel generates configuration snippets for the panel you are using.
+In HostKit, open **Settings → API keys** and create a customer key for one integration. Reseller operators create reseller-scoped keys from the reseller console. Choose an expiry, restrict the IP range when the client has fixed egress, and save the one-time key to a secret manager. The **Connect an agent** panel generates configuration snippets for the panel you are using.
 
 | Use case | Suggested scopes |
 | --- | --- |
 | Inventory or job monitoring | `read` |
+| Reseller inventory and usage | `reseller:read` |
 | Deploy to existing sites | `deploy`, plus `read` for general site and job lookup |
 | Provision sites and manage domains or environment | `sites:write`, plus `read` to inspect changes |
 | Manage and run cron jobs | `sites:write` for detail and writes, plus `read` for listing |

@@ -75,6 +75,7 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
     const call = { method, path: url.pathname, query: url.search };
     calls.push(call);
     if (key === "GET /api/setup/status") return send(200, { required: false, completed: true, signup_enabled: false });
+    if (key === "GET /api/public/branding") return send(200, { brand_name: "HostKit", logo_url: "", primary_color: "#4434A9", support_email: "", support_url: "", custom_domain: "", reseller_id: "" });
     if (key === "GET /api/signup/status") return send(200, { enabled: true, setup_required: false, plans: [{ ID: 1, Name: "Default" }], allow_free: true });
     if (key === "GET /api/admin/settings") return send(200, { signup_enabled: false, hostkit_signup_enabled: "0", hostkit_signup_allow_free: "1", plans: [] });
     if (key === "PATCH /api/admin/settings") return send(200, { signup_enabled: false, hostkit_signup_enabled: "0" });

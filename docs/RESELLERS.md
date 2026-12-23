@@ -1,6 +1,6 @@
 # Reseller tenancy
 
-Phase 1 adds reseller accounts on top of the existing operator panel. Existing installations keep working through a seeded operator pseudo-reseller.
+Phase 1 adds reseller accounts on top of the existing operator panel. Existing installations keep working through a seeded operator pseudo-reseller. Phase 2 adds white-label branding, reseller API keys with MCP isolation, and a commercial usage ledger.
 
 ## Ownership
 
@@ -12,16 +12,34 @@ Phase 1 adds reseller accounts on top of the existing operator panel. Existing i
 
 Reseller limits of `0` mean unlimited. Finite limits are reserved when a customer is created, using the assigned plan commitments for sites, disk, database, mail, RAM and CPU. Concurrent creates cannot oversubscribe those limits. Closing a customer releases the active reservation. Operators cannot reduce a reseller allocation below outstanding active commitments.
 
+## White-label branding
+
+Each reseller has branding fields: custom panel hostname, brand name, HTTPS logo URL, `#RRGGBB` primary color, support email and HTTPS support URL. `javascript:` and `data:` URLs are rejected. Custom domains are stored lowercased and must be unique.
+
+`GET /api/public/branding` resolves the request `Host` header to an active reseller and otherwise returns default HostKit branding. Authenticated operators and the owning reseller can preview with `?reseller=<id>`.
+
+The panel applies the resolved brand name, logo, primary accent and support link on sign-in, signup and the console header.
+
+## API keys and MCP
+
+Active resellers can create, list and revoke hashed API keys at `/api/reseller/api-keys`. Reseller keys accept `reseller:read`, `reseller:customers:write` and `reseller:plans:write`. A reseller key can call `/api/v1/reseller/*` and the matching MCP tools for its own tenants, plans, branding and usage. Foreign customer or plan IDs return `404`. Platform admin routes and another reseller's resources stay unavailable.
+
+## Usage and billing
+
+`GET /api/admin/resellers/{id}/usage` and `GET /api/reseller/usage` return the current period summary: active and suspended tenant counts, committed versus allocated disk, RAM, CPU, domains and mailboxes, wholesale monthly rate, and billing mode (`offline`, `stripe` or `payment_gateway`). Operators update billing settings with `PUT /api/admin/resellers/{id}/billing` and can record a ledger snapshot at `/api/admin/resellers/{id}/usage/snapshots`. Existing tenant Stripe and payment-gateway checkout flows are unchanged.
+
 ## APIs
 
-- Operator: `/api/admin/resellers`, `/api/admin/resellers/{id}`, `/api/admin/resellers/{id}/members`
-- Reseller: `/api/reseller/overview`, `/api/reseller/customers`, `/api/reseller/plans`, `/api/reseller/audit`
+- Operator: `/api/admin/resellers`, `/api/admin/resellers/{id}`, `/api/admin/resellers/{id}/members`, `/api/admin/resellers/{id}/branding`, `/api/admin/resellers/{id}/billing`, `/api/admin/resellers/{id}/usage`
+- Reseller: `/api/reseller/overview`, `/api/reseller/customers`, `/api/reseller/plans`, `/api/reseller/audit`, `/api/reseller/branding`, `/api/reseller/usage`, `/api/reseller/api-keys`
+- Public: `/api/public/branding`
+- Versioned reseller keys: `/api/v1/reseller/*`
 
 Foreign customer or plan IDs return `404`. Suspended resellers cannot use `/api/reseller/*`. Reseller sign-in follows the same MFA requirement as administrators (`AUTH_REQUIRE_ADMIN_MFA`).
 
 ## Panel
 
-- Operators manage resellers at `/admin/resellers`.
-- Reseller users sign in to `/reseller` to review capacity, customers and plans.
+- Operators manage resellers at `/admin/resellers`, including branding, billing and usage snapshots.
+- Reseller users sign in to `/reseller` to review capacity, customers, plans, branding, usage and API keys.
 
-See [the design](design/RESELLERS-MULTISERVER.md) for later branding, billing and multi-server phases.
+See [the design](design/RESELLERS-MULTISERVER.md) for remaining multi-server topology and tenant migration.
