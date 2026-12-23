@@ -8,6 +8,7 @@ function fixture(name) {
 const accounts = fixture("accounts");
 const customer = fixture("customer");
 const admin = fixture("admin");
+const reseller = fixture("reseller");
 const mutations = fixture("mutations");
 const keyFixture = fixture("api-keys");
 const csrf = "fixture-csrf";
@@ -16,13 +17,14 @@ const password = "fixture-password";
 export const credentials = {
   client: { username: accounts.client.profile.username, password },
   admin: { username: accounts.admin.profile.username, password, totp_code: "123456" },
+  reseller: { username: accounts.reseller.profile.username, password, totp_code: "123456" },
 };
 
 export async function mockApi(page, role, { stripeBilling = true, webmail = true } = {}) {
   const unmocked = [];
   const calls = [];
   const violations = [];
-  const data = structuredClone({ ...customer, ...admin });
+  const data = structuredClone({ ...customer, ...admin, ...reseller });
   if (!webmail) {
     for (const domain of data["GET /api/me/mailcow/domains"].domains) delete domain.webmail_url;
     delete data["GET /api/admin/dashboard"].health.mail.webmail_url;
@@ -82,7 +84,7 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
       const account = Object.entries(credentials).find(([, value]) => value.username === username);
       if (!account || supplied !== password) return send(401, { error: "Invalid credentials" });
       const [nextRole, details] = account;
-      if (nextRole === "admin" && totp_code !== details.totp_code) {
+      if ((nextRole === "admin" || nextRole === "reseller") && totp_code !== details.totp_code) {
         return send(401, { mfa_required: true, methods: ["totp", "recovery_code"] });
       }
       role = nextRole;
@@ -119,6 +121,10 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
     if (!role && !publicMutation && !publicRead) return send(401, { error: "Unauthorized" });
     if (url.pathname.startsWith("/api/admin/") && role !== "admin" && key !== "POST /api/admin/impersonation/stop") {
       violations.push(`Unexpected admin API call as ${role}: ${key}`);
+      return send(403, { error: "Forbidden" });
+    }
+    if (url.pathname.startsWith("/api/reseller/") && role !== "reseller") {
+      violations.push(`Unexpected reseller API call as ${role}: ${key}`);
       return send(403, { error: "Forbidden" });
     }
     if (method !== "GET" && !publicMutation && request.headers()["x-csrf-token"] !== csrf) {

@@ -6,5 +6,9 @@
   "admin": {
     "identity": {"id":1,"username":"fixture-admin","role":"admin","tenant_id":null},
     "profile": {"id":1,"status":"active","tenant_id":null,"recovery_codes_remaining":8,"username":"fixture-admin","role":"admin","totp_enabled":true,"passkey_enabled":true,"security_score":90,"security_grade":"A"}
+  },
+  "reseller": {
+    "identity": {"id":21,"username":"fixture-reseller","role":"reseller","tenant_id":null},
+    "profile": {"id":21,"status":"active","tenant_id":null,"recovery_codes_remaining":8,"username":"fixture-reseller","role":"reseller","totp_enabled":true,"passkey_enabled":true,"security_score":80,"security_grade":"B"}
   }
 }

@@ -50,7 +50,7 @@ export function SessionGate({ children }) {
   }
   if (!canOpen(path, role, impersonating)) return <AppShell title="You don’t have access">
     <Alert tone="warning">This page is unavailable for your current account.</Alert>
-    <Link href={role === "admin" && !impersonating ? "/admin/dashboard" : "/"}>Go to overview</Link>
+    <Link href={role === "admin" && !impersonating ? "/admin/dashboard" : role === "reseller" ? "/reseller" : "/"}>Go to overview</Link>
   </AppShell>;
   return children;
 }
@@ -76,8 +76,8 @@ export function AppShell({ title, subtitle, actions, children }) {
     try { await action(); }
     catch (error) { setLeaveError(error.message); setLeaving(false); }
   }
-  const roleName = role === "admin" && !impersonating ? "Administrator" : "Customer";
-  const home = role === "admin" && !impersonating ? "/admin/dashboard" : "/";
+  const roleName = role === "admin" && !impersonating ? "Administrator" : role === "reseller" ? "Reseller" : "Customer";
+  const home = role === "admin" && !impersonating ? "/admin/dashboard" : role === "reseller" ? "/reseller" : "/";
   return <div className="app-frame">
     <PageTitle title={title} />
     <a className="skip-link" href="#main">Skip to content</a>

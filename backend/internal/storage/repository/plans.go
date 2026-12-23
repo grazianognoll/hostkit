@@ -84,6 +84,7 @@ type Plan struct {
 	Currency      string `json:"currency"`
 	Interval      string `json:"interval"`
 	Limits        Limits `json:"limits"`
+	ResellerID    string `json:"reseller_id,omitempty"`
 }
 
 type TenantPlan struct {
@@ -208,7 +209,19 @@ func (r SQLPlans) Save(ctx context.Context, p Plan) (Plan, error) {
 		query = "UPDATE plans SET " + strings.Join(parts, ",") + fmt.Sprintf(" WHERE id=$%d", len(args))
 	}
 	item, err := readPlan(DatabaseConn(ctx, r.DB).QueryRowContext(ctx, query+" RETURNING id,"+planFields+","+strings.Join(limitFields, ","), args...), false)
-	return item.Plan, err
+	if err != nil {
+		return item.Plan, err
+	}
+	if p.ID == 0 && PlanResellerID(p) != OperatorResellerID {
+		if _, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, `UPDATE plans SET reseller_id=$1 WHERE id=$2`, PlanResellerID(p), item.Plan.ID); err != nil {
+			return item.Plan, err
+		}
+	}
+	item.Plan.ResellerID = PlanResellerID(p)
+	if item.Plan.ResellerID == OperatorResellerID {
+		_ = DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT COALESCE(reseller_id,'operator') FROM plans WHERE id=$1`, item.Plan.ID).Scan(&item.Plan.ResellerID)
+	}
+	return item.Plan, nil
 }
 
 func (r SQLPlans) Delete(ctx context.Context, id int64) (bool, error) {

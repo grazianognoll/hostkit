@@ -125,9 +125,11 @@ type pendingPasskeyLogin struct {
 }
 
 type Principal struct {
-	APIKey  *repository.APIKey
-	User    repository.User
-	Session repository.Session
+	APIKey         *repository.APIKey
+	User           repository.User
+	Session        repository.Session
+	ResellerID     string
+	ResellerStatus string
 }
 
 type principalContextKey struct{}
@@ -258,8 +260,8 @@ func (s *Server) routes() *routeMux {
 	registerFunc("GET /api/auth/oidc/callback", s.handleOIDCCallback, sessionOnly)
 	register("/api/auth/login/passkey/finish", s.withAuthBrowserOrigin(http.HandlerFunc(s.handlePasskeyLoginFinish)), sessionOnly)
 	register("/api/auth/logout", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleLogout)))), sessionOnly)
-	register("/api/me", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMe), repository.RoleAdmin, repository.RoleClient)), sessionOnly)
-	register("/api/me/password", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMePassword), repository.RoleAdmin, repository.RoleClient))), sessionOnly)
+	register("/api/me", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMe), repository.RoleAdmin, repository.RoleClient, repository.RoleReseller)), sessionOnly)
+	register("/api/me/password", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMePassword), repository.RoleAdmin, repository.RoleClient, repository.RoleReseller))), sessionOnly)
 	register("/api/me/sftp/password", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSFTPPassword), repository.RoleClient))), sessionOnly)
 	register("/api/me/sftp/password-auth-toggle", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSFTPPasswordToggle), repository.RoleClient))), sessionOnly)
 	register("/api/me/ssh-keys", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeSSHKeys), repository.RoleClient))), sessionOnly)
@@ -281,7 +283,7 @@ func (s *Server) routes() *routeMux {
 	register("/api/me/domains/", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDomain), repository.RoleClient))), domainKeyPolicy)
 	register("/api/me/email-forwarding-rules", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeEmailForwardingRules), repository.RoleClient))), keyMethods(GET, apikeys.Read, POST, apikeys.MailWrite, PATCH, apikeys.MailWrite, DELETE, apikeys.MailWrite))
 	register("/api/me/audit-logs", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeAuditLogs), repository.RoleClient)), keyMethods(GET, apikeys.Read))
-	register("/api/me/profile", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeProfile), repository.RoleAdmin, repository.RoleClient)), sessionOnly)
+	register("/api/me/profile", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeProfile), repository.RoleAdmin, repository.RoleClient, repository.RoleReseller)), sessionOnly)
 	register("/api/auth/mfa/passkeys", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyList))), sessionOnly)
 	register("/api/auth/mfa/passkeys/", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyDelete))), sessionOnly)
 	register("/api/me/sites/deploy", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDeploySites), repository.RoleClient))), keyMethods(POST, apikeys.Deploy))
@@ -376,7 +378,8 @@ func (s *Server) routes() *routeMux {
 	register("/api/me/resource-usage", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeResourceUsage), repository.RoleClient)), keyMethods(GET, apikeys.Read))
 	register("/api/admin/backups", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleBackups), repository.RoleAdmin))), sessionOnly)
 	register("/api/me/backups", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleBackups), repository.RoleClient))), keyMethods(GET, apikeys.Read, POST, apikeys.BackupsWrite))
-	register("/api/me/security-score", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeSecurityScore), repository.RoleAdmin, repository.RoleClient)), sessionOnly)
+	register("/api/me/security-score", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeSecurityScore), repository.RoleAdmin, repository.RoleClient, repository.RoleReseller)), sessionOnly)
+	s.registerResellers(mux)
 	register("/api/admin/security-report", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminSecurityReport), repository.RoleAdmin)), sessionOnly)
 	register("/api/admin/dashboard", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminDashboard), repository.RoleAdmin)), sessionOnly)
 	register("/api/admin/agents", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminAgents), repository.RoleAdmin))), sessionOnly)
@@ -523,7 +526,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		passkeyEnabled = false
 	}
 	if !totpEnabled && !passkeyEnabled {
-		if user.Role == repository.RoleAdmin && !s.cfg.DisableAdminMFA {
+		if (user.Role == repository.RoleAdmin || user.Role == repository.RoleReseller) && !s.cfg.DisableAdminMFA {
 			s.createSessionAndRespond(w, r, user, enrollmentSessionPrefix, `{"mfa_enrollment_required":true}`)
 		} else {
 			s.createSessionAndRespond(w, r, user, "", `{"mfa":false}`)
@@ -3243,9 +3246,19 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "MFA enrollment required", "code": mfaEnrollmentRequired})
 				return
 			}
-		} else if user.Role == repository.RoleAdmin && !s.cfg.DisableAdminMFA && !strings.HasPrefix(session.TokenID, mfaSessionPrefix) {
+		} else if (user.Role == repository.RoleAdmin || user.Role == repository.RoleReseller) && !s.cfg.DisableAdminMFA && !strings.HasPrefix(session.TokenID, mfaSessionPrefix) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "sign in again to complete MFA"})
 			return
+		}
+		resellerID, resellerStatus := "", ""
+		if user.Role == repository.RoleReseller {
+			var resellerErr error
+			resellerID, resellerStatus, resellerErr = s.resolveResellerPrincipal(r, user)
+			if resellerErr != nil || resellerStatus != "active" {
+				_ = s.store.Sessions().DeleteByTokenID(r.Context(), session.TokenID)
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "reseller unavailable"})
+				return
+			}
 		}
 		// Block suspended tenants
 		if user.TenantID != nil && user.Role == repository.RoleClient {
@@ -3266,8 +3279,10 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 		}
 		_ = s.store.Sessions().TouchByTokenID(r.Context(), session.TokenID)
 		ctx := context.WithValue(r.Context(), principalContextKey{}, Principal{
-			User:    user,
-			Session: session,
+			User:           user,
+			Session:        session,
+			ResellerID:     resellerID,
+			ResellerStatus: resellerStatus,
 		})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
