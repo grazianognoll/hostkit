@@ -70,13 +70,38 @@ Mail stays on the designated mail service. A web move updates owned A/AAAA recor
 
 ## Tenant migration
 
-Move a tenant from **Admin → Migrations** or the tenant detail page. The operation is journaled in `tenant_migrations` and audited.
+Move a tenant from **Admin → Migrations** or the tenant detail page. The operation is journaled in `tenant_migrations` and audited. The control plane never exposes transfer tokens, database credentials, or raw bundle secrets in API responses, audit metadata, or the UI.
+
+### Data-plane architecture
 
 1. **Plan** reserves capacity on the target node. The request is rejected if the target is draining, offline, or quarantined, if it lacks capacity, or if the tenant already has an active migration.
-2. **Staging → syncing → verifying** enqueue allowlisted agent actions (`tenant_migration_stage`, `tenant_migration_sync`, `tenant_migration_verify`). Compose-only and fake multi-node agents accept these actions as scoped stubs so the state machine can be rehearsed safely.
-3. **Cutover** is explicit after verification. HostKit updates the tenant placement, increments `placement_generation` so in-flight jobs on the source node fail closed, and publishes node-aware DNS when a provider is configured.
-4. **Completion** releases the source reservation. The target reservation becomes the tenant's live placement.
-5. **Rollback or cancel** before cutover releases the target reservation and leaves the tenant on the source node.
+2. **Stage** runs on the source node. The agent packages tenant files, site configs, a cron snapshot from the panel, and MySQL/PostgreSQL logical dumps when those databases are present. The archive is deterministic, rejects symlinks and path traversal, stays inside the tenant Linux identity, and is capped by `HOSTKIT_MIGRATION_MAX_BYTES` and `HOSTKIT_MIGRATION_MAX_FILES`. The agent writes a SHA-256 manifest and HMAC signature beside the bundle.
+3. **Sync** is mediated by the panel over the existing TLS 1.3 mTLS agent channel. The worker issues short-lived HMAC transfer tokens bound to the migration, tenant, node pair, direction, and expiry, streams the bundle from source to target, and checks the SHA-256 digest. Agents never fetch operator-supplied URLs.
+4. **Verify** restores the bundle into an isolated target staging directory, rechecks every manifest checksum, and confirms database dumps when they were included. The live source tenant stays writable until cutover.
+5. **Cutover** is explicit after verification. The source agent freezes tenant writes, the target promotes the staged tree, HostKit updates placement, increments `placement_generation` so in-flight source jobs fail closed, and publishes node-aware DNS when a provider is configured.
+6. **Completion** releases the source reservation, keeps the fenced source copy for cache expiry, and removes staging artifacts. The target reservation becomes the tenant's live placement.
+7. **Rollback or cancel** before destination writes reopen unfreezes the source, deletes target staging artifacts, and releases the target reservation. If cutover fails after placement flips, HostKit restores the source assignment and fences the failed generation.
+
+Expired or abandoned staging directories are removed after `HOSTKIT_MIGRATION_STAGING_TTL`. Transfer tokens expire after `HOSTKIT_MIGRATION_TOKEN_TTL` and cannot be replayed.
+
+### Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `HOSTKIT_MIGRATION_MAX_BYTES` | `8589934592` | Maximum staged or transferred bundle size |
+| `HOSTKIT_MIGRATION_MAX_FILES` | `200000` | Maximum files accepted in one tenant export |
+| `HOSTKIT_MIGRATION_TOKEN_TTL` | `15m` | Lifetime of export and import transfer tokens |
+| `HOSTKIT_MIGRATION_STAGING_TTL` | `24h` | Age after which abandoned staging artifacts are deleted |
+
+Single-host and Compose-only installs need no new variables. When a tenant tree is absent, staging writes an empty signed bundle so the journal can still be rehearsed.
+
+### Operator runbook
+
+1. Confirm both nodes are enabled, heartbeats are fresh, and the target has spare capacity.
+2. Start the migration and wait until status is `verifying`. Inspect `bundle_sha256` on `GET /api/admin/migrations/{id}`.
+3. Check the destination privately, then cut over. DNS caches can extend the visible window beyond the freeze.
+4. Keep the source copy until caches expire and the destination has accepted writes. After destination writes reopen, roll back only with a reverse migration.
+5. If verification or transfer fails, roll back, correct the node or capacity problem, and start a new migration.
 
 Operator APIs:
 
@@ -84,8 +109,6 @@ Operator APIs:
 - `GET /api/admin/migrations` and `GET /api/admin/migrations/{id}`
 - `POST /api/admin/migrations/{id}/advance` with `{"cutover":true}` after verification
 - `POST /api/admin/migrations/{id}/rollback` or `/cancel`
-
-Keep the source copy until DNS caches expire and the destination has been checked. After destination writes reopen, roll back only with a reverse migration.
 
 ## Compatibility
 

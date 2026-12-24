@@ -123,6 +123,9 @@ func (c *Client) Execute(ctx context.Context, req ExecuteRequest) (ExecuteRespon
 	if req.Action == "backup_purge" || req.Action == "backup_run" || req.Action == "backup_restore" || req.Action == "cpanel_copy_web" || req.Action == "cpanel_import_mysql" || req.Action == "cpanel_import_mailbox" {
 		client.Timeout = 122 * time.Minute
 	}
+	if strings.HasPrefix(req.Action, "tenant_migration_") {
+		client.Timeout = 30 * time.Minute
+	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return ExecuteResponse{}, fmt.Errorf("agent request failed")

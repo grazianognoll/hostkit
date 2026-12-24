@@ -33,6 +33,7 @@
 - [x] CI formatting, vet, race tests, frontend lint/test/build, logical schema parity and disposable Compose restore workflow.
 - [x] Multi-server Phase 1: node registry, capacity placement, job generation fencing and signing-key rotation. [Multi-server hosting](docs/MULTI-SERVER.md)
 - [x] Multi-server Phase 2: per-node DNS/ingress/backup topology and tenant migration staging, cutover, and rollback. [Multi-server hosting](docs/MULTI-SERVER.md)
+- [x] Cross-node tenant migration data plane: signed staging archives, authenticated bundle transfer, isolated target restore, write freeze, cutover, and rollback. [Multi-server hosting](docs/MULTI-SERVER.md)
 - [x] Reseller tenancy Phase 1: operator backfill, scoped customer lifecycle, reseller plans and allocation ledger. See [Resellers](docs/RESELLERS.md).
 - [x] Reseller Phase 2: white-label branding, reseller API keys/MCP isolation, and commercial usage ledger. See [Resellers](docs/RESELLERS.md).
 - [x] Optional Stripe Connect reseller downstream billing with offline/manual fallback. See [Reseller billing](docs/RESELLER-BILLING.md).

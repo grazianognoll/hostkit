@@ -21,6 +21,7 @@ func publicMigration(m repository.TenantMigration) map[string]any {
 		"error": m.Error, "created_at": m.CreatedAt, "updated_at": m.UpdatedAt, "completed_at": m.CompletedAt,
 		"reserved_cpu_millicores": m.ReservedCPUMillicores, "reserved_ram_mb": m.ReservedRAMMB,
 		"reserved_disk_mb": m.ReservedDiskMB, "reserved_tenants": m.ReservedTenants,
+		"bundle_sha256": m.BundleSHA256, "bundle_bytes": m.BundleBytes,
 	}
 }
 

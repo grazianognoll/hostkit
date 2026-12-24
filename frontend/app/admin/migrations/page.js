@@ -14,7 +14,7 @@ export default function MigrationsPage() {
   const tenants = useApi("/api/admin/tenants");
   const agents = useApi("/api/admin/agents");
   const [open, setOpen] = useState(false);
-  return <AppShell title="Tenant migrations" subtitle="Stage, verify, cut over, or roll back a tenant between hosting nodes."
+  return <AppShell title="Tenant migrations" subtitle="Stage a signed tenant bundle, verify the destination, then cut over or roll back between hosting nodes."
     actions={<Button onClick={() => setOpen(true)}>Migrate tenant</Button>}>
     <div className="admin-stack">
       <AdminSection title="Active and recent migrations" actions={<Button variant="secondary" loading={migrations.refreshing} onClick={migrations.refresh}>Refresh</Button>}>

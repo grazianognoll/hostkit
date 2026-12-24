@@ -29,7 +29,7 @@ The panel provides self-service tools for clients and management/provisioning to
 - One-line installer, first-run `/setup` wizard, and optional customer `/signup`. [Install](docs/INSTALL.md)
 - Prometheus metrics on dedicated listeners. [Observability](docs/OBSERVABILITY.md)
 - One-click Roundcube webmail SSO and a documented Mailcow SOGo login fallback. [Email hosting](docs/EMAIL.md)
-- Multi-server Phase 1 node registry, capacity placement, job generation fencing and signing-key rotation, plus Phase 2 per-node topology and tenant migration. [Multi-server hosting](docs/MULTI-SERVER.md)
+- Multi-server Phase 1 node registry, capacity placement, job generation fencing and signing-key rotation, plus Phase 2 per-node topology and tenant migration with a signed cross-node data-plane transfer. [Multi-server hosting](docs/MULTI-SERVER.md)
 
 ### Out of Scope (v1)
 
