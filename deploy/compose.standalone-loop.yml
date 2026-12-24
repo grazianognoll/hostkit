@@ -1,9 +1,10 @@
 # Use only after the host clients directory has shared propagation.
-# SYS_ADMIN plus unconfined seccomp/AppArmor stay in this overlay so the default
-# standalone Compose file never grants those privileges.
+# SYS_ADMIN, SYS_RESOURCE, plus unconfined seccomp/AppArmor stay in this overlay
+# so the default standalone Compose file never grants those privileges.
+# SYS_RESOURCE is required for online ext4 resize2fs inside the agent container.
 services:
   agent:
-    cap_add: [SYS_ADMIN]
+    cap_add: [SYS_ADMIN, SYS_RESOURCE]
     security_opt:
       - seccomp:unconfined
       - apparmor:unconfined

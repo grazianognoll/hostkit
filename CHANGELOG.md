@@ -22,6 +22,15 @@ First production release of the HostKit multi-tenant hosting panel.
 - Prometheus `/metrics` on dedicated listeners, readiness, audit, drift inventory, restic backups, cPanel import, customer API v1, MCP, and CLI.
 - Compose-only standalone mode with chrooted SFTP, loop-backed ext4 quotas when the host supports them, and a Raspberry Pi 4 low-memory profile.
 
+### Fixed
+
+- Loop quota growth grants `SYS_RESOURCE` so online ext4 resize can finish, and retries recover a volume whose image is already larger than its filesystem.
+- Agent startup and tenant reconcile reattach shared MySQL and PostgreSQL containers to existing per-site database networks after those containers are recreated.
+- The panel and Traefik edge send clickjacking and content-type protections, and the Next.js `X-Powered-By` header is disabled.
+- Successful account provisioning activates tenants that were still `provisioning`.
+- Reseller plan creation clamps omitted default limits to the reseller allocation ceilings.
+- `GET /api/admin/agents` returns an empty JSON array when no agents are registered.
+
 ### Security
 
 - OIDC linking requires `(issuer, sub)` or a verified full email match; enrolled MFA is preserved unless a trusted `amr`/`acr` is configured.

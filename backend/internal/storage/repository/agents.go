@@ -136,7 +136,7 @@ func (r SQLAgents) List(ctx context.Context) ([]Agent, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Agent
+	out := make([]Agent, 0)
 	for rows.Next() {
 		a, err := scanAgent(rows)
 		if err != nil {

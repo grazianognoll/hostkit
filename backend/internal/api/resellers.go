@@ -639,6 +639,8 @@ func (s *Server) saveResellerPlan(w http.ResponseWriter, r *http.Request, p Prin
 		}
 		plan.Limits = existing.Limits
 		plan.StripePriceID = existing.StripePriceID
+	} else {
+		clampResellerPlanDefaults(plan.Limits, input.Limits, reseller)
 	}
 	for key, value := range input.Limits {
 		if value == nil {
@@ -658,6 +660,29 @@ func (s *Server) saveResellerPlan(w http.ResponseWriter, r *http.Request, p Prin
 	}
 	_ = s.audit(r.Context(), &p.User, "reseller.plan.save", fmt.Sprintf("plan:%d", saved.ID), "success", fmt.Sprintf(`{"reseller_id":%q}`, p.ResellerID))
 	writeJSON(w, http.StatusOK, saved)
+}
+
+func clampResellerPlanDefaults(limits repository.Limits, specified repository.LimitOverrides, reseller repository.Reseller) {
+	clamp := func(key string, ceiling int64) {
+		if _, explicit := specified[key]; explicit || !repository.FiniteLimit(ceiling) {
+			return
+		}
+		if limits[key] > ceiling {
+			limits[key] = ceiling
+		}
+	}
+	clamp("max_sites", reseller.MaxSites)
+	clamp("max_disk_mb", reseller.MaxDiskMB)
+	clamp("max_database_size_mb", reseller.MaxDBMB)
+	clamp("mailcow_quota_mb", reseller.MaxMailMB)
+	clamp("max_memory_mb", reseller.MaxRAMMB)
+	if repository.FiniteLimit(reseller.MaxCPUMillicores) {
+		cores := reseller.MaxCPUMillicores / 1000
+		if cores < 1 {
+			cores = 1
+		}
+		clamp("max_cpu_cores", cores)
+	}
 }
 
 func featuresAllowed(allowed, requested []string) bool {

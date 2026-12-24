@@ -39,6 +39,7 @@
 - [x] Optional Stripe Connect reseller downstream billing with offline/manual fallback. See [Reseller billing](docs/RESELLER-BILLING.md).
 - [x] Opt-in and on-demand recreation of missing managed resources with throttling, alerts, auditing and password resets.
 - [x] Automated `v1.0.0` acceptance pass recorded in [ACCEPTANCE-v1.0.0.md](docs/ACCEPTANCE-v1.0.0.md).
+- [x] Live v1.0.0 verification fixes: loop online resize, site database reattachment, panel security headers, provisioning activation, reseller plan defaults, and empty agent lists.
 - [x] `v1.0.0` changelog and release checklist. See [CHANGELOG.md](CHANGELOG.md) and [RELEASE.md](docs/RELEASE.md).
 
 ## Operator acceptance

@@ -75,6 +75,7 @@ type TenantRepository interface {
 	Create(context.Context, Tenant) (Tenant, error)
 	Update(context.Context, Tenant) (Tenant, error)
 	ConfirmServiceStatus(ctx context.Context, tenantID, jobID int64, status string) error
+	ActivateProvisioned(ctx context.Context, tenantID int64) error
 	ByID(context.Context, int64) (Tenant, error)
 	ByClientName(context.Context, string) (Tenant, error)
 	List(context.Context) ([]Tenant, error)

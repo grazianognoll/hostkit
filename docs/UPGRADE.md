@@ -27,7 +27,7 @@ Install the matching agent binary, update its service file or environment if nee
 docker compose up -d --wait backend frontend traefik docker-api
 ```
 
-Verify admin MFA, readiness, a test tenant's site and database access, and backup listing. Check the agent journal and admin health during the first job runs. Resume client writes after verification.
+Verify admin MFA, readiness, a test tenant's site and database access, and backup listing. If Compose recreated `hostkit-site-mysql` or `hostkit-site-postgres`, confirm those containers are attached to each active site's `*-db` network. Agent startup and **Reconcile now** reattach running shared database containers; starting a site also repairs that site. Check the agent journal and admin health during the first job runs. Resume client writes after verification.
 
 ## Move existing sites to dedicated bridges
 

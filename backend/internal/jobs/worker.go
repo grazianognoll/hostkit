@@ -378,6 +378,8 @@ func (w *Worker) process(ctx context.Context, job repository.Job, payload JobPay
 
 func (w *Worker) confirmOperation(ctx context.Context, tenant repository.Tenant, job repository.Job, payload JobPayload, input json.RawMessage, serviceStatus string, billingSuspension bool, output string) error {
 	switch payload.Action {
+	case "create_linux_user":
+		return w.store.Tenants().ActivateProvisioned(ctx, tenant.ID)
 	case "site_deploy", "site_start", "site_stop", "site_delete", "deploy_tenant_stack", "update_domain_routing":
 		return w.confirmSiteOperation(ctx, tenant.ID, payload)
 	case "mailcow_add_domain", "mailcow_delete_domain", "mailcow_sync_aliases", "mailcow_add_mailbox", "mailcow_edit_mailbox", "mailcow_delete_mailbox":
