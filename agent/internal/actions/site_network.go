@@ -105,6 +105,10 @@ func (e *Executor) ensureSiteBridge(ctx context.Context, name string, internal b
 }
 
 func (e *Executor) attachSiteEndpoint(ctx context.Context, name string, endpoint bridgeEndpoint) error {
+	return e.connectSiteEndpoint(ctx, name, endpoint, false)
+}
+
+func (e *Executor) connectSiteEndpoint(ctx context.Context, name string, endpoint bridgeEndpoint, repairAlias bool) error {
 	if !dockerContainerName.MatchString(endpoint.container) {
 		return fmt.Errorf("invalid site infrastructure container name")
 	}
@@ -118,9 +122,15 @@ func (e *Executor) attachSiteEndpoint(ctx context.Context, name string, endpoint
 	}
 	if connection, exists := networks[name]; exists {
 		if endpoint.alias != "" && !slices.Contains(connection.Aliases, endpoint.alias) {
-			return fmt.Errorf("site network %s is missing infrastructure alias %s", name, endpoint.alias)
+			if !repairAlias {
+				return fmt.Errorf("site network %s is missing infrastructure alias %s", name, endpoint.alias)
+			}
+			if _, err := e.dockerNetwork(ctx, "disconnect", "--", name, endpoint.container); err != nil {
+				return fmt.Errorf("repair site network alias %s: %w", endpoint.alias, err)
+			}
+		} else {
+			return nil
 		}
-		return nil
 	}
 	args := []string{"connect"}
 	if endpoint.alias != "" {
@@ -128,6 +138,65 @@ func (e *Executor) attachSiteEndpoint(ctx context.Context, name string, endpoint
 	}
 	_, err = e.dockerNetwork(ctx, append(args, "--", name, endpoint.container)...)
 	return err
+}
+
+func (e *Executor) siteDatabaseContainerRunning(ctx context.Context, container string) (bool, error) {
+	if !dockerContainerName.MatchString(container) {
+		return false, fmt.Errorf("invalid site infrastructure container name")
+	}
+	raw, err := e.host.run(ctx, "", nil, nil, "docker", "container", "inspect", "--format", "{{json .State.Running}}", "--", container)
+	if err != nil {
+		return false, nil
+	}
+	var running bool
+	if err := json.Unmarshal(raw, &running); err != nil {
+		return false, fmt.Errorf("read site infrastructure container state: %w", err)
+	}
+	return running, nil
+}
+
+// ReattachSiteDatabaseNetworks reconnects shared MySQL and PostgreSQL containers
+// to existing per-site database bridges. Missing networks or stopped containers
+// are skipped so upgrades and reconcile stay idempotent.
+func (e *Executor) ReattachSiteDatabaseNetworks(ctx context.Context, tenant string) error {
+	if tenant != "" {
+		if err := validateLinuxUser(tenant); err != nil {
+			return fmt.Errorf("%w: invalid tenant", ErrScope)
+		}
+	}
+	raw, err := e.dockerNetwork(ctx, "ls", "--filter", "label="+siteNetworkOwner, "--format", "{{.Name}}")
+	if err != nil {
+		return fmt.Errorf("list site networks: %w", err)
+	}
+	prefix := "hostkit-"
+	if tenant != "" {
+		prefix = "hostkit-" + tenant + "-site-"
+	}
+	for _, name := range strings.Fields(string(raw)) {
+		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, "-db") {
+			continue
+		}
+		bridge, err := e.inspectSiteBridge(ctx, name, true)
+		if err != nil {
+			return err
+		}
+		if bridge.ID == "" {
+			continue
+		}
+		for _, endpoint := range siteInfrastructure("db", false) {
+			running, err := e.siteDatabaseContainerRunning(ctx, endpoint.container)
+			if err != nil {
+				return err
+			}
+			if !running {
+				continue
+			}
+			if err := e.connectSiteEndpoint(ctx, name, endpoint, true); err != nil {
+				return fmt.Errorf("reattach %s to %s: %w", endpoint.container, name, err)
+			}
+		}
+	}
+	return nil
 }
 
 func siteInfrastructure(kind string, routed bool) []bridgeEndpoint {

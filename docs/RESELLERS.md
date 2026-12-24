@@ -10,7 +10,7 @@ Phase 1 adds reseller accounts on top of the existing operator panel. Existing i
 
 ## Allocation ledger
 
-Reseller limits of `0` mean unlimited. Finite limits are reserved when a customer is created, using the assigned plan commitments for sites, disk, database, mail, RAM and CPU. Concurrent creates cannot oversubscribe those limits. Closing a customer releases the active reservation. Operators cannot reduce a reseller allocation below outstanding active commitments.
+Reseller limits of `0` mean unlimited. When a reseller creates a plan, omitted feature limits start from the system defaults and are clamped down to any finite reseller ceiling. An explicitly requested limit above that ceiling is rejected. Finite limits are reserved when a customer is created, using the assigned plan commitments for sites, disk, database, mail, RAM and CPU. Concurrent creates cannot oversubscribe those limits. Closing a customer releases the active reservation. Operators cannot reduce a reseller allocation below outstanding active commitments.
 
 ## White-label branding
 

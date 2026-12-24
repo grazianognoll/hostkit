@@ -17,6 +17,7 @@ services:
       traefik.http.routers.hostkit-panel-api.rule: "PathPrefix(`/api/`) || PathPrefix(`/hooks/deploy/`) || Path(`/llms.txt`) || Path(`/mcp`) || Path(`/readyz`) || Path(`/healthz`)"
       traefik.http.routers.hostkit-panel-api.priority: "10001"
       traefik.http.routers.hostkit-panel-api.entrypoints: web
+      traefik.http.routers.hostkit-panel-api.middlewares: hostkit-headers@file
       traefik.http.services.hostkit-panel-api.loadbalancer.server.port: "8080"
   frontend:
     build:
@@ -31,4 +32,5 @@ services:
       traefik.http.routers.hostkit-panel.rule: "PathPrefix(`/`)"
       traefik.http.routers.hostkit-panel.priority: "10000"
       traefik.http.routers.hostkit-panel.entrypoints: web
+      traefik.http.routers.hostkit-panel.middlewares: hostkit-headers@file
       traefik.http.services.hostkit-panel.loadbalancer.server.port: "3000"

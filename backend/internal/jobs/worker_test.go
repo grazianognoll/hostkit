@@ -18,6 +18,7 @@ import (
 	"github.com/emanuele/hostkit/backend/internal/secretbox"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 	"github.com/emanuele/hostkit/backend/internal/storage/sqlite"
+	"github.com/emanuele/hostkit/backend/internal/storage/sqlite/migrator"
 	_ "modernc.org/sqlite"
 )
 
@@ -71,6 +72,67 @@ func TestWorkerProcessesSuccess(t *testing.T) {
 	}
 	if updated.Status != repository.JobSucceeded {
 		t.Fatalf("expected succeeded, got %s", updated.Status)
+	}
+}
+
+func TestCreateLinuxUserActivatesProvisioningTenant(t *testing.T) {
+	db := mustOpenDB(t)
+	db.SetMaxOpenConns(1)
+	if err := migrator.Apply(db, os.DirFS("../../migrations"), false); err != nil {
+		t.Fatal(err)
+	}
+	store := sqlite.NewStore(db)
+	ctx := context.Background()
+	actor, err := store.Users().Create(ctx, repository.User{Username: "operator", Role: repository.RoleAdmin, Status: "active", PasswordHash: "unused"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenant, err := store.Tenants().Create(ctx, repository.Tenant{ClientName: "reseller-customer", Status: "provisioning"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	agentSrv := agenttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok","output":"created"}`))
+	}))
+	t.Cleanup(agentSrv.Close)
+
+	enqueue := func(tenant repository.Tenant) {
+		t.Helper()
+		payload, _ := json.Marshal(JobPayload{
+			Action: "create_linux_user",
+			Input:  json.RawMessage(`{"tenant_linux_user":"` + tenant.SystemID + `"}`),
+		})
+		if _, err := store.Jobs().Create(ctx, repository.Job{
+			Type: "agent_action", ActorID: actor.ID, TenantID: &tenant.ID, Payload: string(payload),
+			Status: repository.JobPending, MaxAttempts: 3,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enqueue(tenant)
+
+	worker := NewWorker(store, agentclient.New(agentSrv.URL, "token"), slog.Default(), nil)
+	if err := worker.ProcessOnce(ctx); err != nil {
+		t.Fatalf("process once: %v", err)
+	}
+	updated, err := store.Tenants().ByID(ctx, tenant.ID)
+	if err != nil || updated.Status != "active" {
+		t.Fatalf("provisioning tenant status = %q, %v", updated.Status, err)
+	}
+
+	pending, err := store.Tenants().Create(ctx, repository.Tenant{ClientName: "paid-customer", Status: "pending_payment"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enqueue(pending)
+	if err := worker.ProcessOnce(ctx); err != nil {
+		t.Fatalf("process pending payment: %v", err)
+	}
+	pending, err = store.Tenants().ByID(ctx, pending.ID)
+	if err != nil || pending.Status != "pending_payment" {
+		t.Fatalf("pending_payment tenant status = %q, %v", pending.Status, err)
 	}
 }
 

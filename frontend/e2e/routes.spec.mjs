@@ -20,6 +20,13 @@ for (const { url, heading, role } of routes) {
     await apiMock(role);
     const response = await page.goto(url);
     expect(response?.ok()).toBe(true);
+    const headers = response.headers();
+    expect(headers["x-powered-by"]).toBeUndefined();
+    expect(headers["x-frame-options"]).toBe("DENY");
+    expect(headers["x-content-type-options"]).toBe("nosniff");
+    expect(headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+    expect(headers["permissions-policy"]).toContain("camera=()");
+    expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
     await expect(page).toHaveURL(url);
     const main = page.locator("main");
     await expect(main.locator("h1")).toHaveText(heading);

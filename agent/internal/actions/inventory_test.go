@@ -37,6 +37,8 @@ func TestInventoryScopesHostAndDockerReads(t *testing.T) {
 			return []byte(tenant + ":x:20000:\n"), nil
 		case command == "id -Gn -- "+tenant:
 			return []byte(tenant + " hostkit-sftp\n"), nil
+		case name == "docker" && args[0] == "network" && args[1] == "ls":
+			return nil, nil
 		case name == "docker" && args[0] == "ps" && strings.Contains(command, "project="+tenant):
 			if strings.Contains(command, ".Label ") {
 				path := home

@@ -132,6 +132,11 @@ func (r *tenantRepository) ConfirmServiceStatus(ctx context.Context, tenantID, j
 	return err
 }
 
+func (r *tenantRepository) ActivateProvisioned(ctx context.Context, tenantID int64) error {
+	_, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `UPDATE tenants SET status = 'active', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'provisioning'`, tenantID)
+	return err
+}
+
 func (r *tenantRepository) ByID(ctx context.Context, id int64) (repository.Tenant, error) {
 	row := repository.DatabaseConn(ctx, r.db).QueryRowContext(ctx, `
 	SELECT id, client_name, system_id, unix_uid, status, service_status_job_id, agent_id, created_at, updated_at

@@ -61,7 +61,15 @@ func New(registry actions.Registry, sharedToken string) *Server {
 	}
 }
 
-func (s *Server) PrepareHost(ctx context.Context) error { return s.executor.PrepareHost(ctx) }
+func (s *Server) PrepareHost(ctx context.Context) error {
+	if err := s.executor.PrepareHost(ctx); err != nil {
+		return err
+	}
+	if err := s.executor.ReattachSiteDatabaseNetworks(ctx, ""); err != nil {
+		slog.Warn("site database network reattachment incomplete", "error", err)
+	}
+	return nil
+}
 
 func configuredMailBackend() actions.MailBackend {
 	switch os.Getenv("HOSTKIT_MAIL_BACKEND") {

@@ -2244,7 +2244,7 @@ func (s *Server) handleAdminAgents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Mask tokens in response
-		var safe []map[string]any
+		safe := make([]map[string]any, 0, len(agents))
 		for _, a := range agents {
 			safe = append(safe, s.publicAgent(a))
 		}
@@ -2794,7 +2794,7 @@ func (s *Server) handleMeWebhooks(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Mask secrets in response
-		var safe []map[string]any
+		safe := make([]map[string]any, 0, len(items))
 		for _, wh := range items {
 			safe = append(safe, map[string]any{
 				"id":         wh.ID,

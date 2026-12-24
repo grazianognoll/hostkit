@@ -61,6 +61,9 @@ func (e *Executor) tenantInventory(ctx context.Context, tenant string, raw json.
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
+	if err := e.ReattachSiteDatabaseNetworks(ctx, tenant); err != nil {
+		return "", err
+	}
 
 	sections := make(map[string]inventorySection)
 	problems := make(map[string]string)

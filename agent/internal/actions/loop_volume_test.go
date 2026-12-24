@@ -320,6 +320,23 @@ func (fx *loopVolumeFixture) run(_ context.Context, _ string, input io.Reader, _
 	return nil, nil
 }
 
+func TestLoopVolumeRetryGrowsFilesystemWhenImageAndDeviceAlreadyMatchTarget(t *testing.T) {
+	fx := newLoopVolumeFixture(t, 200, 200, 128)
+	if err := fx.e.checkTenantVolume(t.Context(), fx.account.Tenant); err != nil {
+		t.Fatalf("quota check rejected a half-resized volume: %v", err)
+	}
+	if !fx.resized || fx.fsBytes != 200*1024*1024 {
+		t.Fatalf("quota check left filesystem at %d", fx.fsBytes)
+	}
+	fx = newLoopVolumeFixture(t, 200, 200, 128)
+	if err := fx.e.prepareTenantVolume(t.Context(), fx.account, 200, false); err != nil {
+		t.Fatalf("retry after half-resize failed: %v", err)
+	}
+	if !fx.resized || fx.fsBytes != 200*1024*1024 || fx.deviceBytes != 200*1024*1024 {
+		t.Fatalf("retry did not finish ext4 resize: resized=%v fs=%d dev=%d", fx.resized, fx.fsBytes, fx.deviceBytes)
+	}
+}
+
 func TestLoopVolumePartialResizeRecovery(t *testing.T) {
 	fx := newLoopVolumeFixture(t, 64, 32, 32)
 	if err := fx.e.prepareTenantVolume(t.Context(), fx.account, 64, false); err != nil {

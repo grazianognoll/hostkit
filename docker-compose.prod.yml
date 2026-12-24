@@ -66,6 +66,7 @@ services:
       traefik.http.routers.hostkit-panel-api.priority: "10001"
       traefik.http.routers.hostkit-panel-api.entrypoints: websecure
       traefik.http.routers.hostkit-panel-api.tls.certresolver: hostkit
+      traefik.http.routers.hostkit-panel-api.middlewares: hostkit-headers@file
       traefik.http.services.hostkit-panel-api.loadbalancer.server.port: "8080"
 
   frontend:
@@ -96,6 +97,7 @@ services:
       traefik.http.middlewares.hostkit-panel-https.redirectscheme.scheme: https
       traefik.http.middlewares.hostkit-panel-https.redirectscheme.permanent: "true"
       traefik.http.routers.hostkit-panel.tls.certresolver: hostkit
+      traefik.http.routers.hostkit-panel.middlewares: hostkit-headers@file
       traefik.http.services.hostkit-panel.loadbalancer.server.port: "3000"
 
 networks:
