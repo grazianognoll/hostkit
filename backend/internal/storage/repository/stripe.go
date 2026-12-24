@@ -7,19 +7,20 @@ import (
 )
 
 type StripeState struct {
-	TenantID       int64  `json:"-"`
-	Provider       string `json:"provider"`
-	CustomerID     string `json:"-"`
-	SubscriptionID string `json:"-"`
-	Status         string `json:"status"`
-	RenewalAt      int64  `json:"renewal_at"`
-	GraceUntil     int64  `json:"grace_until"`
-	CheckoutKey    string `json:"-"`
-	CheckoutPlan   int64  `json:"-"`
-	CheckoutUntil  int64  `json:"-"`
-	PendingJob     int64  `json:"-"`
-	PendingStatus  string `json:"-"`
-	SuspensionJob  int64  `json:"-"`
+	TenantID        int64  `json:"-"`
+	Provider        string `json:"provider"`
+	CustomerID      string `json:"-"`
+	SubscriptionID  string `json:"-"`
+	Status          string `json:"status"`
+	RenewalAt       int64  `json:"renewal_at"`
+	GraceUntil      int64  `json:"grace_until"`
+	CheckoutKey     string `json:"-"`
+	CheckoutPlan    int64  `json:"-"`
+	CheckoutUntil   int64  `json:"-"`
+	PendingJob      int64  `json:"-"`
+	PendingStatus   string `json:"-"`
+	SuspensionJob   int64  `json:"-"`
+	StripeAccountID string `json:"-"`
 }
 
 func (b StripeState) BillingSuspended(tenant Tenant) bool {
@@ -50,8 +51,8 @@ func (b StripeState) DesiredServiceStatus(tenant Tenant, now int64) string {
 func (r SQLBilling) StripeState(ctx context.Context, id int64) (StripeState, error) {
 	b := StripeState{TenantID: id, Provider: "manual"}
 	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT provider,COALESCE(customer_id,''),subscription_id,status,renewal_at,grace_until,
-  checkout_key,checkout_plan,checkout_until,pending_job,pending_status,suspension_job FROM tenant_billing WHERE tenant_id=$1`, id).
-		Scan(&b.Provider, &b.CustomerID, &b.SubscriptionID, &b.Status, &b.RenewalAt, &b.GraceUntil, &b.CheckoutKey, &b.CheckoutPlan, &b.CheckoutUntil, &b.PendingJob, &b.PendingStatus, &b.SuspensionJob)
+  checkout_key,checkout_plan,checkout_until,pending_job,pending_status,suspension_job,COALESCE(stripe_account_id,'') FROM tenant_billing WHERE tenant_id=$1`, id).
+		Scan(&b.Provider, &b.CustomerID, &b.SubscriptionID, &b.Status, &b.RenewalAt, &b.GraceUntil, &b.CheckoutKey, &b.CheckoutPlan, &b.CheckoutUntil, &b.PendingJob, &b.PendingStatus, &b.SuspensionJob, &b.StripeAccountID)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
@@ -60,19 +61,25 @@ func (r SQLBilling) StripeState(ctx context.Context, id int64) (StripeState, err
 
 func (r SQLBilling) SaveStripeState(ctx context.Context, b StripeState) error {
 	_, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, `INSERT INTO tenant_billing
-  (tenant_id,provider,customer_id,subscription_id,status,renewal_at,grace_until,checkout_key,checkout_plan,checkout_until,pending_job,pending_status,suspension_job)
-  VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+  (tenant_id,provider,customer_id,subscription_id,status,renewal_at,grace_until,checkout_key,checkout_plan,checkout_until,pending_job,pending_status,suspension_job,stripe_account_id)
+  VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
   ON CONFLICT (tenant_id) DO UPDATE SET provider=excluded.provider,customer_id=excluded.customer_id,subscription_id=excluded.subscription_id,
   status=excluded.status,renewal_at=excluded.renewal_at,grace_until=excluded.grace_until,checkout_key=excluded.checkout_key,
   checkout_plan=excluded.checkout_plan,checkout_until=excluded.checkout_until,pending_job=excluded.pending_job,pending_status=excluded.pending_status,
-  suspension_job=excluded.suspension_job`, b.TenantID, b.Provider, b.CustomerID, b.SubscriptionID, b.Status, b.RenewalAt, b.GraceUntil,
-		b.CheckoutKey, b.CheckoutPlan, b.CheckoutUntil, b.PendingJob, b.PendingStatus, b.SuspensionJob)
+  suspension_job=excluded.suspension_job,stripe_account_id=excluded.stripe_account_id`, b.TenantID, b.Provider, b.CustomerID, b.SubscriptionID, b.Status, b.RenewalAt, b.GraceUntil,
+		b.CheckoutKey, b.CheckoutPlan, b.CheckoutUntil, b.PendingJob, b.PendingStatus, b.SuspensionJob, b.StripeAccountID)
 	return err
 }
 
 func (r SQLBilling) ByStripeCustomer(ctx context.Context, customer string) (int64, error) {
 	var id int64
-	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT tenant_id FROM tenant_billing WHERE customer_id=$1`, customer).Scan(&id)
+	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT tenant_id FROM tenant_billing WHERE customer_id=$1 AND COALESCE(stripe_account_id,'')=''`, customer).Scan(&id)
+	return id, err
+}
+
+func (r SQLBilling) ByStripeCustomerAccount(ctx context.Context, customer, accountID string) (int64, error) {
+	var id int64
+	err := DatabaseConn(ctx, r.DB).QueryRowContext(ctx, `SELECT tenant_id FROM tenant_billing WHERE customer_id=$1 AND stripe_account_id=$2`, customer, accountID).Scan(&id)
 	return id, err
 }
 

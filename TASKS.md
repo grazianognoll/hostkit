@@ -35,6 +35,7 @@
 - [x] Multi-server Phase 2: per-node DNS/ingress/backup topology and tenant migration staging, cutover, and rollback. [Multi-server hosting](docs/MULTI-SERVER.md)
 - [x] Reseller tenancy Phase 1: operator backfill, scoped customer lifecycle, reseller plans and allocation ledger. See [Resellers](docs/RESELLERS.md).
 - [x] Reseller Phase 2: white-label branding, reseller API keys/MCP isolation, and commercial usage ledger. See [Resellers](docs/RESELLERS.md).
+- [x] Optional Stripe Connect reseller downstream billing with offline/manual fallback. See [Reseller billing](docs/RESELLER-BILLING.md).
 - [x] Opt-in and on-demand recreation of missing managed resources with throttling, alerts, auditing and password resets.
 - [x] Automated `v1.0.0` acceptance pass recorded in [ACCEPTANCE-v1.0.0.md](docs/ACCEPTANCE-v1.0.0.md).
 - [x] `v1.0.0` changelog and release checklist. See [CHANGELOG.md](CHANGELOG.md) and [RELEASE.md](docs/RELEASE.md).
@@ -59,7 +60,7 @@ These items need the target host and provider credentials. They are not automate
 ## Open engineering work (Phase 2+)
 
 - [x] Reseller Phase 2: white-label branding, reseller API keys/MCP isolation, and commercial usage ledger. See [Resellers](docs/RESELLERS.md).
-- [ ] Reseller commercial billing. Multi-server topology and tenant migration are in [Multi-server hosting](docs/MULTI-SERVER.md). See the [design and implementation sequence](docs/design/RESELLERS-MULTISERVER.md).
+- [x] Optional Stripe Connect reseller downstream billing with offline/manual fallback. See [Reseller billing](docs/RESELLER-BILLING.md).
 - [x] Agent-mediated PostgreSQL cleanup windows for hard-blocked databases.
 - [ ] General database credential rotation and table-level PostgreSQL ACL drift.
 - [ ] Certificate status and automated SMTP delivery probes.

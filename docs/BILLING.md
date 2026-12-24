@@ -1,6 +1,6 @@
 # Billing
 
-HostKit can assign hosting plans from hosted checkout and suspend or restore tenant services through the existing signed agent job. The backend defaults to `BILLING_PROVIDER=none` and native Stripe when `BILLING_PROVIDER=stripe` or `HOSTKIT_BILLING_PROVIDER=stripe`. Existing tenants start with manual billing and retain their plans and overrides. Standalone installs keep working with no payment processor configured.
+HostKit can assign hosting plans from hosted checkout and suspend or restore tenant services through the existing signed agent job. Reseller customer checkout can use Stripe Connect when a reseller has an active connected account; see [Reseller billing](RESELLER-BILLING.md). The backend defaults to `BILLING_PROVIDER=none` and native Stripe when `BILLING_PROVIDER=stripe` or `HOSTKIT_BILLING_PROVIDER=stripe`. Existing tenants start with manual billing and retain their plans and overrides. Standalone installs keep working with no payment processor configured.
 
 `HOSTKIT_BILLING_PROVIDER` accepts `stripe` or `payment_gateway` and overrides `BILLING_PROVIDER` when set. Leave both unset or `none` for manual billing.
 

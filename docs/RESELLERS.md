@@ -26,12 +26,12 @@ Active resellers can create, list and revoke hashed API keys at `/api/reseller/a
 
 ## Usage and billing
 
-`GET /api/admin/resellers/{id}/usage` and `GET /api/reseller/usage` return the current period summary: active and suspended tenant counts, committed versus allocated disk, RAM, CPU, domains and mailboxes, wholesale monthly rate, and billing mode (`offline`, `stripe` or `payment_gateway`). Operators update billing settings with `PUT /api/admin/resellers/{id}/billing` and can record a ledger snapshot at `/api/admin/resellers/{id}/usage/snapshots`. Existing tenant Stripe and payment-gateway checkout flows are unchanged.
+`GET /api/admin/resellers/{id}/usage` and `GET /api/reseller/usage` return the current period summary: active and suspended tenant counts, committed versus allocated disk, RAM, CPU, domains and mailboxes, wholesale monthly rate, and billing mode (`offline`, `stripe` or `payment_gateway`). Operators update billing settings with `PUT /api/admin/resellers/{id}/billing` and can record a ledger snapshot at `/api/admin/resellers/{id}/usage/snapshots`. Optional Stripe Connect downstream billing is documented in [Reseller billing](RESELLER-BILLING.md). Operator tenant Stripe and payment-gateway checkout flows stay on the platform account.
 
 ## APIs
 
-- Operator: `/api/admin/resellers`, `/api/admin/resellers/{id}`, `/api/admin/resellers/{id}/members`, `/api/admin/resellers/{id}/branding`, `/api/admin/resellers/{id}/billing`, `/api/admin/resellers/{id}/usage`
-- Reseller: `/api/reseller/overview`, `/api/reseller/customers`, `/api/reseller/plans`, `/api/reseller/audit`, `/api/reseller/branding`, `/api/reseller/usage`, `/api/reseller/api-keys`
+- Operator: `/api/admin/resellers`, `/api/admin/resellers/{id}`, `/api/admin/resellers/{id}/members`, `/api/admin/resellers/{id}/branding`, `/api/admin/resellers/{id}/billing`, `/api/admin/resellers/{id}/usage`, `/api/admin/resellers/{id}/connect`
+- Reseller: `/api/reseller/overview`, `/api/reseller/customers`, `/api/reseller/plans`, `/api/reseller/audit`, `/api/reseller/branding`, `/api/reseller/usage`, `/api/reseller/api-keys`, `/api/reseller/connect`
 - Public: `/api/public/branding`
 - Versioned reseller keys: `/api/v1/reseller/*`
 
@@ -39,7 +39,7 @@ Foreign customer or plan IDs return `404`. Suspended resellers cannot use `/api/
 
 ## Panel
 
-- Operators manage resellers at `/admin/resellers`, including branding, billing and usage snapshots.
-- Reseller users sign in to `/reseller` to review capacity, customers, plans, branding, usage and API keys.
+- Operators manage resellers at `/admin/resellers`, including branding, billing, Connect onboarding and usage snapshots.
+- Reseller users sign in to `/reseller` to review capacity, customers, plans, branding, usage, Connect payouts and API keys.
 
-See [the design](design/RESELLERS-MULTISERVER.md) for remaining commercial billing and multi-server failover. Topology and tenant migration are in [Multi-server hosting](MULTI-SERVER.md).
+See [Reseller billing](RESELLER-BILLING.md) for optional Stripe Connect setup. Topology and tenant migration are in [Multi-server hosting](MULTI-SERVER.md).

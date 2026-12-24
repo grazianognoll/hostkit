@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -9,6 +10,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/emanuele/hostkit/backend/internal/billing"
 
 	"github.com/emanuele/hostkit/backend/internal/auth"
 	"github.com/emanuele/hostkit/backend/internal/placement"
@@ -34,6 +38,7 @@ func (s *Server) registerResellers(mux *routeMux) {
 	mux.Handle("/api/reseller/plans/", reseller(s.handleResellerPlanByID), sessionOnly)
 	mux.Handle("/api/reseller/audit", reseller(s.handleResellerAudit), sessionOnly)
 	s.registerResellerPhase2(mux)
+	s.registerStripeConnect(mux)
 }
 
 func (s *Server) requireActiveReseller(next http.HandlerFunc) http.HandlerFunc {
@@ -516,6 +521,10 @@ func (s *Server) handleResellerPlans(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleResellerPlanByID(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
+	if strings.HasSuffix(strings.Trim(r.URL.Path, "/"), "/stripe-sync") {
+		s.handleResellerPlanStripeSync(w, r, p)
+		return
+	}
 	id, err := strconv.ParseInt(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/reseller/plans/"), "/"), 10, 64)
 	if err != nil || id < 1 {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "plan not found"})
@@ -526,6 +535,56 @@ func (s *Server) handleResellerPlanByID(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.saveResellerPlan(w, r, p, id)
+}
+
+func (s *Server) handleResellerPlanStripeSync(w http.ResponseWriter, r *http.Request, p Principal) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	if !s.stripeConnectEnabled() {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "Stripe Connect is disabled"})
+		return
+	}
+	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/reseller/plans/"), "/")
+	id, err := strconv.ParseInt(strings.TrimSuffix(path, "/stripe-sync"), 10, 64)
+	if err != nil || id < 1 {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "plan not found"})
+		return
+	}
+	plan, err := s.store.Resellers().PlanByID(r.Context(), p.ResellerID, id)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "plan not found"})
+		return
+	}
+	account, err := s.store.Resellers().ConnectAccount(r.Context(), p.ResellerID)
+	if err != nil || !account.Active() {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "complete Stripe Connect onboarding first"})
+		return
+	}
+	if plan.StripePriceID != "" {
+		writeJSON(w, http.StatusOK, plan)
+		return
+	}
+	if billing.RecurringInterval(plan.Interval) == "" || plan.PriceCents < 1 {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "plan must have a recurring price"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	priceID, err := s.stripe().SyncPlanOnAccount(ctx, account.StripeAccountID, plan, rand.Text())
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Stripe could not complete the request"})
+		return
+	}
+	plan.StripePriceID = priceID
+	saved, err := s.store.Resellers().SavePlan(ctx, p.ResellerID, plan)
+	if err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "save plan failed"})
+		return
+	}
+	_ = s.audit(ctx, &p.User, "reseller.plan.synced", fmt.Sprintf("plan:%d", saved.ID), "success", fmt.Sprintf(`{"reseller_id":%q}`, p.ResellerID))
+	writeJSON(w, http.StatusOK, saved)
 }
 
 func (s *Server) saveResellerPlan(w http.ResponseWriter, r *http.Request, p Principal, id int64) {
@@ -579,6 +638,7 @@ func (s *Server) saveResellerPlan(w http.ResponseWriter, r *http.Request, p Prin
 			return
 		}
 		plan.Limits = existing.Limits
+		plan.StripePriceID = existing.StripePriceID
 	}
 	for key, value := range input.Limits {
 		if value == nil {

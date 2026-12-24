@@ -49,9 +49,21 @@ func (s *Server) handleClientBilling(w http.ResponseWriter, r *http.Request) {
 		if writePlanError(w, err) {
 			return
 		}
+		resellerID, account, _, connectActive, routeErr := s.tenantConnectRoute(ctx, id)
+		if writePlanError(w, routeErr) {
+			return
+		}
 		plans := []repository.Plan{}
-		if s.hostedBillingEnabled() {
-			catalog, err := s.store.Plans().List(ctx)
+		connectCheckout := resellerID != repository.OperatorResellerID && connectActive
+		hosted := s.hostedBillingEnabled() && (resellerID == repository.OperatorResellerID || connectCheckout)
+		if hosted {
+			var catalog []repository.Plan
+			if resellerID == repository.OperatorResellerID {
+				catalog, err = s.store.Plans().List(ctx)
+				catalog = s.operatorPlans(ctx, catalog)
+			} else {
+				catalog, err = s.store.Resellers().ListPlans(ctx, resellerID)
+			}
 			if writePlanError(w, err) {
 				return
 			}
@@ -59,28 +71,40 @@ func (s *Server) handleClientBilling(w http.ResponseWriter, r *http.Request) {
 				if !plan.Active {
 					continue
 				}
-				if s.stripe() != nil && plan.StripePriceID != "" || s.cfg.PaymentGateway != nil && plan.PriceCents > 0 {
+				if s.stripe() != nil && plan.StripePriceID != "" || s.cfg.PaymentGateway != nil && plan.PriceCents > 0 && resellerID == repository.OperatorResellerID {
 					plans = append(plans, plan)
 				}
 			}
 		}
 		provider := "manual"
-		if s.stripe() != nil {
+		if connectCheckout {
+			provider = "stripe_connect"
+		} else if resellerID == repository.OperatorResellerID && s.stripe() != nil {
 			provider = "stripe"
-		} else if s.cfg.PaymentGateway != nil {
+		} else if resellerID == repository.OperatorResellerID && s.cfg.PaymentGateway != nil {
 			provider = "payment_gateway"
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"stripe_enabled": s.stripe() != nil, "payment_gateway_enabled": s.cfg.PaymentGateway != nil,
+			"stripe_enabled": s.stripe() != nil && resellerID == repository.OperatorResellerID, "payment_gateway_enabled": s.cfg.PaymentGateway != nil && resellerID == repository.OperatorResellerID,
+			"stripe_connect_enabled": connectCheckout, "connect_account_id": account.StripeAccountID,
 			"billing_provider": provider, "plan": current.Plan, "billing": state, "plans": plans,
-			"portal_available": s.hostedBillingEnabled() && (state.CustomerID != "" || state.SubscriptionID != ""),
-			"checkout_available": s.stripe() != nil && (state.Provider != "stripe" || state.Status == "canceled" || state.Status == "incomplete_expired") ||
-				s.cfg.PaymentGateway != nil && (state.Provider != "payment_gateway" || state.Status == "canceled" || state.Status == "incomplete" || state.Status == ""),
+			"portal_available": hosted && (state.CustomerID != "" || state.SubscriptionID != ""),
+			"checkout_available": hosted && s.stripe() != nil && (state.Provider != "stripe" || state.Status == "canceled" || state.Status == "incomplete_expired") ||
+				resellerID == repository.OperatorResellerID && s.cfg.PaymentGateway != nil && (state.Provider != "payment_gateway" || state.Status == "canceled" || state.Status == "incomplete" || state.Status == ""),
 			"publishable_key": s.stripePublicKey(),
 		})
 		return
 	}
-	if !s.hostedBillingEnabled() {
+	resellerID, _, _, connectActive, routeErr := s.tenantConnectRoute(ctx, id)
+	if writePlanError(w, routeErr) {
+		return
+	}
+	if resellerID != repository.OperatorResellerID {
+		if !connectActive {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "hosted billing is disabled"})
+			return
+		}
+	} else if !s.hostedBillingEnabled() {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "hosted billing is disabled"})
 		return
 	}
@@ -101,7 +125,14 @@ func (s *Server) handleClientBilling(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provide a valid plan_id"})
 			return
 		}
-		if s.cfg.PaymentGateway != nil {
+		if resellerID != repository.OperatorResellerID {
+			_, account, branding, _, routeErr := s.tenantConnectRoute(ctx, id)
+			if routeErr != nil {
+				err = routeErr
+			} else {
+				destination, err = s.startConnectCheckout(ctx, p.User, id, input.PlanID, account, branding)
+			}
+		} else if s.cfg.PaymentGateway != nil {
 			destination, err = s.startGatewayCheckout(ctx, p.User, id, input.PlanID)
 		} else {
 			destination, err = s.startStripeCheckout(ctx, p.User, id, input.PlanID)
@@ -110,7 +141,13 @@ func (s *Server) handleClientBilling(w http.ResponseWriter, r *http.Request) {
 		state, loadErr := s.store.Billing().StripeState(ctx, id)
 		err = loadErr
 		if err == nil {
-			if s.cfg.PaymentGateway != nil {
+			if state.StripeAccountID != "" {
+				if state.CustomerID == "" {
+					err = mailRequestError{http.StatusConflict, "no Stripe customer"}
+				} else {
+					destination, err = s.stripe().PortalOnAccount(ctx, state.StripeAccountID, state.CustomerID, rand.Text())
+				}
+			} else if s.cfg.PaymentGateway != nil {
 				destination, err = s.cfg.PaymentGateway.Portal(ctx, state.SubscriptionID)
 			} else if state.CustomerID == "" {
 				err = mailRequestError{http.StatusConflict, "no Stripe customer"}
@@ -165,6 +202,9 @@ func (s *Server) startStripeCheckout(ctx context.Context, user repository.User, 
 		plan, err := s.store.Plans().ByID(ctx, planID)
 		if err != nil {
 			return err
+		}
+		if s.planOwner(ctx, plan.ID) != repository.OperatorResellerID {
+			return mailRequestError{http.StatusNotFound, "plan not found"}
 		}
 		if !plan.Active || plan.StripePriceID == "" {
 			return mailRequestError{http.StatusConflict, "plan is unavailable for checkout"}
@@ -398,7 +438,7 @@ func (s *Server) processStripeEvent(ctx context.Context, event stripe.Event) err
 				return err
 			}
 			state, err := store.StripeState(ctx, id)
-			if err != nil || state.CustomerID != customer {
+			if err != nil || state.CustomerID != customer || state.StripeAccountID != "" {
 				return err
 			}
 			bound := state.Provider == "stripe" && state.SubscriptionID == subscription
