@@ -520,7 +520,8 @@ func (s *Server) ApplyRuntimeSettings(ctx context.Context) error {
 		cancel := firstNonEmpty(s.setting(panelsettings.StripeCancelURL), success)
 		stripeBilling, err := billing.NewStripe(billing.StripeConfig{
 			SecretKey: s.setting(panelsettings.StripeSecret), WebhookSecret: s.setting(panelsettings.StripeWebhook),
-			PublishableKey: s.setting(panelsettings.StripePublishable), SuccessURL: success, CancelURL: cancel,
+			ConnectWebhookSecret: firstNonEmpty(s.setting(panelsettings.StripeConnectWebhook), os.Getenv("HOSTKIT_STRIPE_CONNECT_WEBHOOK_SECRET")),
+			PublishableKey:       s.setting(panelsettings.StripePublishable), SuccessURL: success, CancelURL: cancel,
 			Grace: 7 * 24 * time.Hour,
 		})
 		if err != nil {

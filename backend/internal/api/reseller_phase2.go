@@ -213,6 +213,7 @@ func (s *Server) saveResellerBilling(w http.ResponseWriter, r *http.Request, res
 		WholesaleCurrency         string `json:"wholesale_currency"`
 		WholesaleMonthlyCents     int64  `json:"wholesale_monthly_cents"`
 		BillingExternalCustomerID string `json:"billing_external_customer_id"`
+		ApplicationFeeBPS         int64  `json:"application_fee_bps"`
 	}
 	if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -232,6 +233,10 @@ func (s *Server) saveResellerBilling(w http.ResponseWriter, r *http.Request, res
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "wholesale_monthly_cents must be zero or greater"})
 		return
 	}
+	if req.ApplicationFeeBPS < 0 || req.ApplicationFeeBPS > 10000 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "application_fee_bps must be between 0 and 10000"})
+		return
+	}
 	external := strings.TrimSpace(req.BillingExternalCustomerID)
 	if len(external) > 120 || strings.ContainsFunc(external, unicode.IsControl) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid billing_external_customer_id"})
@@ -240,6 +245,7 @@ func (s *Server) saveResellerBilling(w http.ResponseWriter, r *http.Request, res
 	saved, err := s.store.Resellers().SaveBilling(r.Context(), repository.ResellerBranding{
 		ResellerID: resellerID, BillingMode: mode, WholesaleCurrency: currency,
 		WholesaleMonthlyCents: req.WholesaleMonthlyCents, BillingExternalCustomerID: external,
+		ApplicationFeeBPS: req.ApplicationFeeBPS,
 	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "save billing failed"})
@@ -456,6 +462,8 @@ func (s *Server) handleAdminResellerPhase2(w http.ResponseWriter, r *http.Reques
 		return true
 	case len(parts) == 3 && parts[1] == "usage" && parts[2] == "snapshots" && r.Method == http.MethodPost:
 		s.recordResellerUsageSnapshot(w, r, id)
+		return true
+	case s.handleAdminResellerConnect(w, r, id, parts):
 		return true
 	default:
 		return false

@@ -110,6 +110,12 @@ type ResellerRepository interface {
 	CommercialUsage(context.Context, string) (ResellerCommercialUsage, error)
 	SaveUsageSnapshot(context.Context, ResellerUsageSnapshot) (ResellerUsageSnapshot, error)
 	ListUsageSnapshots(context.Context, string) ([]ResellerUsageSnapshot, error)
+	ConnectAccount(context.Context, string) (ResellerConnectAccount, error)
+	ConnectAccountByStripeID(context.Context, string) (ResellerConnectAccount, error)
+	SaveConnectAccount(context.Context, ResellerConnectAccount) (ResellerConnectAccount, error)
+	ClaimConnectEvent(ctx context.Context, accountID, eventID string, now int64) (bool, error)
+	ConnectLedger(context.Context, string) ([]ResellerConnectLedgerRow, error)
+	ResellerIDForTenant(context.Context, int64) (string, error)
 }
 
 type SQLResellers struct {
@@ -551,6 +557,7 @@ type ResellerBranding struct {
 	WholesaleCurrency         string    `json:"wholesale_currency"`
 	WholesaleMonthlyCents     int64     `json:"wholesale_monthly_cents"`
 	BillingExternalCustomerID string    `json:"billing_external_customer_id"`
+	ApplicationFeeBPS         int64     `json:"application_fee_bps"`
 	UpdatedAt                 time.Time `json:"updated_at"`
 }
 
@@ -585,12 +592,12 @@ type ResellerUsageSnapshot struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-const brandingColumns = "reseller_id,custom_domain,brand_name,logo_url,primary_color,support_email,support_url,billing_mode,wholesale_currency,wholesale_monthly_cents,billing_external_customer_id,updated_at"
+const brandingColumns = "reseller_id,custom_domain,brand_name,logo_url,primary_color,support_email,support_url,billing_mode,wholesale_currency,wholesale_monthly_cents,billing_external_customer_id,application_fee_bps,updated_at"
 
 func scanBranding(row interface{ Scan(...any) error }) (ResellerBranding, error) {
 	var item ResellerBranding
 	var domain sql.NullString
-	err := row.Scan(&item.ResellerID, &domain, &item.BrandName, &item.LogoURL, &item.PrimaryColor, &item.SupportEmail, &item.SupportURL, &item.BillingMode, &item.WholesaleCurrency, &item.WholesaleMonthlyCents, &item.BillingExternalCustomerID, &item.UpdatedAt)
+	err := row.Scan(&item.ResellerID, &domain, &item.BrandName, &item.LogoURL, &item.PrimaryColor, &item.SupportEmail, &item.SupportURL, &item.BillingMode, &item.WholesaleCurrency, &item.WholesaleMonthlyCents, &item.BillingExternalCustomerID, &item.ApplicationFeeBPS, &item.UpdatedAt)
 	if domain.Valid {
 		item.CustomDomain = domain.String
 	}
@@ -647,8 +654,8 @@ func (r SQLResellers) SaveBilling(ctx context.Context, item ResellerBranding) (R
 	if _, err := r.Branding(ctx, item.ResellerID); err != nil {
 		return ResellerBranding{}, err
 	}
-	_, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, `UPDATE reseller_branding SET billing_mode=$1,wholesale_currency=$2,wholesale_monthly_cents=$3,billing_external_customer_id=$4,updated_at=CURRENT_TIMESTAMP WHERE reseller_id=$5`,
-		item.BillingMode, item.WholesaleCurrency, item.WholesaleMonthlyCents, item.BillingExternalCustomerID, item.ResellerID)
+	_, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, `UPDATE reseller_branding SET billing_mode=$1,wholesale_currency=$2,wholesale_monthly_cents=$3,billing_external_customer_id=$4,application_fee_bps=$5,updated_at=CURRENT_TIMESTAMP WHERE reseller_id=$6`,
+		item.BillingMode, item.WholesaleCurrency, item.WholesaleMonthlyCents, item.BillingExternalCustomerID, item.ApplicationFeeBPS, item.ResellerID)
 	if err != nil {
 		return ResellerBranding{}, err
 	}

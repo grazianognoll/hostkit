@@ -28,14 +28,29 @@ func (s *Server) handleSignupStatus(w http.ResponseWriter, r *http.Request) {
 	required, _, _ := s.setupRequired(r.Context())
 	enabled := s.signupEnabled(r.Context()) && !required
 	plans := s.signupPlans(r)
+	resellerID, connectActive := s.signupReseller(r)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enabled": enabled, "setup_required": required, "plans": plans,
 		"require_stripe":         panelsettings.NormalizeBool(s.setting(panelsettings.SignupRequireStripe)) == "1",
 		"allow_free":             panelsettings.NormalizeBool(firstNonEmpty(s.setting(panelsettings.SignupAllowFree), "1")) == "1",
 		"default_plan":           s.setting(panelsettings.SignupDefaultPlan),
-		"stripe_enabled":         s.stripe() != nil,
+		"stripe_enabled":         s.stripe() != nil && resellerID == "",
+		"stripe_connect_enabled": connectActive,
 		"payment_gateway_origin": s.paymentGatewayOrigin(),
 	})
+}
+
+func (s *Server) signupReseller(r *http.Request) (string, bool) {
+	host := requestHostname(r.Host)
+	if host == "" {
+		return "", false
+	}
+	_, reseller, err := s.store.Resellers().BrandingByDomain(r.Context(), host)
+	if err != nil || reseller.Status != "active" || reseller.ID == repository.OperatorResellerID {
+		return "", false
+	}
+	account, err := s.store.Resellers().ConnectAccount(r.Context(), reseller.ID)
+	return reseller.ID, err == nil && s.stripeConnectEnabled() && account.Active()
 }
 
 func (s *Server) paymentGatewayOrigin() string {
@@ -90,11 +105,16 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 	paid := plan.PriceCents > 0 || plan.StripePriceID != ""
 	requireStripe := panelsettings.NormalizeBool(s.setting(panelsettings.SignupRequireStripe)) == "1"
 	allowFree := panelsettings.NormalizeBool(firstNonEmpty(s.setting(panelsettings.SignupAllowFree), "1")) == "1"
-	if paid && !s.hostedBillingEnabled() {
+	resellerID, connectActive := s.signupReseller(r)
+	hosted := s.hostedBillingEnabled()
+	if resellerID != "" {
+		hosted = connectActive
+	}
+	if paid && !hosted {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "paid plans require hosted checkout"})
 		return
 	}
-	if paid && requireStripe && !s.hostedBillingEnabled() {
+	if paid && requireStripe && !hosted {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "hosted checkout is required"})
 		return
 	}
@@ -126,7 +146,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 	var job repository.Job
 	err = s.store.WithDatabaseTransaction(r.Context(), 0, func(ctx context.Context) error {
 		var createErr error
-		tenant, createErr = s.store.Tenants().Create(ctx, repository.Tenant{ClientName: name, Status: tenantStatus})
+		tenant, createErr = s.store.Tenants().Create(ctx, repository.Tenant{ClientName: name, Status: tenantStatus, ResellerID: resellerID})
 		if createErr != nil {
 			return createErr
 		}
@@ -140,6 +160,11 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		job, createErr = s.enqueueAgentActionJob(ctx, admin, "create_linux_user", &tenant.ID, map[string]any{"tenant_linux_user": tenant.SystemID})
 		if createErr != nil {
 			return createErr
+		}
+		if resellerID != "" {
+			if _, err := s.store.Resellers().Reserve(ctx, resellerID, tenant.ID, plan); err != nil {
+				return err
+			}
 		}
 		if !paid {
 			if err := s.store.Plans().Assign(ctx, tenant.ID, plan.ID); err != nil {
@@ -160,10 +185,17 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.audit(r.Context(), &user, "signup.create", "tenant:"+strconv.FormatInt(tenant.ID, 10), "success", `{"plan_id":`+strconv.FormatInt(plan.ID, 10)+`}`)
 	checkout := ""
-	if paid && s.hostedBillingEnabled() {
+	if paid && hosted {
 		var checkoutErr error
 		var raw string
-		if s.cfg.PaymentGateway != nil {
+		if resellerID != "" {
+			_, account, branding, _, routeErr := s.tenantConnectRoute(r.Context(), tenant.ID)
+			if routeErr != nil {
+				checkoutErr = routeErr
+			} else {
+				raw, checkoutErr = s.startConnectCheckout(r.Context(), user, tenant.ID, plan.ID, account, branding)
+			}
+		} else if s.cfg.PaymentGateway != nil {
 			raw, checkoutErr = s.startGatewayCheckout(r.Context(), user, tenant.ID, plan.ID)
 		} else {
 			raw, checkoutErr = s.startStripeCheckout(r.Context(), user, tenant.ID, plan.ID)
@@ -284,6 +316,19 @@ func (s *Server) allowedCheckoutURL(raw string) bool {
 }
 
 func (s *Server) signupPlans(r *http.Request) []repository.Plan {
+	if resellerID, _ := s.signupReseller(r); resellerID != "" {
+		catalog, err := s.store.Resellers().ListPlans(r.Context(), resellerID)
+		if err != nil {
+			return nil
+		}
+		out := make([]repository.Plan, 0)
+		for _, plan := range catalog {
+			if plan.Active {
+				out = append(out, plan)
+			}
+		}
+		return out
+	}
 	catalog, err := s.store.Plans().List(r.Context())
 	if err != nil {
 		return nil

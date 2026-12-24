@@ -22,5 +22,13 @@
   },
   "GET /api/reseller/api-keys": {
     "items": [], "enabled": true, "available_scopes": ["reseller:read"]
+  },
+  "GET /api/reseller/connect": {
+    "enabled": false, "reseller_id": "northwind", "onboarding_status": "offline",
+    "charges_enabled": false, "payouts_enabled": false, "details_submitted": false,
+    "application_fee_bps": 0, "billing_mode": "offline", "connect_available": false
+  },
+  "GET /api/reseller/connect/ledger": {
+    "ledger": [{"tenant_id": 31, "customer_name": "Northwind customer", "provider": "manual", "status": "", "subscription_id": "", "renewal_at": 0}]
   }
 }

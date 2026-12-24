@@ -1,6 +1,6 @@
 # Resellers and multi-server hosting
 
-**Status** — Reseller Phase 1 and Phase 2 are implemented, and multi-server Phase 1 placement plus Phase 2 topology and tenant migration are in place. Reseller ownership, branding, commercial usage, and reseller keys/MCP are in place, along with multi-server node placement and job fencing. Commercial billing and failover remain unimplemented.
+**Status** — Reseller Phase 1 and Phase 2 are implemented, and multi-server Phase 1 placement plus Phase 2 topology and tenant migration are in place. Optional Stripe Connect downstream billing is available when `HOSTKIT_STRIPE_CONNECT_WEBHOOK_SECRET` is configured. Offline reseller billing remains the default. Automatic failover remains unimplemented.
 
 
 ## Goals and scope

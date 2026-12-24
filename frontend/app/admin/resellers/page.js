@@ -12,6 +12,7 @@ import { Alert, StatusPill, useToast } from "../../../components/ui/feedback";
 import { useApi, useMutation } from "../../../hooks/use-api";
 import { generatePassword } from "../../../lib/password.mjs";
 import { BrandingForm } from "../../../components/reseller-branding";
+import { ResellerConnectPanel } from "../../../components/reseller-connect";
 
 const path = "/api/admin/resellers";
 
@@ -81,6 +82,7 @@ function ResellerManager({ reseller, onClose, onSaved }) {
   const branding = useApi(`${path}/${reseller.id}/branding`);
   const ledger = useApi(`${path}/${reseller.id}/usage`);
   const snapshots = useApi(`${path}/${reseller.id}/usage/snapshots`);
+  const connect = useApi(`${path}/${reseller.id}/connect`);
   const mutation = useMutation(`${path}/${reseller.id}`);
   const members = useMutation(`${path}/${reseller.id}/members`);
   const billing = useMutation(`${path}/${reseller.id}/billing`, { method: "PUT" });
@@ -93,6 +95,7 @@ function ResellerManager({ reseller, onClose, onSaved }) {
   const [currency, setCurrency] = useState("USD");
   const [cents, setCents] = useState("0");
   const [externalId, setExternalId] = useState("");
+  const [feeBps, setFeeBps] = useState("0");
   async function setStatus(status) {
     try {
       await mutation.mutate({ status }, { method: "PATCH" });
@@ -122,7 +125,7 @@ function ResellerManager({ reseller, onClose, onSaved }) {
       <form className="admin-stack" onSubmit={async (event) => {
         event.preventDefault();
         try {
-          await billing.mutate({ billing_mode: billingMode, wholesale_currency: currency, wholesale_monthly_cents: Number(cents), billing_external_customer_id: externalId });
+          await billing.mutate({ billing_mode: billingMode, wholesale_currency: currency, wholesale_monthly_cents: Number(cents), billing_external_customer_id: externalId, application_fee_bps: Number(feeBps) });
           toast("Billing settings saved.");
           ledger.refresh();
         } catch { /* shown below */ }
@@ -132,8 +135,10 @@ function ResellerManager({ reseller, onClose, onSaved }) {
         <Field label="Wholesale currency"><Input value={currency} onChange={(event) => setCurrency(event.target.value)} /></Field>
         <Field label="Wholesale monthly cents"><Input type="number" min="0" value={cents} onChange={(event) => setCents(event.target.value)} /></Field>
         <Field label="External customer ID"><Input value={externalId} onChange={(event) => setExternalId(event.target.value)} /></Field>
+        <Field label="Platform fee (basis points)"><Input type="number" min="0" max="10000" value={feeBps} onChange={(event) => setFeeBps(event.target.value)} /></Field>
         <Button type="submit" loading={billing.loading}>Save billing</Button>
       </form>
+      <Resource resource={connect}>{(item) => <ResellerConnectPanel status={item} onboardPath={`${path}/${reseller.id}/connect/onboard`} loginPath={`${path}/${reseller.id}/connect/login`} onChanged={connect.refresh} />}</Resource>
       <Resource resource={branding}>{(item) => <BrandingForm initial={item} path={`${path}/${reseller.id}/branding`} onSaved={branding.refresh} />}</Resource>
       <div className="ui-actions">
         <Button variant="secondary" loading={snapshot.loading} onClick={async () => {

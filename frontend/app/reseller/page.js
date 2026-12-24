@@ -12,6 +12,7 @@ import { Alert, StatusPill, useToast } from "../../components/ui/feedback";
 import { useApi, useMutation } from "../../hooks/use-api";
 import { generatePassword } from "../../lib/password.mjs";
 import { BrandingForm } from "../../components/reseller-branding";
+import { ResellerConnectPanel } from "../../components/reseller-connect";
 
 export default function ResellerConsolePage() {
   const overview = useApi("/api/reseller/overview");
@@ -20,6 +21,8 @@ export default function ResellerConsolePage() {
   const branding = useApi("/api/reseller/branding");
   const usage = useApi("/api/reseller/usage");
   const keys = useApi("/api/reseller/api-keys");
+  const connect = useApi("/api/reseller/connect");
+  const ledger = useApi("/api/reseller/connect/ledger");
   const [creatingCustomer, setCreatingCustomer] = useState(false);
   const [creatingPlan, setCreatingPlan] = useState(false);
   const [creatingKey, setCreatingKey] = useState(false);
@@ -61,6 +64,7 @@ export default function ResellerConsolePage() {
           <p>Domains {item.allocated_domains ?? 0}. Mailboxes {item.allocated_mailboxes ?? 0}.</p>
           <p>Billing mode: {item.billing_mode || "offline"}. Wholesale rate: {item.wholesale_monthly_cents ?? 0} {item.wholesale_currency || "USD"} cents / month.</p>
         </div>}</Resource>
+        <Resource resource={connect}>{(item) => <ResellerConnectPanel status={{ ...item, ledger: ledger.data?.ledger }} onboardPath="/api/reseller/connect/onboard" loginPath="/api/reseller/connect/login" onChanged={() => { connect.refresh(); ledger.refresh(); }} />}</Resource>
       </AdminSection>
       <AdminSection title="API keys" actions={<Button onClick={() => setCreatingKey(true)}>Create API key</Button>}>
         <Resource resource={keys}>{({ items = [] }) =>

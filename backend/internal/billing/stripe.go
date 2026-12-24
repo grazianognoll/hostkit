@@ -20,10 +20,10 @@ const CheckoutMetadata = "hostkit_checkout"
 var ErrPriceMismatch = errors.New("Stripe price does not match the fixed recurring plan")
 
 type StripeConfig struct {
-	SecretKey, WebhookSecret, PublishableKey, SuccessURL, CancelURL string
-	Grace                                                           time.Duration
-	AutomaticTax, AllowPromotionCodes                               bool
-	TaxRateIDs                                                      []string
+	SecretKey, WebhookSecret, ConnectWebhookSecret, PublishableKey, SuccessURL, CancelURL string
+	Grace                                                                                 time.Duration
+	AutomaticTax, AllowPromotionCodes                                                     bool
+	TaxRateIDs                                                                            []string
 }
 
 type Stripe struct {
