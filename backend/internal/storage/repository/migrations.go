@@ -11,7 +11,7 @@ type SQLMigrations struct {
 }
 
 const migrationColumns = `id,tenant_id,source_node_id,target_node_id,status,placement_generation,
-	reserved_cpu_millicores,reserved_ram_mb,reserved_disk_mb,reserved_tenants,current_job_id,error,actor_id,idempotency_key,
+	reserved_cpu_millicores,reserved_ram_mb,reserved_disk_mb,reserved_tenants,current_job_id,bundle_sha256,bundle_bytes,error,actor_id,idempotency_key,
 	created_at,updated_at,completed_at`
 
 func scanMigration(row interface{ Scan(...any) error }) (TenantMigration, error) {
@@ -20,7 +20,7 @@ func scanMigration(row interface{ Scan(...any) error }) (TenantMigration, error)
 	var key sql.NullString
 	var completed sql.NullTime
 	err := row.Scan(&m.ID, &m.TenantID, &source, &m.TargetNodeID, &m.Status, &m.PlacementGeneration,
-		&m.ReservedCPUMillicores, &m.ReservedRAMMB, &m.ReservedDiskMB, &m.ReservedTenants, &job, &m.Error, &actor, &key,
+		&m.ReservedCPUMillicores, &m.ReservedRAMMB, &m.ReservedDiskMB, &m.ReservedTenants, &job, &m.BundleSHA256, &m.BundleBytes, &m.Error, &actor, &key,
 		&m.CreatedAt, &m.UpdatedAt, &completed)
 	if source.Valid {
 		m.SourceNodeID = &source.Int64
@@ -44,14 +44,14 @@ func (r SQLMigrations) Create(ctx context.Context, m TenantMigration) (TenantMig
 	db := DatabaseConn(ctx, r.DB)
 	if r.Postgres {
 		return scanMigration(db.QueryRowContext(ctx, `INSERT INTO tenant_migrations
-			(tenant_id,source_node_id,target_node_id,status,placement_generation,reserved_cpu_millicores,reserved_ram_mb,reserved_disk_mb,reserved_tenants,current_job_id,error,actor_id,idempotency_key)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING `+migrationColumns,
-			m.TenantID, m.SourceNodeID, m.TargetNodeID, m.Status, m.PlacementGeneration, m.ReservedCPUMillicores, m.ReservedRAMMB, m.ReservedDiskMB, m.ReservedTenants, m.CurrentJobID, m.Error, m.ActorID, m.IdempotencyKey))
+			(tenant_id,source_node_id,target_node_id,status,placement_generation,reserved_cpu_millicores,reserved_ram_mb,reserved_disk_mb,reserved_tenants,current_job_id,bundle_sha256,bundle_bytes,error,actor_id,idempotency_key)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING `+migrationColumns,
+			m.TenantID, m.SourceNodeID, m.TargetNodeID, m.Status, m.PlacementGeneration, m.ReservedCPUMillicores, m.ReservedRAMMB, m.ReservedDiskMB, m.ReservedTenants, m.CurrentJobID, m.BundleSHA256, m.BundleBytes, m.Error, m.ActorID, m.IdempotencyKey))
 	}
 	res, err := db.ExecContext(ctx, `INSERT INTO tenant_migrations
-		(tenant_id,source_node_id,target_node_id,status,placement_generation,reserved_cpu_millicores,reserved_ram_mb,reserved_disk_mb,reserved_tenants,current_job_id,error,actor_id,idempotency_key,created_at,updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`,
-		m.TenantID, m.SourceNodeID, m.TargetNodeID, m.Status, m.PlacementGeneration, m.ReservedCPUMillicores, m.ReservedRAMMB, m.ReservedDiskMB, m.ReservedTenants, m.CurrentJobID, m.Error, m.ActorID, m.IdempotencyKey)
+		(tenant_id,source_node_id,target_node_id,status,placement_generation,reserved_cpu_millicores,reserved_ram_mb,reserved_disk_mb,reserved_tenants,current_job_id,bundle_sha256,bundle_bytes,error,actor_id,idempotency_key,created_at,updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`,
+		m.TenantID, m.SourceNodeID, m.TargetNodeID, m.Status, m.PlacementGeneration, m.ReservedCPUMillicores, m.ReservedRAMMB, m.ReservedDiskMB, m.ReservedTenants, m.CurrentJobID, m.BundleSHA256, m.BundleBytes, m.Error, m.ActorID, m.IdempotencyKey)
 	if err != nil {
 		return TenantMigration{}, err
 	}
@@ -63,8 +63,8 @@ func (r SQLMigrations) Create(ctx context.Context, m TenantMigration) (TenantMig
 }
 
 func (r SQLMigrations) Update(ctx context.Context, m TenantMigration) (TenantMigration, error) {
-	_, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, `UPDATE tenant_migrations SET status=$1,placement_generation=$2,current_job_id=$3,error=$4,updated_at=CURRENT_TIMESTAMP,completed_at=$5 WHERE id=$6`,
-		m.Status, m.PlacementGeneration, m.CurrentJobID, m.Error, m.CompletedAt, m.ID)
+	_, err := DatabaseConn(ctx, r.DB).ExecContext(ctx, `UPDATE tenant_migrations SET status=$1,placement_generation=$2,current_job_id=$3,bundle_sha256=$4,bundle_bytes=$5,error=$6,updated_at=CURRENT_TIMESTAMP,completed_at=$7 WHERE id=$8`,
+		m.Status, m.PlacementGeneration, m.CurrentJobID, m.BundleSHA256, m.BundleBytes, m.Error, m.CompletedAt, m.ID)
 	if err != nil {
 		return TenantMigration{}, err
 	}

@@ -17,6 +17,7 @@ First production release of the HostKit multi-tenant hosting panel.
 - Reseller Phase 2: white-label branding, reseller API keys with MCP isolation, and a commercial usage ledger.
 - Optional Stripe Connect Express onboarding and connected-account Checkout for reseller customers, with offline billing remaining the default.
 - Multi-server Phase 1: node registry, capacity placement, job generation fencing, and signing-key rotation.
+- Multi-server tenant migration data plane: signed staging archives, authenticated node-to-node transfer, isolated restore, cutover freeze, and rollback.
 - One-line Ubuntu/Debian installer, first-run `/setup` wizard, and optional customer `/signup`.
 - Prometheus `/metrics` on dedicated listeners, readiness, audit, drift inventory, restic backups, cPanel import, customer API v1, MCP, and CLI.
 - Compose-only standalone mode with chrooted SFTP, loop-backed ext4 quotas when the host supports them, and a Raspberry Pi 4 low-memory profile.

@@ -220,6 +220,9 @@ func (w *Worker) process(ctx context.Context, job repository.Job, payload JobPay
 		return w.handleFailure(ctx, job, err.Error())
 	}
 
+	if isTenantMigrationAction(payload.Action) {
+		return nil, w.runTenantMigration(ctx, job, tenant, payload)
+	}
 	client, err := agentclient.ForJob(callCtx, w.store, w.defaultAgent, tenant, job)
 	if err != nil {
 		return w.handleFailure(ctx, job, err.Error())

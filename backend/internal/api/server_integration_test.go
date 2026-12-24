@@ -1715,6 +1715,8 @@ func seedAuthFixture(t *testing.T, db *sql.DB) {
 		reserved_disk_mb INTEGER NOT NULL DEFAULT 0,
 		reserved_tenants INTEGER NOT NULL DEFAULT 1,
 		current_job_id INTEGER,
+		bundle_sha256 TEXT NOT NULL DEFAULT '',
+		bundle_bytes INTEGER NOT NULL DEFAULT 0,
 		error TEXT NOT NULL DEFAULT '',
 		actor_id INTEGER,
 		idempotency_key TEXT UNIQUE,

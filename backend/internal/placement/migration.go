@@ -170,15 +170,25 @@ func AdvanceMigration(ctx context.Context, store repository.Store, id int64, cut
 		}
 		return store.Migrations().Update(ctx, migration)
 	}
-	nodeID := migration.TargetNodeID
-	target := &nodeID
-	if next == "rolling_back" {
-		target = migration.SourceNodeID
-	}
-	if err := enqueueMigrationJob(ctx, store, &migration, migrationAction(next), target); err != nil {
+	if err := enqueueMigrationJob(ctx, store, &migration, migrationAction(next), migrationDispatchNode(next, migration)); err != nil {
 		return failMigration(ctx, store, migration, err.Error())
 	}
 	return store.Migrations().Update(ctx, migration)
+}
+
+func migrationDispatchNode(status string, migration repository.TenantMigration) *int64 {
+	switch status {
+	case "staging", "syncing":
+		return migration.SourceNodeID
+	case "rolling_back":
+		id := migration.TargetNodeID
+		return &id
+	case "completed":
+		return migration.SourceNodeID
+	default:
+		id := migration.TargetNodeID
+		return &id
+	}
 }
 
 func RollbackMigration(ctx context.Context, store repository.Store, id int64) (repository.TenantMigration, error) {
@@ -201,7 +211,7 @@ func RollbackMigration(ctx context.Context, store repository.Store, id int64) (r
 		return repository.TenantMigration{}, err
 	}
 	migration.Status = "rolling_back"
-	if err := enqueueMigrationJob(ctx, store, &migration, "tenant_migration_rollback", &migration.TargetNodeID); err != nil {
+	if err := enqueueMigrationJob(ctx, store, &migration, "tenant_migration_rollback", migrationDispatchNode("rolling_back", migration)); err != nil {
 		now := time.Now().UTC()
 		migration.Status = "rolled_back"
 		migration.CompletedAt = &now
@@ -300,12 +310,34 @@ func enqueueMigrationJob(ctx context.Context, store repository.Store, migration 
 	if err != nil {
 		return err
 	}
+	databases := []map[string]string{}
+	if rows, err := store.ManagedDatabases().ListByTenantID(ctx, tenant.ID); err == nil {
+		for _, db := range rows {
+			engine := db.Engine
+			if engine == "" {
+				engine = "mysql"
+			}
+			databases = append(databases, map[string]string{"engine": engine, "name": db.DBName})
+		}
+	}
+	cronJobs := []map[string]any{}
+	if rows, err := store.Cron().List(ctx, tenant.ID); err == nil {
+		for _, job := range rows {
+			cronJobs = append(cronJobs, map[string]any{
+				"id": job.ID, "site_id": job.SiteID, "schedule": job.Schedule, "command": job.Command,
+				"timezone": job.Timezone, "timeout_seconds": job.Timeout, "enabled": job.Enabled,
+			})
+		}
+	}
 	input, _ := json.Marshal(map[string]any{
 		"tenant_linux_user": tenant.SystemID,
 		"migration_id":      migration.ID,
 		"source_node_id":    migration.SourceNodeID,
 		"target_node_id":    migration.TargetNodeID,
 		"generation":        migration.PlacementGeneration,
+		"bundle_sha256":     migration.BundleSHA256,
+		"databases":         databases,
+		"cron_jobs":         cronJobs,
 	})
 	payload, _ := json.Marshal(map[string]any{"action": action, "input": json.RawMessage(input)})
 	actor := int64(1)
@@ -350,6 +382,26 @@ func cutoverTenant(ctx context.Context, store repository.Store, migration *repos
 	return nil
 }
 
+func restoreSourcePlacement(ctx context.Context, store repository.Store, migration repository.TenantMigration) error {
+	placement, err := store.Placements().ByTenantID(ctx, migration.TenantID)
+	if err != nil {
+		return err
+	}
+	placement.WebNodeID, placement.DBNodeID, placement.MailNodeID = migration.SourceNodeID, migration.SourceNodeID, migration.SourceNodeID
+	placement.Generation = placement.Generation + 1
+	placement.State = "active"
+	if _, err := store.Placements().Upsert(ctx, placement); err != nil {
+		return err
+	}
+	tenant, err := store.Tenants().ByID(ctx, migration.TenantID)
+	if err != nil {
+		return err
+	}
+	tenant.AgentID = migration.SourceNodeID
+	_, err = store.Tenants().Update(ctx, tenant)
+	return err
+}
+
 func releaseSourceReservation(ctx context.Context, store repository.Store, migration repository.TenantMigration) error {
 	if migration.SourceNodeID == nil {
 		return nil
@@ -358,7 +410,10 @@ func releaseSourceReservation(ctx context.Context, store repository.Store, migra
 }
 
 func failMigration(ctx context.Context, store repository.Store, migration repository.TenantMigration, detail string) (repository.TenantMigration, error) {
-	if !terminalMigration[migration.Status] && migration.Status != "cutting_over" && migration.Status != "completed" {
+	if migration.Status == "cutting_over" {
+		_ = restoreSourcePlacement(ctx, store, migration)
+	}
+	if !terminalMigration[migration.Status] && migration.Status != "completed" {
 		_ = store.Agents().ReleaseCapacity(ctx, migration.TargetNodeID, migration.ReservedCPUMillicores, migration.ReservedRAMMB, migration.ReservedDiskMB, migration.ReservedTenants)
 	}
 	now := time.Now().UTC()

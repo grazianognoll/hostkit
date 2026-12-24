@@ -95,6 +95,8 @@ type TenantMigration struct {
 	ReservedDiskMB        int64
 	ReservedTenants       int64
 	CurrentJobID          *int64
+	BundleSHA256          string
+	BundleBytes           int64
 	Error                 string
 	ActorID               *int64
 	IdempotencyKey        *string

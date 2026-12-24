@@ -161,6 +161,8 @@ func (e *Executor) ExecuteContext(ctx context.Context, action, tenant string, pa
 					return "[]", nil
 				case ActionUpdateDomainRouting, ActionSiteStop, ActionSiteDelete, ActionWordPressStagingDelete:
 					return "no site on this host", nil
+				case ActionTenantMigrationSync, ActionTenantMigrationVerify, ActionTenantMigrationCutover, ActionTenantMigrationCleanup, ActionTenantMigrationRollback:
+					return e.tenantMigration(action, payload)
 				}
 			}
 			if os.IsNotExist(err) && action == ActionCollectResourceUsage {
