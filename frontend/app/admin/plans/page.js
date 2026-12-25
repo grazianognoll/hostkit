@@ -10,7 +10,7 @@ import { Field, Select } from "../../../components/ui/field";
 import { Alert, StatusPill } from "../../../components/ui/feedback";
 import { Input } from "../../../components/ui/input";
 import { useApi, useMutation } from "../../../hooks/use-api";
-import { formatBytes, formatMoney } from "../../../lib/format.mjs";
+import { formatBytes, formatMoney, majorUnits, minorUnits } from "../../../lib/format.mjs";
 import { validatePlan } from "../../../lib/admin-plans.mjs";
 
 const path = "/api/admin/plans";
@@ -80,7 +80,7 @@ function PlanEditor({ plan, close, onSaved }) {
     operation.run(async () => {
       await mutation.mutate({
         name: fields.get("name"), slug: fields.get("slug"), active: plan.id === 1 || fields.has("active"),
-        price_cents: Number(fields.get("price_cents")), currency: fields.get("currency"),
+        price_cents: minorUnits(fields.get("price"), fields.get("currency") || "USD"), currency: fields.get("currency"),
         interval: linked ? plan.interval : fields.get("interval"), stripe_price_id: fields.get("stripe_price_id"),
         limits: Object.fromEntries(limits.map((key) => [key, Number(fields.get(key))])),
       });
@@ -95,8 +95,8 @@ function PlanEditor({ plan, close, onSaved }) {
         <Field label="Slug" required error={errors.slug}><Input name="slug" defaultValue={plan.slug} readOnly={plan.id === 1} maxLength={63} /></Field>
         <Field label="Active"><input name="active" type="checkbox" defaultChecked={plan.active} disabled={plan.id === 1} /></Field>
         <Field label="Stripe price ID" error={errors.stripe_price_id}><Input name="stripe_price_id" defaultValue={plan.stripe_price_id || ""} readOnly={linked} /></Field>
-        <Field label="Price in minor units" hint="For USD, 1500 represents $15.00." required error={errors.price_cents}>
-          <Input name="price_cents" type="number" min="0" defaultValue={plan.price_cents ?? 0} readOnly={linked} />
+        <Field label="Price" hint="Enter the amount customers pay, such as 15.00." required error={errors.price_cents}>
+          <Input name="price" type="number" min="0" step="0.01" defaultValue={majorUnits(plan.price_cents ?? 0, plan.currency || "USD")} readOnly={linked} />
         </Field>
         <Field label="Currency" required error={errors.currency}><Input name="currency" defaultValue={plan.currency || "USD"} readOnly={linked} /></Field>
         <Field label="Billing interval"><Select name="interval" disabled={linked} defaultValue={plan.interval || "monthly"}>

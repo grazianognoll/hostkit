@@ -1821,13 +1821,50 @@ func (s *Server) handleAdminImpersonationStop(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "not in impersonation session"})
 		return
 	}
+	impersonatorID := p.Session.ImpersonatorID
+	tenantID := p.User.TenantID
 	if err := s.store.Sessions().DeleteByTokenID(r.Context(), p.Session.TokenID); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "end session failed"})
 		return
 	}
-	s.clearSessionCookie(w)
 	_ = s.audit(r.Context(), &p.User, "admin.impersonation.stop", fmt.Sprintf("user:%d", p.User.ID), "success", "{}")
-	writeJSON(w, http.StatusOK, map[string]string{"status": "impersonation_ended"})
+	admin, err := s.store.Users().ByID(r.Context(), impersonatorID)
+	if err != nil || admin.Role != repository.RoleAdmin || admin.Status != "active" {
+		s.clearSessionCookie(w)
+		writeJSON(w, http.StatusOK, map[string]any{"status": "impersonation_ended", "tenant_id": tenantID})
+		return
+	}
+	sessionToken, err := auth.NewToken(32)
+	if err != nil {
+		s.clearSessionCookie(w)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "session token"})
+		return
+	}
+	csrfToken, err := auth.NewToken(24)
+	if err != nil {
+		s.clearSessionCookie(w)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "csrf token"})
+		return
+	}
+	session := repository.Session{
+		UserID:               admin.ID,
+		TokenID:              sessionToken,
+		CSRFToken:            csrfToken,
+		ExpiresAt:            time.Now().UTC().Add(s.cfg.SessionTTL),
+		LastSeenAt:           time.Now().UTC(),
+		RemoteAddr:           s.clientIP(r),
+		UserAgent:            r.UserAgent(),
+		ExpectedPasswordHash: admin.PasswordHash,
+	}
+	if _, err := s.store.Sessions().Create(r.Context(), session); err != nil {
+		s.clearSessionCookie(w)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create session"})
+		return
+	}
+	s.setSessionCookie(w, sessionToken, session.ExpiresAt)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status": "impersonation_ended", "csrf_token": csrfToken, "tenant_id": tenantID,
+	})
 }
 
 func (s *Server) handleAdminAuditLogs(w http.ResponseWriter, r *http.Request) {

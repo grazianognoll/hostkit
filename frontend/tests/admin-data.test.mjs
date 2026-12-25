@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  agentHealth, filterInventory, filterJobs, filterTenants, healthState, humanizeJobResult, jobControls, jobIdentity, paginate, parseJobInput,
+  agentHealth, attentionJobs, filterInventory, filterJobs, filterTenants, healthState, humanizeJobResult, jobControls, jobIdentity, paginate, parseJobInput,
   provisionedUser, tenantIdentity, validateAgent, validateTenant, wholeNumber, words,
 } from "../lib/admin-data.mjs";
 import { limitError, validatePlan } from "../lib/admin-plans.mjs";
@@ -112,6 +112,16 @@ test("inventory sorts by date with stable name fallback and filters by status", 
 test("pagination clamps stale pages and handles empty lists", () => {
   assert.deepEqual(paginate([1, 2, 3], 9, 2), { page: 2, pages: 2, rows: [3] });
   assert.deepEqual(paginate([], 0, 10), { page: 1, pages: 1, rows: [] });
+});
+
+test("dashboard attention ignores failed jobs for deleted customers", () => {
+  const jobs = [
+    { ID: 1, Type: "agent_action", Status: "dead", TenantID: 1 },
+    { ID: 2, Type: "backup_run", Status: "failed", TenantID: 9 },
+  ];
+  const tenants = [{ ID: 1, Status: "active" }, { ID: 9, Status: "deleted" }];
+  assert.deepEqual(attentionJobs(jobs, tenants).map((job) => job.id), [1]);
+  assert.deepEqual(attentionJobs(jobs, tenants, { includeRemoved: true }).map((job) => job.id), [1, 2]);
 });
 
 test("agent health distinguishes a recent check-in, a stale one, and no check-in", () => {

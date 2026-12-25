@@ -336,7 +336,11 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
     }
     if (Object.hasOwn(data, key)) return send(200, data[key]);
 
-    if (key === "POST /api/auth/logout" || key === "POST /api/admin/impersonation/stop") role = null;
+    if (key === "POST /api/auth/logout") role = null;
+    if (key === "POST /api/admin/impersonation/stop") {
+      role = "admin";
+      return send(200, { status: "impersonation_ended", csrf_token: csrf, tenant_id: 1 });
+    }
     if (template === "DELETE /api/me/sites/:id") {
       deletions.push({ key: "GET /api/me/sites", field: "items", id: Number(url.pathname.split("/").at(-1)) });
     }

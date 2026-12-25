@@ -10,6 +10,7 @@ import { Dialog, useConfirm } from "../../../components/ui/dialog";
 import { Field, Select } from "../../../components/ui/field";
 import { Input } from "../../../components/ui/input";
 import { PasswordInput } from "../../../components/ui/password-input";
+import { Tabs } from "../../../components/ui/tabs";
 import { useApi } from "../../../hooks/use-api";
 import { mailboxNameError, passwordError } from "../../../lib/customer-validation.mjs";
 import { formatBytes, formatMiB } from "../../../lib/format.mjs";
@@ -66,10 +67,16 @@ export default function MailboxesPage() {
     await operation.run(`${endpoint}?mailbox_id=${mailbox.ID}`, { method: "DELETE", message: "Mailbox deleted" });
   }
 
-  return <AppShell title="Mailboxes" subtitle="Create email accounts and manage their storage and passwords."
+  const setupStep = !domains.length ? 1 : !active.length ? 2 : mailboxes.length ? 4 : 3;
+  return <AppShell title="Email" subtitle="Add a domain, publish DNS, then create mailboxes."
     actions={request.data && mailboxes.length > 0 && action}>
     {operation.feedback}
-    <Section title="Your mailboxes">
+    <ol className="customer-steps" aria-label="Email setup">
+      {["Add a mail domain", "Publish DNS", "Create a mailbox"].map((label, index) =>
+        <li key={label} aria-current={setupStep === index + 1 ? "step" : undefined}>{label}</li>)}
+    </ol>
+    <Tabs label="Email" tabs={[
+      { label: "Mailboxes", content: <Section title="Your mailboxes">
       {!request.error && domainRequest.error && <Query request={domainRequest} mail />}
       <Query request={request} mail>{mailboxes.length ? <>
         <Rows label="Mailboxes" columns={["Address", "Display name", "Storage", "Status", "Actions"]}
@@ -88,7 +95,10 @@ export default function MailboxesPage() {
           })} />
         <Updated request={request} />
       </> : <EmptyState title="No mailboxes yet" text={active.length ? "Create an email address for a person, team, or service." : "An active mail domain is required before you can create a mailbox."} action={action} />}</Query>
-    </Section>
+    </Section> },
+      { label: "Domains", content: <p>Add a mail domain and publish DNS before creating mailboxes. <Link href="/mail/domains">Manage mail domains</Link></p> },
+      { label: "Forwarding", content: <p>Send mail for an address to another inbox. <Link href="/email/forwarding">Manage forwarding</Link></p> },
+    ]} />
     {editing && <MailboxForm mailbox={editing} domains={active} operation={operation} trackCreation={trackCreation} onClose={() => setEditing(null)} />}
     {webmailHint && <Dialog open title="Open webmail" onClose={() => setWebmailHint(null)}>
       <div className="customer-form">

@@ -5,6 +5,7 @@ import { test } from "./mock-api.mjs";
 test("admin previews, confirms the exact name, and retries customer deletion", async ({ page, apiMock }) => {
   await apiMock("admin");
   await page.goto("/admin/tenants/1");
+  await page.getByRole("tab", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Preview deletion" }).click();
   await page.getByText("sites (1)", { exact: true }).click();
   await expect(page.getByText("Main website")).toBeVisible();
@@ -26,5 +27,6 @@ test("admin previews, confirms the exact name, and retries customer deletion", a
   await expect(page.getByRole("combobox", { name: "Backups", exact: true })).toBeDisabled();
   await typed.fill("Fixture agency");
   await page.getByRole("button", { name: "Retry deletion" }).click();
+  await page.getByRole("tab", { name: "Overview" }).click();
   await expect(page.getByText("Deleted", { exact: true }).first()).toBeVisible();
 });

@@ -5,7 +5,9 @@ import { AppShell } from "../../../components/layout/app-shell";
 import { AdminSection, Resource, Table } from "../../../components/admin-operations";
 import { Button } from "../../../components/ui/button";
 import { Dialog } from "../../../components/ui/dialog";
-import { Field } from "../../../components/ui/field";
+import { Field, Select } from "../../../components/ui/field";
+import { Tabs } from "../../../components/ui/tabs";
+import { formatMoney, minorUnits } from "../../../lib/format.mjs";
 import { Input } from "../../../components/ui/input";
 import { PasswordInput } from "../../../components/ui/password-input";
 import { Alert, StatusPill, useToast } from "../../../components/ui/feedback";
@@ -93,9 +95,9 @@ function ResellerManager({ reseller, onClose, onSaved }) {
   const [editing, setEditing] = useState(false);
   const [billingMode, setBillingMode] = useState("offline");
   const [currency, setCurrency] = useState("USD");
-  const [cents, setCents] = useState("0");
+  const [monthly, setMonthly] = useState("0");
   const [externalId, setExternalId] = useState("");
-  const [feeBps, setFeeBps] = useState("0");
+  const [feePercent, setFeePercent] = useState("0");
   async function setStatus(status) {
     try {
       await mutation.mutate({ status }, { method: "PATCH" });
@@ -116,52 +118,62 @@ function ResellerManager({ reseller, onClose, onSaved }) {
   return <Dialog open title={reseller.display_name} onClose={onClose}>
     <Resource resource={detail}>{({ reseller: current, members: roster = [], usage }) => <div className="admin-stack">
       {(mutation.error || members.error) && <Alert tone="danger">{(mutation.error || members.error).message}</Alert>}
-      <p>Status: <StatusPill status={current.status} /></p>
-      <p>Customers: {usage?.customer_count ?? 0}. Reserved tenants {usage?.tenants ?? 0} of {limitLabel(current.max_tenants)}.</p>
-      <Resource resource={ledger}>{(summary) => <div className="admin-stack">
-        <p>Usage and billing: {summary.active_tenants ?? 0} active, {summary.suspended_tenants ?? 0} suspended. Mode {summary.billing_mode || "offline"}.</p>
-        <p>Allocated disk {summary.allocated_disk_mb ?? 0} / RAM {summary.allocated_ram_mb ?? 0} / domains {summary.allocated_domains ?? 0} / mailboxes {summary.allocated_mailboxes ?? 0}.</p>
-      </div>}</Resource>
-      <form className="admin-stack" onSubmit={async (event) => {
-        event.preventDefault();
-        try {
-          await billing.mutate({ billing_mode: billingMode, wholesale_currency: currency, wholesale_monthly_cents: Number(cents), billing_external_customer_id: externalId, application_fee_bps: Number(feeBps) });
-          toast("Billing settings saved.");
-          ledger.refresh();
-        } catch { /* shown below */ }
-      }}>
-        {billing.error && <Alert tone="danger">{billing.error.message}</Alert>}
-        <Field label="Billing mode"><Input value={billingMode} onChange={(event) => setBillingMode(event.target.value)} /></Field>
-        <Field label="Wholesale currency"><Input value={currency} onChange={(event) => setCurrency(event.target.value)} /></Field>
-        <Field label="Wholesale monthly cents"><Input type="number" min="0" value={cents} onChange={(event) => setCents(event.target.value)} /></Field>
-        <Field label="External customer ID"><Input value={externalId} onChange={(event) => setExternalId(event.target.value)} /></Field>
-        <Field label="Platform fee (basis points)"><Input type="number" min="0" max="10000" value={feeBps} onChange={(event) => setFeeBps(event.target.value)} /></Field>
-        <Button type="submit" loading={billing.loading}>Save billing</Button>
-      </form>
-      <Resource resource={connect}>{(item) => <ResellerConnectPanel status={item} onboardPath={`${path}/${reseller.id}/connect/onboard`} loginPath={`${path}/${reseller.id}/connect/login`} onChanged={connect.refresh} />}</Resource>
-      <Resource resource={branding}>{(item) => <BrandingForm initial={item} path={`${path}/${reseller.id}/branding`} onSaved={branding.refresh} />}</Resource>
-      <div className="ui-actions">
-        <Button variant="secondary" loading={snapshot.loading} onClick={async () => {
-          try { await snapshot.mutate({}); toast("Usage snapshot recorded."); snapshots.refresh(); } catch { /* shown below */ }
-        }}>Record usage snapshot</Button>
-      </div>
-      <Resource resource={snapshots}>{({ snapshots: rows = [] }) =>
-        <Table columns={["Snapshot", "Period", "Created"]} empty="No usage snapshots yet"
-          rows={rows.map((row) => [row.id, row.id, `${row.period_start} – ${row.period_end}`, row.created_at])} />
-      }</Resource>
-      <div className="ui-actions">
-        <Button variant="secondary" onClick={() => setEditing(true)}>Edit allocation</Button>
-        {current.status === "suspended"
-          ? <Button onClick={() => setStatus("active")}>Activate</Button>
-          : <Button variant="secondary" onClick={() => setStatus("suspended")}>Suspend</Button>}
-      </div>
-      <Table columns={["User", "Role"]} empty="No reseller users yet"
-        rows={roster.map((member) => [member.user_id, member.username, member.role])} />
-      <form className="admin-stack" onSubmit={addMember}>
-        <Field label="New reseller username"><Input value={username} onChange={(event) => setUsername(event.target.value)} required /></Field>
-        <Field label="Password"><PasswordInput value={password} onChange={(event) => setPassword(event.target.value)} required /></Field>
-        <Button type="submit" loading={members.loading}>Add reseller user</Button>
-      </form>
+      <Tabs label="Reseller manager" tabs={[
+        { label: "Overview", content: <div className="admin-stack">
+          <p>Status: <StatusPill status={current.status} /></p>
+          <p>Customers: {usage?.customer_count ?? 0}. Reserved customers {usage?.tenants ?? 0} of {limitLabel(current.max_tenants)}.</p>
+          <div className="ui-actions">
+            <Button variant="secondary" onClick={() => setEditing(true)}>Edit allocation</Button>
+            {current.status === "suspended"
+              ? <Button onClick={() => setStatus("active")}>Activate</Button>
+              : <Button variant="secondary" onClick={() => setStatus("suspended")}>Suspend</Button>}
+          </div>
+        </div> },
+        { label: "Billing", content: <div className="admin-stack">
+          <Resource resource={ledger}>{(summary) => <div className="admin-stack">
+            <p>{summary.active_tenants ?? 0} active, {summary.suspended_tenants ?? 0} suspended. Mode {summary.billing_mode || "offline"}.</p>
+            <p>Wholesale rate: {formatMoney(summary.wholesale_monthly_cents ?? 0, summary.wholesale_currency || "USD")} / month.</p>
+          </div>}</Resource>
+          <form className="admin-stack" onSubmit={async (event) => {
+            event.preventDefault();
+            try {
+              await billing.mutate({ billing_mode: billingMode, wholesale_currency: currency, wholesale_monthly_cents: minorUnits(monthly, currency), billing_external_customer_id: externalId, application_fee_bps: Math.round(Number(feePercent) * 100) });
+              toast("Billing settings saved.");
+              ledger.refresh();
+            } catch { /* shown below */ }
+          }}>
+            {billing.error && <Alert tone="danger">{billing.error.message}</Alert>}
+            <Field label="Billing mode"><Select value={billingMode} onChange={(event) => setBillingMode(event.target.value)}>
+              <option value="offline">Offline</option><option value="stripe">Stripe</option><option value="manual">Manual</option>
+            </Select></Field>
+            <Field label="Wholesale currency"><Input value={currency} onChange={(event) => setCurrency(event.target.value.toUpperCase())} /></Field>
+            <Field label="Wholesale monthly price"><Input type="number" min="0" step="0.01" value={monthly} onChange={(event) => setMonthly(event.target.value)} /></Field>
+            <Field label="External customer ID"><Input value={externalId} onChange={(event) => setExternalId(event.target.value)} /></Field>
+            <Field label="Platform fee (%)"><Input type="number" min="0" max="100" step="0.01" value={feePercent} onChange={(event) => setFeePercent(event.target.value)} /></Field>
+            <Button type="submit" loading={billing.loading}>Save billing</Button>
+          </form>
+          <Resource resource={connect}>{(item) => <ResellerConnectPanel status={item} onboardPath={`${path}/${reseller.id}/connect/onboard`} loginPath={`${path}/${reseller.id}/connect/login`} onChanged={connect.refresh} />}</Resource>
+          <div className="ui-actions">
+            <Button variant="secondary" loading={snapshot.loading} onClick={async () => {
+              try { await snapshot.mutate({}); toast("Usage snapshot recorded."); snapshots.refresh(); } catch { /* shown below */ }
+            }}>Record usage snapshot</Button>
+          </div>
+          <Resource resource={snapshots}>{({ snapshots: rows = [] }) =>
+            <Table columns={["Period", "Created"]} empty="No usage snapshots yet"
+              rows={rows.map((row) => [row.id, `${row.period_start} – ${row.period_end}`, row.created_at])} />
+          }</Resource>
+        </div> },
+        { label: "Branding", content: <Resource resource={branding}>{(item) => <BrandingForm initial={item} path={`${path}/${reseller.id}/branding`} onSaved={branding.refresh} />}</Resource> },
+        { label: "Users", content: <div className="admin-stack">
+          <Table columns={["User", "Role"]} empty="No reseller users yet"
+            rows={roster.map((member) => [member.user_id, member.username, member.role])} />
+          <form className="admin-stack" onSubmit={addMember}>
+            <Field label="New reseller username"><Input value={username} onChange={(event) => setUsername(event.target.value)} required /></Field>
+            <Field label="Password"><PasswordInput value={password} onChange={(event) => setPassword(event.target.value)} required /></Field>
+            <Button type="submit" loading={members.loading}>Add reseller user</Button>
+          </form>
+        </div> },
+      ]} />
       {editing && <ResellerEditor reseller={current} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); detail.refresh(); onSaved(); }} />}
     </div>}</Resource>
   </Dialog>;

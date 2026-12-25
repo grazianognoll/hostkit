@@ -23,7 +23,7 @@ test("Admin Billing filters invoices and confirms a subscription coupon", async 
   const mock = await apiMock("admin");
   await page.goto("/admin/billing");
   await expect(page.getByRole("row").filter({ hasText: "LAUNCH10" })).toBeVisible();
-  await page.getByRole("combobox", { name: "Tenant" }).selectOption("1");
+  await page.getByRole("combobox", { name: "Customer" }).selectOption("1");
   await expect(page.getByRole("row").filter({ hasText: "HK-100" })).toBeVisible();
   await page.getByRole("button", { name: "Resync invoices from Stripe" }).click();
   await expect(page.getByText("Invoices synced", { exact: true })).toBeVisible();

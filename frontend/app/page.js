@@ -10,7 +10,7 @@ import { Alert, Skeleton, StatusPill } from "../components/ui/feedback";
 import { Icon } from "../components/ui/icons";
 import { useApi } from "../hooks/use-api";
 import { useSession } from "../hooks/use-session";
-import { formatBytes, formatDate, pluralize } from "../lib/format.mjs";
+import { formatBytes, formatDate } from "../lib/format.mjs";
 import { activityLabel, diskLevel, recentJobReferences } from "../lib/overview.mjs";
 import { statusInfo } from "../lib/status.mjs";
 
@@ -22,10 +22,10 @@ function WidgetError({ request, children }) {
   </Alert>;
 }
 
-function CountCard({ request, field, count, ...props }) {
+function CountCard({ request, field, count, action, ...props }) {
   if (request.loading) return <div className="ui-card"><Skeleton label={`Loading ${props.label.toLowerCase()}`} rows={2} /></div>;
   return <StatCard {...props} value={request.error ? "Unavailable" : count ?? (request.data?.[field] || empty).length}
-    detail={request.error ? <Button variant="secondary" size="sm" onClick={request.refresh}>Retry</Button> : props.detail} />;
+    detail={request.error ? <Button variant="secondary" size="sm" onClick={request.refresh}>Retry</Button> : action || props.detail} />;
 }
 
 function ChecklistItem({ label, done, href, unavailable }) {
@@ -84,8 +84,37 @@ function Overview() {
     ...(diskWarning ? [["disk", diskWarning === "limit" ? "Disk limit reached" : "Disk space is running low", "/sites/domains", null]] : []),
   ];
 
+  const checklist = [
+    siteRows.length > 0,
+    domainRows.some((domain) => domain.Verified && domain.DNSStatus === "configured"),
+    databaseRows.some((db) => ["active", "over_quota"].includes(db.Status)),
+    ...(mailDomains.data && hasMail && mailboxes.error?.status !== 403 ? [mailboxes.data?.mailboxes?.length > 0] : []),
+    Boolean(lastBackup),
+    Boolean(mfa?.pass ?? (profile?.totp_enabled || profile?.passkey_enabled)),
+  ];
+  const gettingStartedDone = checklist.length > 0 && checklist.every(Boolean);
   const showMail = hasMail && mailboxes.error?.status !== 403;
+  const recent = [
+    ...jobs.map((job, index) => {
+      const result = jobResults.data?.[index]?.value;
+      return result ? { id: `job-${job.id}`, label: job.label, href: job.href, status: result.status } : null;
+    }).filter(Boolean),
+    ...auditRows.slice(0, 6).map((entry) => ({
+      id: `audit-${entry.ID || entry.id}`,
+      label: activityLabel(entry.Action || entry.action),
+      time: entry.CreatedAt || entry.created_at,
+    })),
+  ];
+
   return <AppShell title="Overview" subtitle={profile?.tenant_name || "Hosting workspace"}>
+    {attention.length > 0 && <section className="ui-card overview-group" aria-labelledby="attention-heading">
+      <h2 id="attention-heading">Needs attention</h2>
+      <ul className="overview-list">{attention.map(([id, label, href, status]) => <li key={id}>
+        <Link href={href}>{label}</Link>{status ? <StatusPill status={status} /> : <Icon name="warning" />}
+      </li>)}</ul>
+      {domainErrors && <WidgetError request={domains}>Some site domains could not be checked.</WidgetError>}
+    </section>}
+
     <section className="ui-card overview-group" aria-labelledby="workspace-heading">
       <div><h2 id="workspace-heading">Welcome, {username}</h2>
         {billing.loading ? <Skeleton label="Loading your plan" rows={1} /> : billing.error
@@ -97,80 +126,50 @@ function Overview() {
         : disk && <div>
           <p><strong>Disk space</strong> · {formatBytes(disk.disk_bytes)} used{disk.disk_limit_bytes > 0 && <> of {formatBytes(disk.disk_limit_bytes)}</>}</p>
           {disk.disk_limit_bytes > 0 && <progress className="disk-progress" aria-label="Disk space used" value={disk.disk_bytes} max={disk.disk_limit_bytes} />}
-          <p className="ui-hint">{pluralize(disk.container_count ?? 0, "container")}
-            {disk.measured_at && <> · Measured <time dateTime={disk.measured_at} title={formatDate(disk.measured_at)}>{formatDate(disk.measured_at, { relative: true })}</time></>}
-          </p>
+          {disk.measured_at && <p className="ui-hint">Measured <time dateTime={disk.measured_at} title={formatDate(disk.measured_at)}>{formatDate(disk.measured_at, { relative: true })}</time></p>}
         </div>}
     </section>
 
     <section className="overview-stats" aria-label="Hosting resources">
-      <CountCard request={sites} field="items" label="Sites" href="/sites/domains" icon="globe" />
-      <CountCard request={databases} field="databases" label="Databases" href="/databases" icon="database"
-        detail={databases.data ? pluralize(databaseRows.filter((db) => db.Status === "active").length, "active database") : null} />
+      <CountCard request={sites} field="items" label="Sites" href="/sites/domains" icon="globe" action={<Link href="/sites/domains">Manage sites</Link>} />
+      <CountCard request={databases} field="databases" label="Databases" href="/databases" icon="database" action={<Link href="/databases">Manage databases</Link>} />
       {showMail && <CountCard request={mailDomains.loading || mailDomains.error ? mailDomains : mailboxes}
-        field="mailboxes" label="Mailboxes" href="/mail/mailboxes" icon="mail"
-        detail={mailDomains.data ? pluralize((mailDomains.data.domains || empty).length, "mail domain") : null} />}
+        field="mailboxes" label="Mailboxes" href="/mail/mailboxes" icon="mail" action={<Link href="/mail/mailboxes">Manage email</Link>} />}
       <CountCard request={backups} count={backupRuns.length} label="Backups" href="/backups" icon="archive"
+        action={<Link href="/backups">Manage backups</Link>}
         detail={lastBackupTime ? <>Last successful backup <time dateTime={lastBackupTime} title={formatDate(lastBackupTime)}>{formatDate(lastBackupTime, { relative: true })}</time></>
           : "No successful backup in recent history"} />
     </section>
 
-    <div className="grid-2">
-      <section className="ui-card overview-group" aria-labelledby="checklist-heading">
-        <h2 id="checklist-heading">Getting started</h2>
-        {sites.loading && databases.loading && backups.loading ? <Skeleton label="Loading checklist" /> :
-          <ul className="overview-list">
-            <ChecklistItem label="Create your first site" href="/sites/domains" done={siteRows.length > 0} unavailable={sites.loading || sites.error} />
-            <ChecklistItem label="Connect a domain and verify DNS" href="/sites/domains"
-              done={domainRows.some((domain) => domain.Verified && domain.DNSStatus === "configured")}
-              unavailable={sites.error || sites.loading || domains.loading || domainErrors} />
-            <ChecklistItem label="Create a database" href="/databases" done={databaseRows.some((db) => ["active", "over_quota"].includes(db.Status))}
-              unavailable={databases.loading || databases.error} />
-            {mailDomains.data && showMail && <ChecklistItem label="Create a mailbox" href="/mail/mailboxes" done={mailboxes.data?.mailboxes?.length > 0}
-              unavailable={mailDomains.loading || mailDomains.error || mailboxes.loading || mailboxes.error} />}
-            <ChecklistItem label="Run a backup" href="/backups" done={Boolean(lastBackup)} unavailable={backups.loading || backups.error} />
-            <ChecklistItem label="Enable two-factor authentication" href="/settings/profile"
-              done={mfa?.pass ?? (profile?.totp_enabled || profile?.passkey_enabled)} unavailable={!mfa && !profile} />
-          </ul>}
-      </section>
-      <section className="ui-card overview-group" aria-labelledby="attention-heading">
-        <h2 id="attention-heading">Needs attention</h2>
-        {attention.length ? <ul className="overview-list">{attention.map(([id, label, href, status]) => <li key={id}>
-          <Link href={href}>{label}</Link>{status ? <StatusPill status={status} /> : <Icon name="warning" />}
-        </li>)}</ul> : (sites.loading || domains.loading || databases.loading || usage.loading || backups.loading)
-          ? <Skeleton label="Checking hosting resources" rows={2} />
-          : <EmptyState icon="check" title="No issues found in the available data" />}
-        {domainErrors && <WidgetError request={domains}>Some site domains could not be checked.</WidgetError>}
-      </section>
-    </div>
+    {!gettingStartedDone && <section className="ui-card overview-group" aria-labelledby="checklist-heading">
+      <h2 id="checklist-heading">Getting started</h2>
+      {sites.loading && databases.loading && backups.loading ? <Skeleton label="Loading checklist" /> :
+        <ul className="overview-list">
+          <ChecklistItem label="Create your first site" href="/sites/domains" done={siteRows.length > 0} unavailable={sites.loading || sites.error} />
+          <ChecklistItem label="Connect a domain and verify DNS" href="/sites/domains"
+            done={domainRows.some((domain) => domain.Verified && domain.DNSStatus === "configured")}
+            unavailable={sites.error || sites.loading || domains.loading || domainErrors} />
+          <ChecklistItem label="Create a database" href="/databases" done={databaseRows.some((db) => ["active", "over_quota"].includes(db.Status))}
+            unavailable={databases.loading || databases.error} />
+          {mailDomains.data && showMail && <ChecklistItem label="Create a mailbox" href="/mail/mailboxes" done={mailboxes.data?.mailboxes?.length > 0}
+            unavailable={mailDomains.loading || mailDomains.error || mailboxes.loading || mailboxes.error} />}
+          <ChecklistItem label="Run a backup" href="/backups" done={Boolean(lastBackup)} unavailable={backups.loading || backups.error} />
+          <ChecklistItem label="Enable two-factor authentication" href="/settings/profile"
+            done={mfa?.pass ?? (profile?.totp_enabled || profile?.passkey_enabled)} unavailable={!mfa && !profile} />
+        </ul>}
+    </section>}
 
-    <div className="grid-2">
-      <section className="ui-card overview-group" aria-labelledby="jobs-heading">
-        <h2 id="jobs-heading">Recent operations</h2>
-        {audit.error ? <WidgetError request={audit}>Recent operation references are unavailable.</WidgetError>
-          : audit.loading || jobResults.loading ? <Skeleton label="Loading recent operations" />
-          : jobResults.data?.some((result) => result.status === "fulfilled") ? <>
-            <ul className="overview-list" aria-live="polite">{jobs.map((job, index) => {
-              const result = jobResults.data[index]?.value;
-              return result && <li key={job.id}><Link href={job.href}>{job.label}</Link><StatusPill status={result.status} /></li>;
-            })}</ul>
-            {jobResults.updatedAt && <p className="ui-hint">Checked {formatDate(jobResults.updatedAt)}</p>}
-          </> : <EmptyState icon="activity" title="No recent operations found" />}
-        {jobResults.data?.some((result) => result.status === "rejected" && result.reason?.status !== 404) &&
-          <WidgetError request={jobResults}>Some operation statuses could not be checked.</WidgetError>}
-      </section>
-      <section className="ui-card overview-group" aria-labelledby="activity-heading">
-        <h2 id="activity-heading">Recent activity</h2>
-        {audit.loading ? <Skeleton label="Loading activity" /> : audit.error
-          ? <WidgetError request={audit}>Account activity could not be loaded.</WidgetError> : auditRows.length
-          ? <ul className="overview-list">{auditRows.slice(0, 6).map((entry) => {
-            const time = entry.CreatedAt || entry.created_at;
-            return <li key={entry.ID || entry.id}><span>{activityLabel(entry.Action || entry.action)}</span>
-              <time className="ui-hint" dateTime={time} title={formatDate(time)}>{formatDate(time, { relative: true })}</time></li>;
-          })}</ul> : <EmptyState icon="activity" title="No activity yet" />}
-        <Link href="/settings/audit">View activity log</Link>
-      </section>
-    </div>
+    <section className="ui-card overview-group" aria-labelledby="activity-heading">
+      <h2 id="activity-heading">Recent activity</h2>
+      {audit.loading || jobResults.loading ? <Skeleton label="Loading activity" /> : audit.error
+        ? <WidgetError request={audit}>Account activity could not be loaded.</WidgetError> : recent.length
+        ? <ul className="overview-list">{recent.map((item) => <li key={item.id}>
+          {item.href ? <Link href={item.href}>{item.label}</Link> : <span>{item.label}</span>}
+          {item.status ? <StatusPill status={item.status} /> : item.time &&
+            <time className="ui-hint" dateTime={item.time} title={formatDate(item.time)}>{formatDate(item.time, { relative: true })}</time>}
+        </li>)}</ul> : <EmptyState icon="activity" title="No activity yet" />}
+      <Link href="/settings/audit">View activity log</Link>
+    </section>
   </AppShell>;
 }
 
@@ -179,5 +178,14 @@ export default function HomePage() {
   const { role, impersonating } = useSession();
   const redirect = role === "admin" && !impersonating;
   useEffect(() => { if (redirect) router.replace("/admin/dashboard"); }, [redirect, router]);
+  if (role === "reseller" && !impersonating) {
+    return <ResellerRedirect />;
+  }
   return redirect ? <AppShell title="Overview"><Skeleton label="Opening the admin dashboard" /></AppShell> : <Overview />;
+}
+
+function ResellerRedirect() {
+  const router = useRouter();
+  useEffect(() => { router.replace("/reseller"); }, [router]);
+  return <AppShell title="Overview"><Skeleton label="Opening the reseller home" /></AppShell>;
 }

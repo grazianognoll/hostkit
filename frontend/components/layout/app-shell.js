@@ -15,16 +15,35 @@ import { useBranding } from "./branding";
 import { PageTitle } from "./page-title";
 import { ThemePicker } from "./theme";
 
+function pathActive(path, href) {
+  if (href === "/") return path === "/";
+  if (href === "/reseller") return path === "/reseller";
+  return path === href || path.startsWith(href + "/");
+}
+
+function NavLinks({ links, path, onNavigate }) {
+  return <ul>{links.map(([label, href, icon]) => {
+    const active = pathActive(path, href);
+    return <li key={href}><Link href={href} onClick={onNavigate} data-active={active || undefined}
+      aria-current={path === href ? "page" : undefined}><Icon name={icon} />{label}</Link></li>;
+  })}</ul>;
+}
+
 function PrimaryNav({ groups, path, onNavigate }) {
   return <nav aria-label="Primary" className="primary-nav">
-    {groups.map(([group, links]) => <div key={group || "overview"}>
-      {group && group !== links[0][0] && <p>{group}</p>}
-      <ul>{links.map(([label, href, icon]) => {
-        const active = path === href || (href !== "/" && path.startsWith(href + "/"));
-        return <li key={href}><Link href={href} onClick={onNavigate} data-active={active || undefined}
-          aria-current={path === href ? "page" : undefined}><Icon name={icon} />{label}</Link></li>;
-      })}</ul>
-    </div>)}
+    {groups.map(([group, links]) => {
+      const inGroup = links.some(([, href]) => pathActive(path, href));
+      if (group === "System") {
+        return <details key={group} className="nav-group" open={inGroup || undefined}>
+          <summary>{group}</summary>
+          <NavLinks links={links} path={path} onNavigate={onNavigate} />
+        </details>;
+      }
+      return <div key={group || "overview"}>
+        {group && group !== links[0][0] && <p>{group}</p>}
+        <NavLinks links={links} path={path} onNavigate={onNavigate} />
+      </div>;
+    })}
   </nav>;
 }
 
@@ -36,7 +55,7 @@ export function SessionGate({ children }) {
   const { loading, error, user, role, impersonating, refresh } = session;
   if (loading || error?.status === 401) return <div className="app-frame shell-loading">
     <aside className="app-sidebar"><Brand /><Skeleton label="Loading navigation" rows={7} /></aside>
-    <header className="app-topbar"><span>{branding.brand_name || "HostKit"}</span><ThemePicker /></header>
+    <header className="app-topbar"><span>{branding.brand_name || "HostKit"}</span></header>
     <main className="app-main"><Skeleton label="Checking your session" rows={4} /></main>
   </div>;
   if (error || !user) {
@@ -80,6 +99,7 @@ export function AppShell({ title, subtitle, actions, children }) {
   }
   const roleName = role === "admin" && !impersonating ? "Administrator" : role === "reseller" ? "Reseller" : "Customer";
   const home = role === "admin" && !impersonating ? "/admin/dashboard" : role === "reseller" ? "/reseller" : "/";
+  const viewing = profile?.tenant_name || username;
   return <div className="app-frame">
     <PageTitle title={title} />
     <a className="skip-link" href="#main">Skip to content</a>
@@ -91,10 +111,8 @@ export function AppShell({ title, subtitle, actions, children }) {
       <div className="topbar-start">
         {!!groups.length && <IconButton className="mobile-menu" icon="menu" label="Open navigation" aria-haspopup="dialog"
           aria-expanded={drawer} onClick={() => setDrawer(true)} />}
-        <span className="topbar-title">{title}</span>
       </div>
       <div className="topbar-actions">
-        <ThemePicker />
         {username && <Button className="account-trigger" variant="secondary" size="sm" title={username}
           aria-haspopup="dialog" aria-expanded={userMenu} onClick={() => setUserMenu(true)}>
           <Icon name="user" size={16} /><span>{username}</span><Icon name="chevron" size={14} />
@@ -106,14 +124,15 @@ export function AppShell({ title, subtitle, actions, children }) {
     </Dialog>
     <Dialog title="Account" open={userMenu} onClose={() => setUserMenu(false)}>
       <div className="account-details"><strong>{username}</strong><span className="ui-badge tone-neutral">{roleName}</span></div>
+      <ThemePicker />
       {leaveError && <Alert tone="danger">{leaveError}</Alert>}
       <div className="ui-actions"><Link href="/settings/profile" onClick={() => setUserMenu(false)}>Profile</Link>
         <Button variant="secondary" loading={leaving} onClick={() => leave(logout)}>Sign out</Button></div>
     </Dialog>
     <main className="app-main" id="main" tabIndex={-1}>
       {impersonating && <Alert tone="warning">
-        <div className="ui-actions">Viewing as {profile.tenant_name || username}
-          <Button size="sm" variant="secondary" loading={leaving} onClick={() => leave(stopImpersonation)}>Stop</Button></div>
+        <div className="ui-actions">Viewing as {viewing} ·
+          <Button size="sm" variant="secondary" loading={leaving} onClick={() => leave(stopImpersonation)}>Back to admin</Button></div>
         {leaveError && <p>{leaveError}</p>}
       </Alert>}
       <PageHeader title={title} description={subtitle} actions={actions} />

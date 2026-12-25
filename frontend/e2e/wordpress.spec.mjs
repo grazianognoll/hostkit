@@ -4,7 +4,7 @@ import { test } from "./mock-api.mjs";
 
 test("installs WordPress with explicit replacement and claims the password once", async ({ page, apiMock }) => {
   const mock = await apiMock("client");
-  await page.goto("/sites/domains");
+  await page.goto("/sites/domains?site=1");
   await page.getByRole("tab", { name: "WordPress" }).click();
   await page.getByLabel("Site title").fill("Summer's blog");
   await page.getByLabel("Administrator username").fill("blog-admin");
@@ -26,6 +26,7 @@ test("installs WordPress with explicit replacement and claims the password once"
   expect((await new AxeBuilder({ page }).include('[role="tabpanel"]').analyze()).violations).toEqual([]);
   await page.getByRole("button", { name: "Show administrator password" }).click();
   await expect(page.getByText("fixture-wordpress-admin-secret", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Advanced", exact: true }).click();
   await page.getByRole("tab", { name: "PHP", exact: true }).click();
   await page.getByRole("tab", { name: "WordPress", exact: true }).click();
   await expect(page.getByText("fixture-wordpress-admin-secret", { exact: true })).toHaveCount(0);
@@ -39,7 +40,7 @@ test("installs WordPress with explicit replacement and claims the password once"
 
 test("confirms a managed update and announces rollback", async ({ page, apiMock }) => {
   const mock = await apiMock("client");
-  await page.goto("/sites/domains");
+  await page.goto("/sites/domains?site=1");
   await page.getByRole("tab", { name: "WordPress" }).click();
   await page.getByLabel("Site title").fill("Test blog");
   await page.getByLabel("Administrator username").fill("blog-admin");
@@ -63,7 +64,7 @@ test("confirms a managed update and announces rollback", async ({ page, apiMock 
 
 test("creates, pushes, and deletes a staging clone with confirmation", async ({ page, apiMock }) => {
   const mock = await apiMock("client");
-  await page.goto("/sites/domains");
+  await page.goto("/sites/domains?site=1");
   await page.getByRole("tab", { name: "WordPress" }).click();
   await page.getByLabel("Site title").fill("Test blog");
   await page.getByLabel("Administrator username").fill("blog-admin");

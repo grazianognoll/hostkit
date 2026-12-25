@@ -11,6 +11,7 @@ import { Input } from "../../../components/ui/input";
 import { useApi, useMutation } from "../../../hooks/use-api";
 import { CPanelSources } from "./source";
 import { CPanelCutover } from "./dns";
+import { Disclosure } from "../../../components/ui/data";
 import { formatBytes } from "../../../lib/format.mjs";
 
 const endpoint = "/api/admin/cpanel-imports";
@@ -78,9 +79,14 @@ export default function CPanelImportsPage() {
     } catch {}
   }
 
-  return <AppShell title="cPanel imports" subtitle="Review a full backup and copy website files into draft HostKit sites.">
+  return <AppShell title="Import from cPanel" subtitle="Get a backup, review the plan, then import and switch DNS.">
     <div className="admin-stack">
-      <AdminSection title="Upload a backup">
+      <ol className="admin-stack" aria-label="Import steps">
+        <li>1. Get backup</li>
+        <li>2. Review plan</li>
+        <li>3. Import and switch DNS</li>
+      </ol>
+      <AdminSection title="1. Get backup">
         <form onSubmit={stage} className="admin-stack">
           <label htmlFor="cpanel-archive">Archive or split parts</label>
           <Input id="cpanel-archive" type="file" multiple required disabled={upload.loading}
@@ -94,16 +100,18 @@ export default function CPanelImportsPage() {
           <div><Button type="submit" loading={upload.loading}>Upload and plan</Button></div>
         </form>
       </AdminSection>
-      <AdminSection title="Pull from cPanel over SSH">
-        <form onSubmit={fetchBackup} className="admin-stack">
-          <label htmlFor="cpanel-account">Account on the configured source</label>
-          <Input id="cpanel-account" name="account" required maxLength={32} pattern="[a-z][a-z0-9]{0,31}" />
-          {pull.error && <Alert tone="danger">{pull.error.message}</Alert>}
-          <div><Button type="submit" loading={pull.loading}>Pull and plan</Button></div>
-        </form>
-      </AdminSection>
-      <CPanelSources onImport={(id) => { select(id); imports.refresh(); }} />
-      <AdminSection title="Saved imports">
+      <Disclosure summary="Advanced">
+        <AdminSection title="Pull from cPanel over SSH">
+          <form onSubmit={fetchBackup} className="admin-stack">
+            <label htmlFor="cpanel-account">Account on the configured source</label>
+            <Input id="cpanel-account" name="account" required maxLength={32} pattern="[a-z][a-z0-9]{0,31}" />
+            {pull.error && <Alert tone="danger">{pull.error.message}</Alert>}
+            <div><Button type="submit" loading={pull.loading}>Pull and plan</Button></div>
+          </form>
+        </AdminSection>
+        <CPanelSources onImport={(id) => { select(id); imports.refresh(); }} />
+      </Disclosure>
+      <AdminSection title="2. Review plan">
         <Resource resource={imports}>{({ items }) => <Table columns={["Import", "Created", "Status", "Action"]}
           empty="No saved imports"
           rows={items.map((row) => [row.id, row.id, <RelativeTime value={row.created_at} />, <StatusPill status={row.job_status || row.status} />,
@@ -116,7 +124,7 @@ export default function CPanelImportsPage() {
           {item.job_id && <div className="admin-stack">
             <div><StatusPill status={item.job_status} /> {item.checkpoint} of {item.steps} steps complete</div>
             <div role="status">{item.job_detail}</div>
-            <div><AdminLink href="/admin/jobs">Open jobs</AdminLink></div>
+            <div><AdminLink href="/admin/jobs">Open background tasks</AdminLink></div>
           </div>}
           <div className="admin-actions">
             {item.status === "planned" && <Button disabled={Boolean(item.plan?.conflicts?.length)} onClick={() => { setRestoreMySQL(false); setRestoreMail(false); setRestoreTLS(false); setRestoreCron(false); setOperation("confirm"); }}>Import draft websites</Button>}
@@ -127,7 +135,7 @@ export default function CPanelImportsPage() {
           </div>
         </>}</Resource>
       </AdminSection>}
-      {detail.data?.job_status === "succeeded" && <CPanelCutover key={detail.data.id} item={detail.data} endpoint={endpoint} />}
+      {detail.data?.job_status === "succeeded" && <AdminSection title="3. Import and switch DNS"><CPanelCutover key={detail.data.id} item={detail.data} endpoint={endpoint} /></AdminSection>}
       {operation && <Dialog open title={{ confirm: "Import draft websites", cancel: "Cancel cPanel import", resume: "Resume cPanel import" }[operation]}
         onClose={() => { if (!change.loading) setOperation(null); }}>
         <form onSubmit={apply} className="admin-stack">

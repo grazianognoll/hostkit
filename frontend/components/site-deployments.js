@@ -6,7 +6,7 @@ import { apiURL } from "../lib/api";
 import { formatDate } from "../lib/format.mjs";
 import { CustomerStatus, Identifier, Query, Rows, Section, useCustomerOperation } from "./customer-ui";
 import { Button } from "./ui/button";
-import { KeyValue } from "./ui/data";
+import { Disclosure, KeyValue } from "./ui/data";
 import { useConfirm } from "./ui/dialog";
 import { Alert } from "./ui/feedback";
 import { Field, Select } from "./ui/field";
@@ -70,13 +70,15 @@ export function SiteDeployments({ base }) {
             }}>Roll back<span className="sr-only"> to release {item.number}</span></Button> : "—",
         ])} /> : <p>No releases yet.</p>}</Query>
     </Section>
-    <Section title="Deploy credential">
-      <Query request={credential}><DeployCredential path={base + "/deploy-credential"} data={credential.data} refresh={credential.refresh} repository={repository} /></Query>
-    </Section>
-    <Section title="Deploy webhook">
-      <Query request={webhook}><DeployWebhook path={base + "/deploy-webhook"}
-        data={webhook.data} refresh={webhook.refresh} repository={repository} branch={ref} /></Query>
-    </Section>
+    <Disclosure summary="Advanced">
+      <Section title="Deploy credential">
+        <Query request={credential}><DeployCredential path={base + "/deploy-credential"} data={credential.data} refresh={credential.refresh} repository={repository} /></Query>
+      </Section>
+      <Section title="Deploy webhook">
+        <Query request={webhook}><DeployWebhook path={base + "/deploy-webhook"}
+          data={webhook.data} refresh={webhook.refresh} repository={repository} branch={ref} /></Query>
+      </Section>
+    </Disclosure>
   </div>;
 }
 

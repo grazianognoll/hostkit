@@ -51,10 +51,9 @@ function NotificationContact() {
   </form>;
 }
 
-export default function AdminNotificationsPage() {
+export function NotificationsPanel() {
   const resource = useApi(path, { interval: 5000 });
-  return <AppShell title="Notification deliveries">
-    <div className="admin-stack">
+  return <div className="admin-stack">
       <AdminSection title="Recent deliveries" actions={<Button variant="secondary" onClick={resource.refresh}>Refresh</Button>}>
         <Resource resource={resource}>{({ deliveries, smtp_enabled: enabled }) => <>
           {!enabled && <Alert>SMTP is disabled. New notifications are recorded as skipped.</Alert>}
@@ -66,6 +65,11 @@ export default function AdminNotificationsPage() {
       </AdminSection>
       <AdminSection title="Test delivery"><TestEmail refresh={resource.refresh} /></AdminSection>
       <AdminSection title="Account notification address"><NotificationContact /></AdminSection>
-    </div>
+    </div>;
+}
+
+export default function AdminNotificationsPage() {
+  return <AppShell title="Notification deliveries">
+    <NotificationsPanel />
   </AppShell>;
 }

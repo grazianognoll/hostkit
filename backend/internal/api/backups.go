@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/emanuele/hostkit/backend/internal/jobs"
+	"github.com/emanuele/hostkit/backend/internal/panelsettings"
 	"github.com/emanuele/hostkit/backend/internal/storage/repository"
 )
 
@@ -172,7 +173,10 @@ func (s *Server) handleBackups(w http.ResponseWriter, r *http.Request) {
 			errorResponse(http.StatusInternalServerError, "could not load backup mailboxes")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"runs": history, "assets": assets, "mailboxes": mailboxes})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"runs": history, "assets": assets, "mailboxes": mailboxes,
+			"s3_configured": s.setting(panelsettings.BackupS3Endpoint) != "" && s.setting(panelsettings.BackupS3Bucket) != "",
+		})
 	case http.MethodPost:
 		var request struct {
 			Action  string                `json:"action"`

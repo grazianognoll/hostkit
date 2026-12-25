@@ -55,7 +55,7 @@ export function AdminBackupPanel({ tenant }) {
       </>}</Resource>
     </AdminSection>
     <AdminSection title="Snapshots" actions={<Button variant="secondary" onClick={snapshots.refresh} loading={snapshots.refreshing}>Refresh snapshots</Button>}>
-      <FilterSelect label="Repository" value={target} onChange={setTarget} options={[["local", "Local"], ["s3", "S3"]]} />
+      {history.data?.s3_configured && <FilterSelect label="Repository" value={target} onChange={setTarget} options={[["local", "Local"], ["s3", "S3"]]} />}
       <Resource resource={snapshots}>{({ snapshots }) => <Table columns={["Date", "Resource", "Snapshot", "Action"]} empty="No snapshots in this repository"
         rows={(snapshots ?? []).map((snapshot) => {
           const [kind, ...nameParts] = (snapshot.tags?.[0] ?? "").split(":");

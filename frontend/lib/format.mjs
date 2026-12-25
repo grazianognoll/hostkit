@@ -15,6 +15,29 @@ export function formatMiB(value) {
   return value == null || !Number.isFinite(value) || value < 0 ? "—" : `${numbers.format(value)} MiB`;
 }
 
+export function formatGB(mebibytes) {
+  if (mebibytes == null || !Number.isFinite(mebibytes) || mebibytes < 0) return "—";
+  return `${numbers.format(mebibytes / 1024)} GB`;
+}
+
+export function majorUnits(minorUnits, currency = "USD") {
+  try {
+    const digits = new Intl.NumberFormat(undefined, { style: "currency", currency }).resolvedOptions().maximumFractionDigits;
+    return Number(minorUnits || 0) / 10 ** digits;
+  } catch {
+    return Number(minorUnits || 0) / 100;
+  }
+}
+
+export function minorUnits(major, currency = "USD") {
+  try {
+    const digits = new Intl.NumberFormat(undefined, { style: "currency", currency }).resolvedOptions().maximumFractionDigits;
+    return Math.round(Number(major || 0) * 10 ** digits);
+  } catch {
+    return Math.round(Number(major || 0) * 100);
+  }
+}
+
 export function formatDate(value, { relative = false, now = Date.now() } = {}) {
   const date = new Date(value);
   if (value == null || !Number.isFinite(date.getTime())) return "—";

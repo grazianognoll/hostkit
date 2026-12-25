@@ -18,6 +18,15 @@
 .primary-nav a svg { flex: none; }
 .primary-nav a:hover { background: var(--surface-2); }
 .primary-nav a[data-active="true"] { background: var(--primary-bg); color: var(--primary-text); font-weight: 700; }
+.nav-group { display: grid; gap: var(--space-1); }
+.nav-group > summary {
+  cursor: pointer; color: var(--text-muted); margin: 0 var(--space-2); font-size: var(--text-xs); font-weight: 700;
+  list-style: none;
+}
+.nav-group > summary::-webkit-details-marker { display: none; }
+.ui-overflow { position: relative; display: inline-block; }
+.ui-overflow > summary { cursor: pointer; list-style: none; padding: var(--space-1) var(--space-2); }
+.ui-overflow-menu { display: grid; gap: var(--space-1); padding: var(--space-2); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .app-topbar {
   position: sticky; top: 0; z-index: var(--z-header); min-height: var(--topbar-height);
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) clamp(.75rem, 3vw, 2rem);
