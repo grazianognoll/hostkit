@@ -44,7 +44,8 @@ export default function SecurityPage() {
           ["Authenticator app", <StatusPill status={profile.totp_enabled ? "enabled" : "not set up"} />],
           ["Passkey", <StatusPill status={profile.passkey_enabled ? "enabled" : "not set up"} />],
         ]} />
-        <div className="ui-actions"><Link href="/mfa/totp">Set up an authenticator</Link><Link href="/mfa/passkey">Add a passkey</Link></div>
+        <div className="ui-actions"><Link href="/mfa/totp">Set up an authenticator</Link><Link href="/mfa/passkey">Add a passkey</Link>
+          <Link href="/settings/password">Change password</Link></div>
       </>}</Query>
     </Section>
     <Section id="recovery" title="Account recovery">

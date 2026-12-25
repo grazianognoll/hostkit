@@ -17,9 +17,30 @@ export function jobIdentity(row) {
     maxAttempts: row.MaxAttempts ?? row.max_attempts, result: row.Error ?? row.error ?? row.output };
 }
 
-export function filterJobs(rows, { status, type, tenant }) {
+export function tenantRemoved(status) {
+  return ["deleting", "deletion_failed", "deleted"].includes(status);
+}
+
+export function removedTenantIds(tenants = []) {
+  return new Set(tenants.filter((row) => tenantRemoved(row.Status ?? row.status)).map((row) => row.ID ?? row.id));
+}
+
+export function jobBelongsToRemovedTenant(job, removed) {
+  const tenant = job.tenant ?? job.TenantID ?? job.tenant_id;
+  return tenant != null && removed.has(Number(tenant));
+}
+
+export function attentionJobs(jobs = [], tenants = [], { includeRemoved = false } = {}) {
+  const removed = removedTenantIds(tenants);
+  return jobs.map(jobIdentity).filter((job) => ["dead", "failed"].includes(job.status) &&
+    (includeRemoved || !jobBelongsToRemovedTenant(job, removed)));
+}
+
+export function filterJobs(rows, { status, type, tenant, includeRemoved = true, tenants = [] }) {
+  const removed = includeRemoved ? new Set() : removedTenantIds(tenants);
   return rows.filter((row) => (!status || row.status === status) &&
-    (!type || row.type === type) && (!tenant || String(row.tenant) === tenant));
+    (!type || row.type === type) && (!tenant || String(row.tenant) === tenant) &&
+    (includeRemoved || !jobBelongsToRemovedTenant(row, removed)));
 }
 
 export function words(value) {

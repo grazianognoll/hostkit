@@ -9,7 +9,7 @@ import { ConnectAgent } from "./connect-agent";
 import { AppShell } from "./layout/app-shell";
 import { Button } from "./ui/button";
 import { Card, CardContent } from "./ui/card";
-import { EmptyState, Table } from "./ui/data";
+import { Disclosure, EmptyState, Table } from "./ui/data";
 import { Dialog, useConfirm } from "./ui/dialog";
 import { Alert, Skeleton, StatusPill, useToast } from "./ui/feedback";
 import { Field, Select } from "./ui/field";
@@ -117,12 +117,14 @@ function CreateKeyDialog({ config, admin, onClose, onCreated }) {
         <option value="90">90 days</option><option value="365">365 days</option>
         {config.allow_non_expiring && <option value="never">Never</option>}
       </Select></Field>
-      <Field label="Allowed IP ranges" hint="Optional. Enter one IPv4 or IPv6 CIDR per line." error={cidrError}>
-        <Textarea name="allowlist" rows={3} onChange={() => setCIDRError("")} />
-      </Field>
-      <Field label="Requests per minute" required>
-        <Input name="rate" type="number" min={1} max={config.max_rate_per_minute} defaultValue={60} />
-      </Field>
+      <Disclosure summary="Advanced">
+        <Field label="Allowed IP ranges" hint="Optional. Enter one IPv4 or IPv6 CIDR per line." error={cidrError}>
+          <Textarea name="allowlist" rows={3} onChange={() => setCIDRError("")} />
+        </Field>
+        <Field label="Requests per minute" required>
+          <Input name="rate" type="number" min={1} max={config.max_rate_per_minute} defaultValue={60} />
+        </Field>
+      </Disclosure>
       <Field label="Current password" required>
         <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" />
       </Field>

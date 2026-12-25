@@ -119,9 +119,9 @@ export function BackupPanel({ tenantID }) {
       </> : <EmptyState title="No backup runs yet" text="Start a backup to save a point you can restore from later." action={backup} />}</Query>
     </Section>
     <Section title="Snapshots" description="Choose a saved copy to restore website files, a database, or mail.">
-      <Field label="Backup location"><Select value={target} onChange={(event) => { setTarget(event.target.value); setSelection(null); }}>
+      {request.data?.s3_configured && <Field label="Backup location"><Select value={target} onChange={(event) => { setTarget(event.target.value); setSelection(null); }}>
         <option value="local">Local storage</option><option value="s3">Cloud storage (S3)</option>
-      </Select></Field>
+      </Select></Field>}
       <Query request={snapshotRequest}>{groups.size ? <>
         <div><Button variant="secondary" loading={snapshotRequest.refreshing} onClick={snapshotRequest.refresh}>Refresh snapshots</Button></div>
         {[...groups].map(([kind, snapshots]) => <div key={kind} className="customer-stack">
@@ -130,7 +130,7 @@ export function BackupPanel({ tenantID }) {
             rows={snapshots.map((snapshot) => {
               const asset = (assets || []).find((item) => item.kind === kind && item.name === snapshot.name);
               return [snapshot.id, <time dateTime={snapshot.time} title={formatDate(snapshot.time) + " (local time)"}>{formatDate(snapshot.time, { relative: true })}</time>,
-                asset?.label || snapshot.name || "—", <Identifier value={snapshot.id} label="Copy snapshot ID" />,
+                asset?.label || snapshot.name || "—", <Disclosure summary="Details"><Identifier value={snapshot.id} label="Copy snapshot ID" /></Disclosure>,
                 asset ? <Button variant="secondary" size="sm" disabled={active} disabledReason="Wait for the current run to finish."
                   onClick={() => setSelection({ asset, snapshot: snapshot.id })}>Restore</Button> : "—"];
             })} />

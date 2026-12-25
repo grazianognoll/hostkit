@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 
-const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
+const API = process.env.NEXT_PUBLIC_API_BASE ?? "";
 
 const terminalJobStatuses = new Set(["succeeded", "failed", "dead", "canceled"]);
 
@@ -63,12 +63,12 @@ export function useJobStatus({ scope = "admin", maxAttempts = 15 } = {}) {
 
   function jobLabel() {
     if (!jobId) return null;
-    if (jobStatus === "succeeded") return `Job #${jobId} completed`;
-    if (jobStatus === "canceled") return `Job #${jobId} canceled`;
-    if (jobStatus === "failed" || jobStatus === "dead") return `Job #${jobId} failed: ${jobError || "unknown error"}`;
-    if (jobStatus === "running") return `Job #${jobId} running...`;
-    if (jobStatus === "pending") return `Job #${jobId} pending...`;
-    return `Job #${jobId}`;
+    if (jobStatus === "succeeded") return `Background task #${jobId} completed`;
+    if (jobStatus === "canceled") return `Background task #${jobId} canceled`;
+    if (jobStatus === "failed" || jobStatus === "dead") return `Background task #${jobId} failed: ${jobError || "unknown error"}`;
+    if (jobStatus === "running") return `Background task #${jobId} running...`;
+    if (jobStatus === "pending") return `Background task #${jobId} pending...`;
+    return `Background task #${jobId}`;
   }
 
   return { trackJob, jobId, jobStatus, jobError, jobLabel, isTerminal: terminalJobStatuses.has(jobStatus) };

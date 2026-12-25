@@ -17,6 +17,7 @@ import { CronPanel } from "../../../../components/cron-panel";
 import { Button } from "../../../../components/ui/button";
 import { Disclosure, KeyValue } from "../../../../components/ui/data";
 import { useConfirm } from "../../../../components/ui/dialog";
+import { Field, Select } from "../../../../components/ui/field";
 import { Alert, StatusPill } from "../../../../components/ui/feedback";
 import { Tabs } from "../../../../components/ui/tabs";
 import { useApi, useMutation } from "../../../../hooks/use-api";
@@ -32,7 +33,7 @@ export default function TenantDetailPage() {
 
 function TenantDetail({ id }) {
   const base = `/api/admin/tenants/${id}`;
-  const tenant = useApi(base);
+  const tenant = useApi(base, { interval: 5000 });
   const plans = useApi("/api/admin/plans");
   const drift = useApi(`${base}/reconcile?limit=30`);
   const audit = useApi(`/api/admin/audit-logs?tenant_id=${id}`);
@@ -41,35 +42,35 @@ function TenantDetail({ id }) {
   const jobStatus = job.data?.Status ?? job.data?.status;
   const finished = terminal.has(jobStatus);
   const busy = Boolean(jobId && !finished);
-  const [showCron, setShowCron] = useState(false);
-  const [showBackups, setShowBackups] = useState(false);
-  const title = tenant.data ? tenantIdentity(tenant.data).name : "Tenant details";
+  const title = tenant.data ? tenantIdentity(tenant.data).name : "Customer details";
 
   useEffect(() => {
     if (finished) { tenant.refresh(); drift.refresh(); audit.refresh(); }
   }, [finished, tenant.refresh, drift.refresh, audit.refresh]);
 
-  return <AppShell title={title} subtitle="Manage services, account settings, and activity for this tenant."
-    actions={<><AdminLink href="/admin/tenants">All tenants</AdminLink><Button variant="secondary" loading={tenant.refreshing} onClick={() => {
-      tenant.refresh(); plans.refresh(); drift.refresh(); audit.refresh();
-    }}>Refresh</Button></>}>
+  return <AppShell title={title} subtitle="Manage services, plan, backups, and account settings for this customer."
+    actions={<AdminLink href="/admin/tenants">All customers</AdminLink>}>
     <div className="admin-stack">
+      {tenant.data && ["provisioning"].includes(tenantIdentity(tenant.data).status) &&
+        <Alert tone="info">Setting up this customer. This page updates automatically.</Alert>}
       {jobId && <Resource resource={job}>{() => <Alert tone={["failed", "dead"].includes(jobStatus) ? "danger" : "info"}>
-        <Link href={`/admin/jobs?job=${jobId}#job-${jobId}`}>Tenant operation #{jobId}</Link> <StatusPill status={jobStatus} />
+        Customer operation in progress <StatusPill status={jobStatus} />
       </Alert>}</Resource>}
       <Resource resource={tenant}>{(details) => {
         const identity = tenantIdentity(details);
         const user = provisionedUser(audit.data?.audit_logs ?? [], identity.id);
-        return <Tabs label="Tenant details" onSelect={(label) => { if (label === "Cron jobs") setShowCron(true); }} tabs={[
-          { label: "Overview", content: <div className="admin-stack"><Overview tenant={details} user={user} busy={busy} onQueued={setJob} /><AdminTenantDeletion base={base} status={identity.status} onChange={tenant.refresh} /></div> },
-          { label: "Plan & limits", content: <AdminTenantPlan tenant={id} plans={plans} /> },
-          { label: "Features", content: <AdminFeatures tenant={id} /> },
-          { label: "Backups", content: showBackups ? <AdminBackupPanel tenant={id} /> :
-            <AdminSection title="Tenant backups"><div><Button variant="secondary" onClick={() => setShowBackups(true)}>Load backup history</Button></div></AdminSection> },
-          { label: "Cron jobs", content: showCron && <CronPanel adminEndpoint={`${base}/cron`} /> },
+        return <Tabs label="Customer details" tabs={[
+          { label: "Overview", content: <Overview tenant={details} user={user} busy={busy} onQueued={setJob} /> },
+          { label: "Plan & limits", content: <div className="admin-stack"><AdminTenantPlan tenant={id} plans={plans} /><AdminFeatures tenant={id} /></div> },
+          { label: "Backups", content: <AdminBackupPanel tenant={id} /> },
           { label: "Billing", content: <AdminBilling tenant={id} /> },
-          { label: "Activity", content: <div className="admin-stack">
-            <AdminSection title="Recent drift" actions={<ReconcileButton tenant={id}
+          { label: "Settings", content: <div className="admin-stack">
+            <AssignServer tenant={details} />
+            <AdminTenantDeletion base={base} status={identity.status} onChange={tenant.refresh} />
+          </div> },
+          { label: "More", content: <div className="admin-stack">
+            <CronPanel adminEndpoint={`${base}/cron`} />
+            <AdminSection title="Out-of-sync resources" actions={<ReconcileButton tenant={id}
               disabled={busy || !["active", "suspended"].includes(identity.status)} onQueued={setJob} />}>
               <Resource resource={drift}>{({ drift }) => <DriftTable items={drift ?? []} showResolved disabled={busy || identity.status !== "active"} onQueued={setJob} />}</Resource>
             </AdminSection>
@@ -79,6 +80,29 @@ function TenantDetail({ id }) {
       }}</Resource>
     </div>
   </AppShell>;
+}
+
+function AssignServer({ tenant }) {
+  const mutation = useMutation("/api/admin/tenants/assign-agent");
+  const agents = useApi("/api/admin/agents");
+  const operation = useOperation();
+  const [agent, setAgent] = useState(String(tenant.AgentID ?? tenant.agent_id ?? ""));
+  return <AdminSection title="Server">
+    <form onSubmit={(event) => {
+      event.preventDefault();
+      operation.run(async () => {
+        await mutation.mutate({ tenant_id: tenantIdentity(tenant).id, agent_id: agent ? Number(agent) : null });
+        return "Customer assigned to server.";
+      });
+    }}>
+      <Field label="Hosting server"><Select value={agent} onChange={(event) => setAgent(event.target.value)}>
+        <option value="">Default server</option>
+        {(agents.data?.agents ?? []).filter((item) => (item.state || "enabled") === "enabled").map((item) =>
+          <option key={item.id} value={item.id}>{item.name}</option>)}
+      </Select></Field>
+      <Button type="submit" loading={operation.busy}>Save server</Button>
+    </form>
+  </AdminSection>;
 }
 
 function Overview({ tenant, user, busy, onQueued }) {
@@ -94,8 +118,8 @@ function Overview({ tenant, user, busy, onQueued }) {
   async function change() {
     if (!(await confirm({ title: `${action} for ${name}?`, confirmLabel: action, danger: suspend,
       typeToConfirm: suspend ? name : undefined,
-      body: suspend ? "This queues a stop for hosting services. The tenant’s hosted resources may be unavailable until you resume services." :
-        "This queues activation for the tenant’s hosting services." }))) return;
+      body: suspend ? "This queues a stop for hosting services. The customer’s hosted resources may be unavailable until you resume services." :
+        "This queues activation for the customer’s hosting services." }))) return;
     operation.run(async () => {
       const data = await statusMutation.mutate({ tenant_id: id, status: suspend ? "suspended" : "active" });
       onQueued(data.job_id);
@@ -104,7 +128,7 @@ function Overview({ tenant, user, busy, onQueued }) {
   }
   async function viewAsTenant() {
     if (!(await confirm({ title: `View HostKit as ${name}?`, confirmLabel: "Start impersonation", typeToConfirm: name,
-      body: "This opens the panel as the client account created for this tenant. HostKit records your actions in the audit log. Ending this session returns you to sign-in." }))) return;
+      body: "This opens the panel as the client account created for this customer. HostKit records your actions in the audit log." }))) return;
     operation.run(async () => {
       const result = await impersonation.mutate({ target_user_id: user });
       storeCsrf(result.csrf_token);
@@ -112,18 +136,21 @@ function Overview({ tenant, user, busy, onQueued }) {
     });
   }
   return <AdminSection title="Service status">
-    <KeyValue items={[["Status", <StatusPill status={status} />], ["Tenant ID", id], ["System account", <code>{tenant.SystemID || account || "—"}</code>],
-      ["Placement", tenant.placement ? `${tenant.placement.WebNodeID ?? tenant.placement.web_node_id ?? "local"} · generation ${tenant.placement.Generation ?? tenant.placement.generation ?? 1}` : "Local agent"]]} />
+    <KeyValue items={[["Status", <StatusPill status={status} />], ["Customer ID", id]]} />
+    <Disclosure summary="Details">
+      <KeyValue items={[["System account", <code>{tenant.SystemID || account || "—"}</code>],
+        ["Placement", tenant.placement ? `${tenant.placement.WebNodeID ?? tenant.placement.web_node_id ?? "local"} · generation ${tenant.placement.Generation ?? tenant.placement.generation ?? 1}` : "Local server"]]} />
+    </Disclosure>
     <div className="ui-actions">
       {action && <Button variant={suspend ? "danger" : "primary"} onClick={change} loading={statusMutation.loading}
-        disabled={busy || impersonation.loading} disabledReason="Wait for the current tenant operation to finish.">{action}</Button>}
+        disabled={busy || impersonation.loading} disabledReason="Wait for the current customer operation to finish.">{action}</Button>}
       <Button variant="secondary" onClick={viewAsTenant} loading={impersonation.loading} disabled={!user || !action || operation.busy}
-        disabledReason={!user ? "The tenant audit log must identify the provisioned client account." : "Wait for the current request."}>View as tenant</Button>
-      <Button variant="secondary" onClick={() => setMigrateOpen(true)}>Migrate tenant</Button>
+        disabledReason={!user ? "The customer audit log must identify the provisioned client account." : "Wait for the current request."}>View as customer</Button>
+      <Button variant="secondary" onClick={() => setMigrateOpen(true)}>Move to another server</Button>
     </div>
     {migrateOpen && <MigrateTenant tenants={[{ ID: id, ClientName: name }]} agents={agents.data?.agents ?? []} tenantId={id} close={() => setMigrateOpen(false)} />}
     <Disclosure summary="Account security guidance">
-      <p>Ask the client account holder to set up MFA and recovery codes in Account security. In Access settings, they can add an SSH key and test it before switching to key-only SFTP.</p>
+      <p>Ask the account holder to set up MFA and recovery codes in Account security. In File access, they can add an SSH key and test it before switching to key-only SFTP.</p>
     </Disclosure>
   </AdminSection>;
 }

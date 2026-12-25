@@ -51,7 +51,8 @@ test("navigation and access distinguish customer, administrator, and impersonati
     return navigationFor(role, impersonating).flatMap(([, links]) => links.map(([, href]) => href));
   }
   assert.ok(paths("admin").includes("/admin/dashboard"));
-  assert.ok(paths("client").includes("/mail/domains"));
+  assert.ok(paths("client").includes("/mail/mailboxes"));
+  assert.ok(!paths("client").includes("/mail/domains"));
   assert.ok(!paths("client").some((href) => href.startsWith("/admin/")));
   assert.ok(!paths("client").includes("/mail/domains/dns"));
   for (const href of ["/sites/domains", "/settings/access", "/settings/audit", "/mail/mailboxes", "/databases", "/billing"]) {
@@ -59,8 +60,13 @@ test("navigation and access distinguish customer, administrator, and impersonati
     assert.equal(canOpen(href, "admin"), false);
     assert.equal(canOpen(href, "admin", true), true);
   }
-  assert.ok(paths("admin").includes("/admin/notifications"));
-  assert.ok(paths("client").includes("/settings/notifications"));
+  assert.ok(!paths("admin").includes("/admin/notifications"));
+  assert.ok(paths("admin").includes("/admin/health"));
+  assert.ok(!paths("client").includes("/settings/notifications"));
+  assert.ok(paths("reseller").includes("/reseller/customers"));
+  assert.equal(canOpen("/admin/jobs", "admin"), true);
+  assert.equal(canOpen("/cron", "client"), true);
+  assert.equal(canOpen("/reseller/plans", "reseller"), true);
   assert.equal(canOpen("/settings/notifications", "admin", true), false);
   assert.deepEqual(paths("admin", true), paths("client").filter((href) => href !== "/settings/notifications"));
   assert.deepEqual(paths("client", true), paths("admin", true));

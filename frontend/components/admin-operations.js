@@ -39,8 +39,8 @@ export function useOperation() {
 }
 
 export function TenantSelect({ tenants, value, onChange, required, empty = "Select a tenant" }) {
-  return <Field label="Tenant" required={required}><Select value={value} onChange={(event) => onChange(event.target.value)}>
-    <option value="">{empty}</option>
+  return <Field label="Customer" required={required}><Select value={value} onChange={(event) => onChange(event.target.value)}>
+    <option value="">{empty === "Select a tenant" ? "Select a customer" : empty === "All tenants" ? "All customers" : empty}</option>
     {tenants.map((row) => {
       const { id, name } = tenantIdentity(row);
       return <option key={id} value={id}>{name} (#{id})</option>;

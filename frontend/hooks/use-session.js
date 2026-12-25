@@ -42,7 +42,22 @@ export function SessionProvider({ children }) {
     error: identity.error || profile.error,
     refresh() { return user ? profile.refresh() : identity.refresh(); },
     logout: () => leave("/api/auth/logout"),
-    stopImpersonation: () => leave("/api/admin/impersonation/stop"),
+    async stopImpersonation() {
+      const tenantId = profile.data?.tenant_id;
+      try {
+        const result = await api("/api/admin/impersonation/stop", { method: "POST", redirectOnUnauthorized: false });
+        storeCsrf(result?.csrf_token || null);
+        sessionStorage.removeItem("hostkit_enrollment_csrf");
+        sessionStorage.removeItem("hostkit_enrollment_next");
+        window.location.replace(tenantId ? `/admin/tenants/${tenantId}` : "/admin/dashboard");
+      } catch (error) {
+        if (error.status === 401) {
+          window.location.replace("/login");
+          return;
+        }
+        throw error;
+      }
+    },
   };
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

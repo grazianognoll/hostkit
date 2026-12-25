@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { AppShell } from "../../../components/layout/app-shell";
 import { CustomerStatus, Identifier, Query, Rows, Section, Updated, useCustomerOperation } from "../../../components/customer-ui";
 import { SiteDeployments } from "../../../components/site-deployments";
@@ -35,7 +35,11 @@ export default function SitesPage() {
   const [selected, setSelected] = useState(null);
   const [editing, setEditing] = useState(null);
   const sites = request.data?.items || emptySites;
-  const site = sites.find((item) => item.ID === selected) || sites.find((item) => item.DeploymentStatus === "active") || sites[0];
+  const site = selected ? sites.find((item) => item.ID === selected) : null;
+  useEffect(() => {
+    const requested = Number(new URLSearchParams(location.search).get("site"));
+    if (requested) setSelected(requested);
+  }, []);
   const jobReferences = recentSiteJobs(audit.data?.audit_logs || [], sites.map(({ ID }) => ID));
   const jobIDs = [...new Set(jobReferences.values())].join(",");
   const jobPaths = useMemo(() => jobIDs ? jobIDs.split(",").map((id) => `/api/me/jobs/${id}`) : null, [jobIDs]);
@@ -45,20 +49,22 @@ export default function SitesPage() {
   const lastFailure = ["failed", "dead"].includes(selectedJob?.status) ? selectedJob.error : "";
   const usage = usageRequest.data?.usage;
   const add = <Button onClick={() => setEditing({})} disabled={usage?.over_quota} disabledReason="Free disk space before adding a site.">Add site</Button>;
-  return <AppShell title="Sites and domains" subtitle="Manage your websites, domain ownership, and routing."
-    actions={sites.length > 0 && <>{add}<Button variant="secondary" loading={operation.busy} onClick={() => operation.run(endpoint + "/deploy", { message: "Website setup finished" })}>Publish all sites</Button></>}>
+  return <AppShell title={site ? site.Name : "Websites"} subtitle="Manage your websites, domain ownership, and routing."
+    actions={sites.length > 0 && <>{add}{sites.length > 1 && <Disclosure summary="⋯">
+      <Button variant="secondary" loading={operation.busy} onClick={() => operation.run(endpoint + "/deploy", { message: "Website setup finished" })}>Publish all sites</Button>
+    </Disclosure>}</>}>
     {operation.feedback}
-    <Section title="Website storage">
+    {!site && <Section title="Website storage">
       <Query request={usageRequest}>{usage && <>
         <p>{formatBytes(usage.disk_bytes)} used{usage.disk_limit_bytes > 0 && ` of ${formatBytes(usage.disk_limit_bytes)}`}</p>
         {usage.disk_limit_bytes > 0 && <progress className="disk-progress customer-progress" aria-label="Website disk usage"
           value={Math.min(usage.disk_bytes, usage.disk_limit_bytes)} max={usage.disk_limit_bytes} />}
         {usage.over_quota && <Alert tone="warning">Free disk space before adding a site.</Alert>}
       </>}</Query>
-    </Section>
-    <Section title="Your websites">
+    </Section>}
+    {!site && <Section title="Your websites">
       <Query request={request}>{sites.length ? <>
-        <Rows label="Websites" columns={["Site", "Runtime", "Status", "Actions"]} rows={sites.map((item) => {
+        <Rows label="Websites" columns={["Site", "Website type", "Status", "Actions"]} rows={sites.map((item) => {
           const job = jobs.get(jobReferences.get(item.ID));
           let state = item.DeploymentStatus === "active" ? "live" : item.DeploymentStatus === "legacy" ? "existing site" : item.DeploymentStatus;
           if (["queued", "pending", "running"].includes(job?.status)) state = "provisioning";
@@ -68,7 +74,7 @@ export default function SitesPage() {
             <><CustomerStatus status={state} />{state === "failed" && job?.error && <Disclosure summary="Error details">{job.error}</Disclosure>}</>,
             <div className="ui-actions"><Button size="sm" variant="secondary" onClick={() => {
               setSelected(item.ID);
-              document.getElementById("customer-site-details")?.focus();
+              history.replaceState(null, "", `/sites/domains?site=${item.ID}`);
             }}>Manage<span className="sr-only"> {item.Name}</span></Button>
               {state === "failed" && <Button size="sm" variant="secondary" loading={operation.busy} onClick={() =>
                 operation.run(`${endpoint}/${item.ID}/deploy`, { message: "Site published" })}>Retry publishing</Button>}
@@ -77,8 +83,9 @@ export default function SitesPage() {
         })} />
         <Updated request={request} />
       </> : <><Steps current={1} /><EmptyState title="No sites yet" text="Add a site to get a place for your files and connect a domain." action={add} /></>}</Query>
-    </Section>
-    {site && <SiteDetails key={site.ID} site={site} refresh={refresh} lastFailure={lastFailure} edit={() => setEditing(site)} />}
+    </Section>}
+    {site && <><p><Button variant="secondary" onClick={() => { setSelected(null); history.replaceState(null, "", "/sites/domains"); }}>Back to websites</Button></p>
+      <SiteDetails key={site.ID} site={site} refresh={refresh} lastFailure={lastFailure} edit={() => setEditing(site)} /></>}
     {editing && <SiteForm key={editing.ID || "new"} site={editing} operation={operation} onClose={() => setEditing(null)} />}
   </AppShell>;
 }
@@ -88,18 +95,18 @@ function SiteForm({ site, operation, onClose }) {
   const [runtime, setRuntime] = useState(site.Runtime || "static");
   const [version, setVersion] = useState(site.RuntimeVersion || "");
   const issue = site.ID ? "" : siteNameError(name);
-  return <Dialog title={site.ID ? "Edit runtime" : "Add site"} open onClose={onClose}>
+  return <Dialog title={site.ID ? "Edit website type" : "Add site"} open onClose={onClose}>
     <form className="customer-form" onSubmit={async (event) => {
       event.preventDefault();
       if (!issue && await operation.run(site.ID ? `${endpoint}/${site.ID}` : endpoint, {
         method: site.ID ? "PATCH" : "POST", body: { ...(!site.ID && { name }), runtime, runtime_version: version },
-        message: site.ID ? "Runtime saved" : "Site added",
+        message: site.ID ? "Website type saved" : "Site added",
       })) onClose();
     }}>
-      {!site.ID && <Field label="Site name" hint="Use a name you’ll recognize." error={name && issue} required>
+      {!site.ID && <><Steps current={1} /><Field label="Site name" hint="Use a name you’ll recognize." error={name && issue} required>
         <Input data-initial-focus value={name} onChange={(event) => setName(event.target.value)} />
-      </Field>}
-      <Field label="Runtime" hint="Choose how your website runs. Static files are suitable for HTML, CSS, and browser JavaScript.">
+      </Field></>}
+      <Field label="Website type" hint="Choose how your website runs. Static files are suitable for HTML, CSS, and browser JavaScript.">
         <Select value={runtime} onChange={(event) => {
           setRuntime(event.target.value); setVersion(versions[event.target.value]?.[0] || "");
         }}>
@@ -110,14 +117,15 @@ function SiteForm({ site, operation, onClose }) {
         {versions[runtime].map((number) => <option key={number}>{number}</option>)}
       </Select></Field>}
       {operation.errorFeedback}
-      <Button type="submit" loading={operation.busy} disabled={Boolean(issue)} disabledReason={issue}>{site.ID ? "Save runtime" : "Add site"}</Button>
+      <Button type="submit" loading={operation.busy} disabled={Boolean(issue)} disabledReason={issue}>{site.ID ? "Save website type" : "Add site"}</Button>
     </form>
   </Dialog>;
 }
 
 function SiteDetails({ site, refresh, edit, lastFailure }) {
   const base = `${endpoint}/${site.ID}`;
-  const [tab, setTab] = useState("Domains");
+  const [tab, setTab] = useState("Overview");
+  const [advanced, setAdvanced] = useState("Environment");
   const domains = useApi(base + "/domains", { interval: 15000 });
   const status = useApi(base + "/status", { interval: 15000 });
   const [hostname, setHostname] = useState("");
@@ -150,6 +158,21 @@ function SiteDetails({ site, refresh, edit, lastFailure }) {
       {operation.feedback}
       {publicDomain && <div><a href={`https://${publicDomain.Hostname}`} target="_blank" rel="noreferrer">Open site (new tab)</a></div>}
       <Tabs label="Site details" onSelect={setTab} tabs={[
+        { label: "Overview", content: <div className="customer-stack">
+          {lastFailure && <><CustomerStatus status="failed" /><Disclosure summary="Latest operation error">{lastFailure}</Disclosure></>}
+          <div className="ui-actions">
+            <Button loading={operation.busy} onClick={() => change("deploy")}>{(publishFailed || lastFailure || site.DeploymentStatus === "failed") ? "Retry publishing" : live ? "Republish site" : "Publish site"}</Button>
+            {live && <Button variant="secondary" loading={operation.busy} onClick={() => change("restart")}>Restart site</Button>}
+            {site.DeploymentStatus === "stopped" ? <Button variant="secondary" loading={operation.busy} onClick={() => change("start")}>Start site</Button>
+              : site.DeploymentStatus !== "draft" && <Button variant="secondary" loading={operation.busy} onClick={() => change("stop")}>Stop site</Button>}
+          </div>
+          <Query request={status} errorMessage="Couldn’t check whether the website services are running.">{status.data?.containers?.length
+            ? <Rows label="Website services" columns={["Service", "State", "Health"]} rows={status.data.containers.map((service) =>
+              [service.Service, service.Service, <CustomerStatus status={service.State} />, service.Health || (service.State === "exited" ? `Exit code ${service.ExitCode}` : "—")])} />
+            : <p>No running services are listed for this site.</p>}
+            <Updated request={status} />
+          </Query>
+        </div> },
         { label: "Domains", content: <div className="customer-stack">
           <Query request={domains}>{items.length ? <>
             <div><Button onClick={() => setAdding(true)}>Add domain</Button></div>
@@ -184,35 +207,24 @@ function SiteDetails({ site, refresh, edit, lastFailure }) {
           </> : <><Steps current={2} /><EmptyState title="No domains yet" text="Add a hostname to give visitors an address for this site."
             action={<Button onClick={() => setAdding(true)}>Add domain</Button>} /></>}</Query>
         </div> },
-        { label: "Settings", content: <div className="customer-stack">
-          <KeyValue items={[["Public folder (SFTP)", <Identifier value={`/sites/${site.ID}/public`} />],
-            ["Runtime", `${runtimes[site.Runtime] || "Static files"} ${site.RuntimeVersion || ""}`]]} />
-          <div className="ui-actions"><Button variant="secondary" onClick={edit}>Edit runtime</Button>
-            <Button variant="danger" loading={operation.busy} onClick={() => change("delete")}>Delete site</Button></div>
-        </div> },
         { label: "Files", content: tab === "Files" && <SiteFiles base={base} /> },
-        { label: "Environment", content: <SiteEnvironment base={base} active={tab === "Environment"} /> },
-        { label: "Deployments", content: tab === "Deployments" && <SiteDeployments base={base} /> },
-        { label: "Logs", content: <SiteLogs base={base} active={tab === "Logs"} /> },
-        { label: "Status", content: <div className="customer-stack">
-          {lastFailure && <><CustomerStatus status="failed" /><Disclosure summary="Latest operation error">{lastFailure}</Disclosure></>}
-          <div className="ui-actions">
-            <Button loading={operation.busy} onClick={() => change("deploy")}>{(publishFailed || lastFailure || site.DeploymentStatus === "failed") ? "Retry publishing" : live ? "Republish site" : "Publish site"}</Button>
-            {live && <Button variant="secondary" loading={operation.busy} onClick={() => change("restart")}>Restart site</Button>}
-            {site.DeploymentStatus === "stopped" ? <Button variant="secondary" loading={operation.busy} onClick={() => change("start")}>Start site</Button>
-              : site.DeploymentStatus !== "draft" && <Button variant="secondary" loading={operation.busy} onClick={() => change("stop")}>Stop site</Button>}
-          </div>
-          <Query request={status} errorMessage="Couldn’t check whether the website services are running.">{status.data?.containers?.length
-            ? <Rows label="Website services" columns={["Service", "State", "Health"]} rows={status.data.containers.map((service) =>
-              [service.Service, service.Service, <CustomerStatus status={service.State} />, service.Health || (service.State === "exited" ? `Exit code ${service.ExitCode}` : "—")])} />
-            : <p>No running services are listed for this site.</p>}
-            <Updated request={status} />
-          </Query>
-        </div> },
+        { label: "Deploy", content: tab === "Deploy" && <SiteDeployments base={base} /> },
         ...(site.Runtime === "php" ? [
-          { label: "PHP", content: <SitePHP base={base} active={tab === "PHP"} onSaved={refresh} /> },
           { label: "WordPress", content: tab === "WordPress" && <SiteWordPress base={base} live={live} siteName={site.Name} /> },
         ] : []),
+        { label: "Advanced", content: <div className="customer-stack">
+          <Tabs label="Advanced site settings" onSelect={setAdvanced} tabs={[
+            { label: "Environment", content: <SiteEnvironment base={base} active={tab === "Advanced" && advanced === "Environment"} /> },
+            { label: "Logs", content: <SiteLogs base={base} active={tab === "Advanced" && advanced === "Logs"} /> },
+            ...(site.Runtime === "php" ? [{ label: "PHP", content: <SitePHP base={base} active={tab === "Advanced" && advanced === "PHP"} onSaved={refresh} /> }] : []),
+            { label: "Website type", content: <div className="customer-stack">
+              <KeyValue items={[["Public folder (SFTP)", <Identifier value={`/sites/${site.ID}/public`} />],
+                ["Website type", `${runtimes[site.Runtime] || "Static files"} ${site.RuntimeVersion || ""}`]]} />
+              <div className="ui-actions"><Button variant="secondary" onClick={edit}>Edit website type</Button>
+                <Button variant="danger" loading={operation.busy} onClick={() => change("delete")}>Delete site</Button></div>
+            </div> },
+          ]} />
+        </div> },
       ]} />
     </Section>
     {adding && <Dialog open title="Add domain" onClose={() => { setAdding(false); setHostname(""); }}>

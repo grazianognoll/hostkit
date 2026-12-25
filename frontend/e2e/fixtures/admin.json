@@ -2,6 +2,7 @@
   "GET /api/admin/resellers": {"resellers":[{"id":"operator","slug":"operator","display_name":"Operator","status":"active","max_tenants":0,"max_disk_mb":0,"max_ram_mb":0,"customer_count":2,"usage":{"tenants":0,"disk_mb":0,"ram_mb":0,"customer_count":2}},{"id":"northwind","slug":"northwind","display_name":"Northwind Hosting","status":"active","max_tenants":10,"max_disk_mb":102400,"max_ram_mb":16384,"customer_count":1,"usage":{"tenants":1,"disk_mb":1024,"ram_mb":512,"customer_count":1}}]},
   "GET /api/admin/notifications": {"smtp_enabled":true,"deliveries":[{"id":"notification-1","created_at":1767355200,"recipient":"customer@example.test","template":"welcome","status":"sent","attempts":1,"error":""}]},
   "GET /api/admin/tenants/1/cron": {"items":[{"id":7,"site_id":1,"schedule":"@hourly","timezone":"UTC","enabled":true,"last_status":"succeeded","last_run_at":1767355200}]},
+  "GET /api/admin/tenants/3/cron": {"items":[]},
   "GET /api/admin/dashboard": {
     "tenants": {
       "total": 2,
@@ -54,6 +55,13 @@
     "AgentID": 1,
     "placement": {"WebNodeID": 1, "Generation": 1, "State": "active"}
   },
+  "GET /api/admin/tenants/3": {
+    "ID": 3,
+    "ClientName": "New fixture tenant",
+    "LinuxUser": "t0000000000000003",
+    "Status": "provisioning",
+    "AgentID": 1
+  },
   "GET /api/admin/tenants/2": {
     "ID": 2,
     "ClientName": "Example studio",
@@ -71,6 +79,9 @@
     ]
   },
   "GET /api/admin/tenants/2/features": {
+    "features": []
+  },
+  "GET /api/admin/tenants/3/features": {
     "features": []
   },
   "GET /api/admin/plans": {
@@ -107,6 +118,26 @@
     },
     "billing": {
       "provider": "stripe",
+      "status": "active"
+    }
+  },
+  "GET /api/admin/tenants/3/plan": {
+    "plan": {
+      "id": 1,
+      "name": "Starter",
+      "limits": {
+        "max_sites": 10
+      }
+    },
+    "overrides": {},
+    "effective_limits": {
+      "max_sites": 10
+    },
+    "usage": {
+      "sites": 0
+    },
+    "billing": {
+      "provider": "manual",
       "status": "active"
     }
   },
@@ -306,6 +337,14 @@
   },
   "GET /api/admin/tenants/2/reconcile": {
     "drift": []
+  },
+  "GET /api/admin/tenants/3/reconcile": {
+    "drift": []
+  },
+  "GET /api/admin/tenants/3/billing/usage": {
+    "days": 0,
+    "records": [],
+    "summary": {}
   },
   "GET /api/admin/audit-logs": {
     "audit_logs": [

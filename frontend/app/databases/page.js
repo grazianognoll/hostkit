@@ -77,8 +77,22 @@ export default function DatabasesPage() {
       onClick={() => setDialog({ kind, action: "create" })}>{label}</Button>;
   }
 
-  return <AppShell title="Databases" subtitle="Manage MySQL and PostgreSQL data, connection accounts, and permissions.">
+  return <AppShell title="Databases" subtitle="Create a database and copy the connection details your application needs."
+    actions={<Button onClick={() => setDialog({ kind: "bundle", action: "create" })}>Create database</Button>}>
     {operation.feedback}
+    <Section title="Databases" description="Each database includes a login and access permissions.">
+        <Query request={dbRequest}>{databases.length ? <>
+          <Rows label="Databases" columns={["Name", "Engine", "Storage", "Status", "Actions"]} rows={databases.map((db) => [
+            db.ID, <Identifier value={db.DBName} />, engines[db.Engine], `${formatBytes(db.UsageBytes)} used of ${formatMiB(db.SizeLimitMB)}`,
+            <State resource={db} />, actions("database", db),
+          ])} />
+          <Updated request={dbRequest} />
+          {databases.filter((db) => db.Engine === "postgres" && db.Status === "over_quota").map((db) =>
+            <CleanupPanel key={db.ID} database={db} onChange={refresh} />)}
+        </> : <EmptyState title="No databases yet" text="Create a database for your application’s tables and records."
+          action={<Button onClick={() => setDialog({ kind: "bundle", action: "create" })}>Create database</Button>} />}</Query>
+    </Section>
+    <Disclosure summary="Advanced">
     <Section title="Connection details" description="Use these addresses from a website running on this host.">
       <KeyValue items={[
         ["MySQL host and port", <Identifier value="mysql:3306" />],
@@ -87,18 +101,6 @@ export default function DatabasesPage() {
       ]} />
     </Section>
     <Tabs label="Database resources" tabs={[
-      { label: "Databases", content: <Section title="Databases" description="Create a place for your application to store data.">
-        <Query request={dbRequest}>{databases.length ? <>
-          <div>{add("database", "Create database")}</div>
-          <Rows label="Databases" columns={["Name", "Engine", "Storage", "Status", "Actions"]} rows={databases.map((db) => [
-            db.ID, <Identifier value={db.DBName} />, engines[db.Engine], `${formatBytes(db.UsageBytes)} used of ${formatMiB(db.SizeLimitMB)}`,
-            <State resource={db} />, actions("database", db),
-          ])} />
-          <Updated request={dbRequest} />
-          {databases.filter((db) => db.Engine === "postgres" && db.Status === "over_quota").map((db) =>
-            <CleanupPanel key={db.ID} database={db} onChange={refresh} />)}
-        </> : <EmptyState title="No databases yet" text="Create a database for your application’s tables and records." action={add("database", "Create database")} />}</Query>
-      </Section> },
       { label: "Users", content: <Section title="Database users" description="Create a login your application can use to connect to a database.">
         <Query request={userRequest}>{users.length ? <>
           <div>{add("user", "Create user")}</div>
@@ -108,7 +110,7 @@ export default function DatabasesPage() {
           <Updated request={userRequest} />
         </> : <EmptyState title="No database users yet" text="Create a login before granting an application access to a database." action={add("user", "Create user")} />}</Query>
       </Section> },
-      { label: "Grants", content: <Section title="Database grants" description="Grants control what each user can do in a specific database.">
+      { label: "Access permissions", content: <Section title="Access permissions" description="Permissions control what each user can do in a specific database.">
         <Query request={grantRequest}>{grants.length ? <>
           <div>{add("grant", "Add grant")}</div>
           <Rows label="Database grants" columns={["Database", "User", "Permission", "Status", "Actions"]} rows={grants.map((grant) => [
@@ -120,9 +122,60 @@ export default function DatabasesPage() {
         </> : <EmptyState title="No grants yet" text="Give a user permission to access a database that uses the same engine." action={add("grant", "Add grant")} />}</Query>
       </Section> },
     ]} />
-    {dialog && <ResourceForm dialog={dialog} databases={databases} users={users} remote={remote} prefix={prefix}
+    </Disclosure>
+    {dialog?.kind === "bundle" ? <BundleForm prefix={prefix} operation={operation} onClose={() => setDialog(null)} refresh={refresh} />
+      : dialog && <ResourceForm dialog={dialog} databases={databases} users={users} remote={remote} prefix={prefix}
       operation={operation} mutate={mutate} onClose={() => setDialog(null)} />}
   </AppShell>;
+}
+
+function BundleForm({ prefix, operation, onClose, refresh }) {
+  const [engine, setEngine] = useState("mysql");
+  const [name, setName] = useState("");
+  const [password, setPassword] = useState("");
+  const [created, setCreated] = useState(null);
+  const nameIssue = databaseNameError(name, engine, "database", prefix);
+  const userIssue = databaseNameError(name, engine, "user", prefix);
+  const passIssue = password ? passwordError(password, 8, { max: 1024 }) : "";
+  const reason = nameIssue || userIssue || passIssue || (!password && "Generate a password.");
+  async function save(event) {
+    event.preventDefault();
+    if (reason) return;
+    const db = await operation.run(paths.database, { method: "POST", body: { name, engine, size_limit_mb: 256 }, message: "Database created" });
+    if (!db) return;
+    const user = await operation.run(paths.user, { method: "POST", body: { name, engine, password, remote_cidrs: [] }, message: "Database login created" });
+    if (!user) return;
+    refresh();
+    setCreated({ name: `${prefix || ""}${name}`, username: `${prefix || ""}${name}`, password, engine });
+  }
+  if (created) return <Dialog open title="Database ready" onClose={onClose}>
+    <div className="customer-stack">
+      <p>Copy these connection details now. The password is shown once.</p>
+      <KeyValue items={[
+        ["Host", created.engine === "postgres" ? "customer-postgres" : "mysql"],
+        ["Port", created.engine === "postgres" ? "5432" : "3306"],
+        ["Database", <Identifier value={created.name} />],
+        ["Username", <Identifier value={created.username} />],
+        ["Password", <Identifier value={created.password} />],
+      ]} />
+      <Button onClick={onClose}>Done</Button>
+    </div>
+  </Dialog>;
+  return <Dialog open title="Create database" onClose={onClose}>
+    <form className="customer-form" onSubmit={save}>
+      <Field label="Engine"><Select value={engine} onChange={(event) => setEngine(event.target.value)}>
+        {Object.entries(engines).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+      </Select></Field>
+      <Field label="Name" hint={prefix ? `We add ${prefix} automatically.` : "Use letters, numbers, or underscores."} error={name && (nameIssue || userIssue)} required>
+        <Input value={name} onChange={(event) => setName(event.target.value)} />
+      </Field>
+      <Field label="Password" required error={password && passIssue}>
+        <PasswordInput autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} onGenerate={setPassword} copy={Boolean(password)} />
+      </Field>
+      {operation.errorFeedback}
+      <Button type="submit" loading={operation.busy} disabled={Boolean(reason)} disabledReason={reason}>Create database</Button>
+    </form>
+  </Dialog>;
 }
 
 function ResourceForm({ dialog: { kind, resource, action }, databases, users, remote, prefix, operation, mutate, onClose }) {

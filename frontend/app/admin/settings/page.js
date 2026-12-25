@@ -7,13 +7,17 @@ import { Alert } from "../../../components/ui/feedback";
 import { Field } from "../../../components/ui/field";
 import { Input } from "../../../components/ui/input";
 import { Switch } from "../../../components/ui/switch";
+import { Tabs } from "../../../components/ui/tabs";
+import { NotificationsPanel } from "../notifications/page";
 import { api } from "../../../lib/api";
+import { useApi } from "../../../hooks/use-api";
 
 export default function AdminSettingsPage() {
   const [settings, setSettings] = useState(null);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const plans = useApi("/api/admin/plans");
 
   useEffect(() => {
     api("/api/admin/settings").then(setSettings).catch((failure) => setError(failure.message));
@@ -38,7 +42,10 @@ export default function AdminSettingsPage() {
     finally { setBusy(false); }
   }
 
+  const selectedPlans = String(settings?.hostkit_signup_plans || "").split(",").map((value) => value.trim()).filter(Boolean);
   return <AppShell title="Platform settings" subtitle="Customer signup and panel defaults. Environment variables still take precedence.">
+    <Tabs label="Platform settings" tabs={[
+      { label: "Settings", content: <>
     {error && <Alert tone="danger">{error}</Alert>}
     {saved && <Alert tone="success">Settings saved.</Alert>}
     {settings && <form onSubmit={save}>
@@ -47,10 +54,21 @@ export default function AdminSettingsPage() {
           onChange={(value) => setSettings({ ...settings, hostkit_signup_enabled: value ? "1" : "0", signup_enabled: value })} />
         Enable public customer signup
       </label>
-      <Field label="Available plan IDs" hint="Comma-separated plan IDs. Leave blank to offer every active plan.">
-        <Input value={settings.hostkit_signup_plans || ""} onChange={(event) => setSettings({ ...settings, hostkit_signup_plans: event.target.value })} />
-      </Field>
-      <Field label="Default plan ID"><Input value={settings.hostkit_signup_default_plan || ""} onChange={(event) => setSettings({ ...settings, hostkit_signup_default_plan: event.target.value })} /></Field>
+      <fieldset>
+        <legend>Available plans</legend>
+        <p className="ui-hint">Leave every plan unchecked to offer every active plan.</p>
+        {(plans.data?.plans ?? []).map((plan) => <label className="check-field" key={plan.id}>
+          <input type="checkbox" checked={selectedPlans.includes(String(plan.id))} onChange={(event) => {
+            const next = event.target.checked ? [...selectedPlans, String(plan.id)] : selectedPlans.filter((id) => id !== String(plan.id));
+            setSettings({ ...settings, hostkit_signup_plans: next.join(",") });
+          }} />
+          {plan.name}
+        </label>)}
+      </fieldset>
+      <Field label="Default plan"><select value={settings.hostkit_signup_default_plan || ""} onChange={(event) => setSettings({ ...settings, hostkit_signup_default_plan: event.target.value })}>
+        <option value="">Choose a plan</option>
+        {(plans.data?.plans ?? []).map((plan) => <option key={plan.id} value={plan.id}>{plan.name}</option>)}
+      </select></Field>
       <label className="check-field">
         <Switch checked={settings.hostkit_signup_require_stripe === "1"} onChange={(value) => setSettings({ ...settings, hostkit_signup_require_stripe: value ? "1" : "0" })} />
         Require Stripe checkout for paid plans
@@ -61,5 +79,8 @@ export default function AdminSettingsPage() {
       </label>
       <Button type="submit" loading={busy}>Save settings</Button>
     </form>}
+      </> },
+      { label: "Notifications", content: <NotificationsPanel /> },
+    ]} />
   </AppShell>;
 }

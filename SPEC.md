@@ -78,6 +78,7 @@ Tenant isolation is mandatory in every API query and mutation.
   - Optional additional nodes registered for Phase 1 capacity placement
 - **Web UI (Next.js)**:
   - Client, reseller and admin dashboard flows, plus public `/setup` and `/signup`
+  - Simplified navigation: admin Home/Customers/Plans & billing/System/Settings; reseller Home/Customers/Plans/Branding/Billing & payouts/API keys; customer Overview/Websites/Databases/Email/Backups/Billing/Account. Demoted routes remain reachable by URL.
 - **Database (SQLite or PostgreSQL)**:
   - Persistent state, credentials metadata, jobs, audit logs, feature toggles
 

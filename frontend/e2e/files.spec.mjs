@@ -3,7 +3,7 @@ import { test } from "./mock-api.mjs";
 
 test("edits a site file, uploads a file and confirms its deletion", async ({ page, apiMock }) => {
   const mock = await apiMock("client");
-  await page.goto("/sites/domains");
+  await page.goto("/sites/domains?site=1");
   await page.getByRole("tab", { name: "Files" }).click();
   await page.getByRole("button", { name: "Edit index.html" }).click();
   const editor = page.getByRole("textbox", { name: "index.html" });

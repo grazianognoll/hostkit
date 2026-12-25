@@ -22,7 +22,7 @@ export function validatePlan(form, limits) {
   if (!form.get("name")?.trim()) errors.name = "Enter a plan name.";
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(form.get("slug") ?? "")) errors.slug = "Use lowercase letters, digits and single hyphens.";
   if (!/^[A-Z]{3}$/.test(form.get("currency") ?? "")) errors.currency = "Enter a three-letter currency code.";
-  if (!wholeNumber(form.get("price_cents") ?? "")) errors.price_cents = "Enter a nonnegative whole number.";
+  if (!/^\d+(\.\d{1,3})?$/.test(String(form.get("price") ?? form.get("price_cents") ?? ""))) errors.price_cents = "Enter a price of zero or more.";
   if (form.get("stripe_price_id") && !/^price_[A-Za-z0-9]+$/.test(form.get("stripe_price_id"))) errors.stripe_price_id = "Enter a Stripe price ID beginning with price_.";
   for (const key of limits) {
     const message = limitError(key, form.get(key) ?? "");

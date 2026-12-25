@@ -21,13 +21,13 @@ export function ReconcileButton({ tenant, drift, disabled, onQueued }) {
     disabledReason="Wait for the current operation to finish or activate services first."
     onClick={async () => {
       if (drift && !(await confirm({ title: "Recreate this resource?", confirmLabel: "Recreate resource",
-        body: "The agent will attempt to recreate the missing resource. A recreated resource does not recover its previous data." }))) return;
+        body: "The server will attempt to recreate the missing resource. A recreated resource does not recover its previous data." }))) return;
       operation.run(async () => {
         const result = await mutation.mutate(undefined, drift ? undefined : { headers: { "Idempotency-Key": crypto.randomUUID() } });
         onQueued(result?.job_id);
-        return drift ? "Recreation queued." : "Reconciliation queued.";
+        return drift ? "Recreation queued." : "Automatic fix queued.";
       });
-    }}>{drift ? "Recreate resource" : "Reconcile now"}</Button>;
+    }}>{drift ? "Recreate resource" : "Fix automatically"}</Button>;
 }
 
 export function DriftTable({ items = [], showResolved, disabled, onQueued }) {

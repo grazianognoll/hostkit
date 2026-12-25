@@ -13,7 +13,7 @@ export function CPanelCutover({ item, endpoint }) {
   const [zone, setZone] = useState("");
   const zones = item.plan?.zones || [];
   if (!zones.length) return null;
-  return <AdminSection title="DNS cutover">
+  return <AdminSection title="Switch DNS">
     <label>Archived zone
       <Select value={zone} onChange={(event) => setZone(event.target.value)}>
         <option value="">Choose a zone</option>

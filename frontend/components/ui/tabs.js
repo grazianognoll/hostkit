@@ -2,9 +2,10 @@
 
 import { useId, useState } from "react";
 
-export function Tabs({ tabs, label, onSelect }) {
+export function Tabs({ tabs, label, onSelect, initialLabel }) {
   const id = useId();
-  const [selected, setSelected] = useState(0);
+  const start = Math.max(0, tabs.findIndex((tab) => tab.label === initialLabel));
+  const [selected, setSelected] = useState(start);
   function select(index) {
     setSelected(index);
     onSelect?.(tabs[index].label);

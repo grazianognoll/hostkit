@@ -79,6 +79,7 @@ test("an admin explicitly opts into cPanel service restore", async ({ page, apiM
 test("an admin can queue selected WHM accounts and see progress", async ({ page, apiMock }) => {
   await apiMock("admin");
   await page.goto("/admin/cpanel");
+  await page.getByText("Advanced", { exact: true }).click();
   await page.getByLabel("Saved source").selectOption("migration");
   await expect(page.getByText("polling", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Test and list accounts" }).click();
@@ -113,14 +114,16 @@ test("color theme persists after reload", async ({ page, apiMock }) => {
   await apiMock("client");
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /fixture-client/ }).click();
   const picker = page.getByLabel("Color theme");
   const html = page.locator("html");
   for (const theme of ["dark", "light"]) {
     await picker.selectOption(theme);
     await expect(html).toHaveAttribute("data-theme", theme);
     await page.reload();
-    await expect(picker).toHaveValue(theme);
     await expect(html).toHaveAttribute("data-theme", theme);
+    await page.getByRole("button", { name: /fixture-client/ }).click();
+    await expect(page.getByLabel("Color theme")).toHaveValue(theme);
   }
 });
 
@@ -157,7 +160,9 @@ for (const { url, name, trigger, confirm, path, query, success } of deletions) {
     await page.goto(url);
     let opener;
     if (url === "/sites/domains") {
-      await page.getByRole("tab", { name: "Settings" }).click();
+      await page.goto("/sites/domains?site=1");
+      await page.getByRole("tab", { name: "Advanced" }).click();
+      await page.getByRole("tab", { name: "Website type" }).click();
       opener = page.getByRole("button", { name: trigger, exact: true });
     } else {
       opener = page.getByRole("row").filter({ hasText: name }).getByRole("button", { name: trigger, exact: true });
@@ -244,7 +249,8 @@ test("customer creates an API key, saves it once, and revokes it", async ({ page
 
 test("manage site environment and read logs", async ({ page, apiMock }) => {
   const mock = await apiMock("client");
-  await page.goto("/sites/domains");
+  await page.goto("/sites/domains?site=1");
+  await page.getByRole("tab", { name: "Advanced" }).click();
   await page.getByRole("tab", { name: "Environment" }).click();
   await expect(page.getByText("54321abcde12")).toBeVisible();
   await page.getByRole("button", { name: "Add variable" }).click();
@@ -276,7 +282,8 @@ test("manage site environment and read logs", async ({ page, apiMock }) => {
 
 test("configure PHP and download filtered logs", async ({ page, apiMock }) => {
   const mock = await apiMock("client");
-  await page.goto("/sites/domains");
+  await page.goto("/sites/domains?site=1");
+  await page.getByRole("tab", { name: "Advanced" }).click();
   await page.getByRole("tab", { name: "PHP", exact: true }).click();
   await page.getByLabel("PHP version").selectOption("8.3");
   await page.getByLabel("PHP memory limit (MiB)").fill("40");
