@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { IntegrationCards } from "../../../components/integrations";
+import { integrations, selectedValues } from "../../../lib/setup.mjs";
 import { AppShell } from "../../../components/layout/app-shell";
 import { Button } from "../../../components/ui/button";
 import { Alert } from "../../../components/ui/feedback";
@@ -17,17 +19,25 @@ export default function AdminSettingsPage() {
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState({ enabled: {}, values: {} });
   const plans = useApi("/api/admin/plans");
 
   useEffect(() => {
-    api("/api/admin/settings").then(setSettings).catch((failure) => setError(failure.message));
+    api("/api/admin/settings").then((data) => {
+      setSettings(data);
+      const values = {};
+      for (const { fields } of integrations) {
+        for (const [key, , type] of fields) if (type !== "password") values[key] = data[key.toLowerCase()] || "";
+      }
+      setDraft({ enabled: {}, values });
+    }).catch((failure) => setError(failure.message));
   }, []);
 
-  async function save(event) {
+  async function save(event, changes) {
     event.preventDefault();
     setBusy(true); setError(""); setSaved(false);
     try {
-      const next = await api("/api/admin/settings", { method: "PATCH", body: {
+      const next = await api("/api/admin/settings", { method: "PATCH", body: changes ?? {
         HOSTKIT_SIGNUP_ENABLED: settings.hostkit_signup_enabled,
         HOSTKIT_SIGNUP_PLANS: settings.hostkit_signup_plans,
         HOSTKIT_SIGNUP_DEFAULT_PLAN: settings.hostkit_signup_default_plan,
@@ -37,14 +47,17 @@ export default function AdminSettingsPage() {
         HOSTKIT_PUBLIC_URL: settings.hostkit_public_url,
       } });
       setSettings(next);
+      if (changes && !("require_admin_mfa" in changes)) {
+        setDraft({ enabled: {}, values: Object.fromEntries(Object.entries(draft.values).filter(([key]) => !next[key.toLowerCase() + "_configured"])) });
+      }
       setSaved(true);
     } catch (failure) { setError(failure.message); }
     finally { setBusy(false); }
   }
 
   const selectedPlans = String(settings?.hostkit_signup_plans || "").split(",").map((value) => value.trim()).filter(Boolean);
-  return <AppShell title="Platform settings" subtitle="Customer signup and panel defaults. Environment variables still take precedence.">
-    <Tabs label="Platform settings" tabs={[
+  return <AppShell title="Platform settings" subtitle="Manage signup, security and integrations.">
+    <Tabs onSelect={() => { setError(""); setSaved(false); }} label="Platform settings" tabs={[
       { label: "Settings", content: <>
     {error && <Alert tone="danger">{error}</Alert>}
     {saved && <Alert tone="success">Settings saved.</Alert>}
@@ -80,6 +93,24 @@ export default function AdminSettingsPage() {
       <Button type="submit" loading={busy}>Save settings</Button>
     </form>}
       </> },
+      { label: "Security", content: settings && <form className="auth-stack" onSubmit={(event) => save(event, { require_admin_mfa: Boolean(settings.require_admin_mfa) })}>
+        {error && <Alert tone="danger">{error}</Alert>}
+        {saved && <Alert tone="success">Security settings saved.</Alert>}
+        <label className="check-field"><Switch checked={Boolean(settings.require_admin_mfa)}
+          onChange={(value) => { setSaved(false); setSettings({ ...settings, require_admin_mfa: value }); }} />
+          Require 2FA for administrators
+        </label>
+        <p className="ui-hint">Applies immediately to administrators and resellers. Password-only sessions must sign in again and enroll a passkey, security key or authenticator app. This overrides the server default.</p>
+        <div><Button type="submit" loading={busy}>Save security settings</Button></div>
+      </form> },
+      { label: "Integrations", content: settings && <form className="auth-stack" onSubmit={(event) => save(event, selectedValues(draft.enabled, draft.values))}>
+        <p>Select the integrations to configure. Unselected services keep their current settings. Environment variables take precedence.</p>
+        {error && <Alert tone="danger">{error}</Alert>}
+        {saved && <Alert tone="success">Integrations saved.</Alert>}
+        <IntegrationCards panelHost={settings.hostkit_panel_host} settings={settings} disabled={busy} draft={draft}
+          onChange={(next) => { setDraft(next); setSaved(false); }} />
+        <div><Button type="submit" loading={busy}>Save integrations</Button></div>
+      </form> },
       { label: "Notifications", content: <NotificationsPanel /> },
     ]} />
   </AppShell>;
