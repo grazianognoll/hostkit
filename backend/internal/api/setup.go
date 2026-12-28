@@ -104,20 +104,25 @@ func (s *Server) handleSetupAdmin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "hash password failed"})
 		return
 	}
-	user, err := s.store.Setup().CreatePlatformAdmin(r.Context(), repository.User{Role: repository.RoleAdmin, Username: email, PasswordHash: hash, Status: "active"})
+	var user repository.User
+	err = s.store.WithDatabaseTransaction(r.Context(), 0, func(ctx context.Context) error {
+		var err error
+		user, err = s.store.Setup().CreatePlatformAdmin(ctx, repository.User{Role: repository.RoleAdmin, Username: email, PasswordHash: hash, Status: "active"})
+		if err != nil || req.RequireAdminMFA == nil {
+			return err
+		}
+		return s.store.PanelSettings().Put(ctx, repository.PanelSetting{Key: panelsettings.RequireAdminMFA, Value: stringifySetting(*req.RequireAdminMFA)})
+	})
 	if err != nil {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "could not create administrator"})
 		return
 	}
 	if req.RequireAdminMFA != nil {
-		if err := s.saveSettings(r.Context(), map[string]string{panelsettings.RequireAdminMFA: stringifySetting(*req.RequireAdminMFA)}); err != nil {
-			writeJSON(w, 500, map[string]string{"error": "save MFA policy failed"})
-			return
-		}
+		s.cacheAdminPolicy(stringifySetting(*req.RequireAdminMFA))
 	}
 	_ = s.store.Notifications().SetContact(r.Context(), user.ID, email)
 	_ = s.audit(r.Context(), &user, "setup.admin.create", "user:"+user.Username, "success", "{}")
-	writeJSON(w, http.StatusCreated, map[string]any{"username": user.Username, "mfa_optional": !s.requireAdminMFA()})
+	writeJSON(w, http.StatusCreated, map[string]any{"username": user.Username, "mfa_optional": req.RequireAdminMFA == nil || !*req.RequireAdminMFA, "require_admin_mfa": s.requireAdminMFA()})
 }
 
 func (s *Server) handleSetupMFAEnroll(w http.ResponseWriter, r *http.Request) {
@@ -167,8 +172,8 @@ func (s *Server) handleSetupMFAVerify(w http.ResponseWriter, r *http.Request) {
 	if applied, err := s.store.AuthFactors().EnableFirstFactor(r.Context(), factor.UserID, factor.ID); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enable authenticator failed"})
 		return
-	} else if !applied {
-		writeJSON(w, 409, map[string]string{"error": "MFA already enrolled"})
+	} else if !applied && !factor.Enabled {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "MFA already enrolled"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": true})
@@ -332,7 +337,10 @@ func (s *Server) handleSetupValidate(w http.ResponseWriter, r *http.Request) {
 	setting := func(key string) string {
 		if req.Values != nil && !s.envLocked[key] {
 			switch key {
-			case panelsettings.SMTPHost, panelsettings.SMTPUsername, panelsettings.SMTPPassword, panelsettings.SMTPFrom, panelsettings.CloudflareToken, panelsettings.StripeSecret, panelsettings.StripeWebhook, panelsettings.BackupS3Endpoint, panelsettings.BackupS3Bucket, panelsettings.BackupS3AccessKey, panelsettings.BackupS3SecretKey:
+			case panelsettings.SMTPHost, panelsettings.SMTPUsername, panelsettings.SMTPPassword, panelsettings.SMTPFrom,
+				panelsettings.MailHost, panelsettings.WebmailHost, panelsettings.CloudflareToken,
+				panelsettings.StripeSecret, panelsettings.StripeWebhook, panelsettings.BackupS3Endpoint,
+				panelsettings.BackupS3Bucket, panelsettings.BackupS3AccessKey, panelsettings.BackupS3SecretKey:
 				return strings.TrimSpace(req.Values[key])
 			}
 		}
@@ -342,7 +350,7 @@ func (s *Server) handleSetupValidate(w http.ResponseWriter, r *http.Request) {
 	switch req.Kind {
 	case "mail":
 		for _, key := range []string{panelsettings.MailHost, panelsettings.WebmailHost} {
-			if _, err = normalizeHostname(req.Values[key]); err != nil {
+			if _, err = normalizeHostname(setting(key)); err != nil {
 				err = errors.New("enter valid mail and webmail hostnames")
 				break
 			}
@@ -407,28 +415,35 @@ func (s *Server) handleSetupComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prefix := ""
+	loginRequired := false
 	if s.requireAdminMFA() {
 		factors, err := s.store.AuthFactors().ListByUserID(r.Context(), admin.ID)
 		if err != nil {
-			writeJSON(w, 500, map[string]string{"error": "load authentication factors"})
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load authentication factors"})
 			return
 		}
 		totp, passkey := enabledMethods(factors)
-		if totp || passkey {
+		if passkey {
+			// Setup does not perform a WebAuthn assertion. An existing key needs a normal login.
+			loginRequired = true
+		} else if totp {
 			prefix = mfaSessionPrefix
 		} else {
 			prefix = enrollmentSessionPrefix
 		}
 	}
-	health := s.checkReadiness(r.Context())
+	_ = s.checkReadiness(r.Context())
 	if err := s.store.Setup().Complete(r.Context()); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "complete setup failed"})
 		return
 	}
 	s.clearSetupCookie(w)
 	_ = s.audit(r.Context(), &admin, "setup.complete", "setup", "success", "{}")
+	if loginRequired {
+		writeJSON(w, http.StatusOK, map[string]bool{"login_required": true})
+		return
+	}
 	s.createSessionAndRespond(w, r, admin, prefix, `{"setup":true}`)
-	_ = health
 }
 
 func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
@@ -452,7 +467,7 @@ func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if key == panelsettings.RequireAdminMFA {
 			if _, ok := raw.(bool); !ok {
-				writeJSON(w, 400, map[string]string{"error": "require_admin_mfa must be a boolean"})
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "require_admin_mfa must be a boolean"})
 				return
 			}
 		}
@@ -600,12 +615,16 @@ func (s *Server) saveSettings(ctx context.Context, values map[string]string) err
 			return err
 		}
 		if key == panelsettings.RequireAdminMFA {
-			s.runtimeMu.Lock()
-			s.runtimeSettings[key] = value
-			s.runtimeMu.Unlock()
+			s.cacheAdminPolicy(value)
 		}
 	}
 	return nil
+}
+
+func (s *Server) cacheAdminPolicy(value string) {
+	s.runtimeMu.Lock()
+	defer s.runtimeMu.Unlock()
+	s.runtimeSettings[panelsettings.RequireAdminMFA] = value
 }
 
 // Unlike integration settings, an explicit platform policy overrides the environment default.

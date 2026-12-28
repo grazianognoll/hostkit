@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/fxamacker/cbor/v2"
@@ -95,6 +96,13 @@ func TestSetupPasskeyAndRuntimePolicy(t *testing.T) {
 	finish := map[string]any{"credential": credential, "mfa_ticket": login["mfa_ticket"]}
 	csrf = send("POST", "auth/login/passkey/finish", finish, 200)["csrf_token"].(string)
 	send("POST", "auth/login/passkey/finish", finish, 401)
+	factor := send("POST", "auth/mfa/totp/enroll", nil, 200)
+	send("POST", "auth/mfa/totp/verify", map[string]any{"factor_id": factor["factor_id"], "code": testTOTP(t, factor["secret"].(string))}, 200)
+	both := send("POST", "auth/login", map[string]string{"username": "owner@example.com", "password": "CorrectHorse1"}, 200)
+	methods := both["methods"].([]any)
+	if !slices.Contains(methods, any("totp")) || !slices.Contains(methods, any("passkey")) {
+		t.Fatalf("missing MFA method: %v", methods)
+	}
 	for _, required := range []bool{false, true} {
 		send("PATCH", "admin/settings", map[string]bool{"require_admin_mfa": required}, 200)
 		if err := s.ApplyRuntimeSettings(t.Context()); err != nil {
@@ -103,5 +111,40 @@ func TestSetupPasskeyAndRuntimePolicy(t *testing.T) {
 		if send("GET", "admin/settings", nil, 200)["require_admin_mfa"] != required {
 			t.Fatal("policy did not persist")
 		}
+	}
+}
+
+func TestRuntimePolicyAppliesToExistingPasswordSession(t *testing.T) {
+	s, ts := setupServer(t, "runtime-policy")
+	// Model an installation whose default requires enrollment until setup opts out.
+	s.cfg.DisableAdminMFA = false
+	if !s.requireAdminMFA() {
+		t.Fatal("missing environment fallback")
+	}
+	client := newTestClient(t)
+	postJSON(t, client, ts.URL+"/api/setup/unlock", map[string]string{"token": "runtime-policy"})
+	postJSON(t, client, ts.URL+"/api/setup/admin", map[string]any{"email": "owner@example.com", "password": "CorrectHorse1", "require_admin_mfa": false})
+	var result map[string]any
+	decodeBody(t, postJSON(t, client, ts.URL+"/api/setup/complete", map[string]any{}), &result)
+	if s.requireAdminMFA() || result["csrf_token"] == nil {
+		t.Fatal("explicit off did not override default")
+	}
+	req, err := http.NewRequestWithContext(t.Context(), "PATCH", ts.URL+"/api/admin/settings", bytes.NewBufferString(`{"require_admin_mfa":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(csrfHeaderName, result["csrf_token"].(string))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 || get(t, client, ts.URL+"/api/admin/settings").StatusCode != 401 {
+		t.Fatal("password-only session survived mandatory MFA")
+	}
+	login := postJSON(t, client, ts.URL+"/api/auth/login", map[string]string{"username": "owner@example.com", "password": "CorrectHorse1"})
+	if login.StatusCode != 403 {
+		t.Fatalf("expected enrollment gate, got %d", login.StatusCode)
 	}
 }

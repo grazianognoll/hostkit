@@ -184,7 +184,7 @@ func (s *Server) handleOIDCMFA(w http.ResponseWriter, r *http.Request) {
 	totpEnabled, passkeyEnabled := enabledMethods(factors)
 	if req.Passkey {
 		if !passkeyEnabled {
-			writeJSON(w, 400, map[string]string{"error": "No passkey registered"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "No passkey registered"})
 			return
 		}
 		s.sendPasskeyChallenge(w, user, extractEnabledWebAuthnCredentials(factors), s.clientIP(r), repository.TokenDigest(cookie.Value), totpEnabled)
@@ -278,10 +278,10 @@ func (s *Server) oidcSessionPrefix(r *http.Request, user repository.User) (strin
 	if !totpEnabled && !passkeyEnabled && (user.Role == repository.RoleAdmin || user.Role == repository.RoleReseller) && s.requireAdminMFA() {
 		return enrollmentSessionPrefix, "/mfa/totp", nil
 	}
-	if totpEnabled || passkeyEnabled || ((user.Role == repository.RoleAdmin || user.Role == repository.RoleReseller) && s.requireAdminMFA()) {
+	if totpEnabled || passkeyEnabled {
 		return mfaSessionPrefix, "", nil
 	}
-	return "", "", err
+	return "", "", nil
 }
 
 func (s *Server) issueBrowserSession(w http.ResponseWriter, r *http.Request, user repository.User, tokenPrefix, auditMetadata string) (string, error) {
