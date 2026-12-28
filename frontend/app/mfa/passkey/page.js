@@ -11,7 +11,7 @@ import { RecoveryCodes } from "../../../components/ui/recovery-codes";
 import { useApi } from "../../../hooks/use-api";
 import { api } from "../../../lib/api";
 import { formatDate } from "../../../lib/format.mjs";
-import { publicKeyForCreate, serializeRegistrationCredential } from "../../../lib/webauthn";
+import { registerPasskey } from "../../../lib/passkey";
 
 export default function PasskeyMfaPage() {
   const passkeys = useApi("/api/auth/mfa/passkeys", { redirectOnUnauthorized: false });
@@ -26,12 +26,7 @@ export default function PasskeyMfaPage() {
     setBusy("register");
     setError("");
     try {
-      if (!window.PublicKeyCredential) throw new Error("This browser does not support passkeys.");
-      const data = await api("/api/auth/mfa/passkey/register/begin", { method: "POST", redirectOnUnauthorized: false });
-      const credential = await navigator.credentials.create({ publicKey: publicKeyForCreate(data.public_key) });
-      await api("/api/auth/mfa/passkey/register/finish", { method: "POST", redirectOnUnauthorized: false, body: {
-        credential: serializeRegistrationCredential(credential),
-      } });
+      await registerPasskey();
       setRegistered(true);
       toast("Passkey registered.");
       void passkeys.refresh();
@@ -53,7 +48,7 @@ export default function PasskeyMfaPage() {
 
   const unavailable = passkeys.error || profile.error;
   const canManage = passkeys.data && profile.data && !profile.data.impersonating;
-  return <AuthLayout title="Passkeys" subtitle="Use your device or security key to verify your identity at sign-in.">
+  return <AuthLayout title="Passkeys" subtitle="Use Touch ID, Face ID or a security key such as YubiKey to verify your identity at sign-in.">
     {error && <Alert tone="danger">{error}</Alert>}
     {unavailable && <Alert tone="danger">{unavailable.message}
       {unavailable.status === 401 && <> <Link href="/login?next=%2Fmfa%2Fpasskey">Sign in</Link></>}

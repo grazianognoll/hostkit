@@ -192,7 +192,7 @@ func (r *authFactorRepo) ListByUserID(ctx context.Context, userID int64) ([]repo
 	}
 	return out, rows.Err()
 }
-func (r *authFactorRepo) EnableFirstTOTP(ctx context.Context, userID, factorID int64) (bool, error) {
+func (r *authFactorRepo) EnableFirstFactor(ctx context.Context, userID, factorID int64) (bool, error) {
 	conn := repository.DatabaseConn(ctx, r.db)
 	// A credential transaction already holds the user row. Standalone
 	// callers still need to serialize first-factor enrollment.
@@ -205,14 +205,14 @@ func (r *authFactorRepo) EnableFirstTOTP(ctx context.Context, userID, factorID i
 				return err
 			}
 			var err error
-			enabled, err = r.EnableFirstTOTP(ctx, userID, factorID)
+			enabled, err = r.EnableFirstFactor(ctx, userID, factorID)
 			return err
 		})
 		return enabled, err
 	}
 
 	result, err := conn.ExecContext(ctx, `UPDATE auth_factors SET enabled = TRUE, updated_at = NOW()
- WHERE id = $1 AND user_id = $2 AND type = 'totp'
+ WHERE id = $1 AND user_id = $2 AND type IN ('totp', 'webauthn')
  AND NOT EXISTS (SELECT 1 FROM auth_factors WHERE user_id = $2 AND enabled AND type IN ('totp', 'webauthn'))`,
 		factorID, userID)
 	if err != nil {

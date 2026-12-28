@@ -74,7 +74,7 @@ func (s *Server) handleSetupUnlock(w http.ResponseWriter, r *http.Request) {
 	}
 	s.setSetupCookie(w, req.Token)
 	_ = s.audit(r.Context(), nil, "setup.unlock", "setup", "success", "{}")
-	writeJSON(w, http.StatusOK, map[string]any{"unlocked": true, "step": s.setupStep(r.Context())})
+	writeJSON(w, http.StatusOK, map[string]any{"unlocked": true, "step": s.setupStep(r.Context()), "require_admin_mfa": s.requireAdminMFA()})
 }
 
 func (s *Server) handleSetupAdmin(w http.ResponseWriter, r *http.Request) {
@@ -82,8 +82,9 @@ func (s *Server) handleSetupAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
+		Email           string `json:"email"`
+		Password        string `json:"password"`
+		RequireAdminMFA *bool  `json:"require_admin_mfa"`
 	}
 	if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -103,14 +104,25 @@ func (s *Server) handleSetupAdmin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "hash password failed"})
 		return
 	}
-	user, err := s.store.Setup().CreatePlatformAdmin(r.Context(), repository.User{Role: repository.RoleAdmin, Username: email, PasswordHash: hash, Status: "active"})
+	var user repository.User
+	err = s.store.WithDatabaseTransaction(r.Context(), 0, func(ctx context.Context) error {
+		var err error
+		user, err = s.store.Setup().CreatePlatformAdmin(ctx, repository.User{Role: repository.RoleAdmin, Username: email, PasswordHash: hash, Status: "active"})
+		if err != nil || req.RequireAdminMFA == nil {
+			return err
+		}
+		return s.store.PanelSettings().Put(ctx, repository.PanelSetting{Key: panelsettings.RequireAdminMFA, Value: stringifySetting(*req.RequireAdminMFA)})
+	})
 	if err != nil {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "could not create administrator"})
 		return
 	}
+	if req.RequireAdminMFA != nil {
+		s.cacheAdminPolicy(stringifySetting(*req.RequireAdminMFA))
+	}
 	_ = s.store.Notifications().SetContact(r.Context(), user.ID, email)
 	_ = s.audit(r.Context(), &user, "setup.admin.create", "user:"+user.Username, "success", "{}")
-	writeJSON(w, http.StatusCreated, map[string]any{"username": user.Username, "mfa_optional": true})
+	writeJSON(w, http.StatusCreated, map[string]any{"username": user.Username, "mfa_optional": req.RequireAdminMFA == nil || !*req.RequireAdminMFA, "require_admin_mfa": s.requireAdminMFA()})
 }
 
 func (s *Server) handleSetupMFAEnroll(w http.ResponseWriter, r *http.Request) {
@@ -157,8 +169,11 @@ func (s *Server) handleSetupMFAVerify(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid authenticator code"})
 		return
 	}
-	if _, err := s.store.AuthFactors().EnableFirstTOTP(r.Context(), factor.UserID, factor.ID); err != nil {
+	if applied, err := s.store.AuthFactors().EnableFirstFactor(r.Context(), factor.UserID, factor.ID); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "enable authenticator failed"})
+		return
+	} else if !applied && !factor.Enabled {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "MFA already enrolled"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": true})
@@ -169,19 +184,23 @@ func (s *Server) handleSetupServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		PanelHost     string `json:"panel_host"`
-		PublicDomain  string `json:"public_domain"`
-		ACMEEmail     string `json:"acme_email"`
-		Timezone      string `json:"timezone"`
-		DefaultPlanID int64  `json:"default_plan_id"`
-		MaxSites      int64  `json:"max_sites"`
-		MaxDiskMB     int64  `json:"max_disk_mb"`
+		RequireAdminMFA *bool  `json:"require_admin_mfa"`
+		PanelHost       string `json:"panel_host"`
+		PublicDomain    string `json:"public_domain"`
+		ACMEEmail       string `json:"acme_email"`
+		Timezone        string `json:"timezone"`
+		DefaultPlanID   int64  `json:"default_plan_id"`
+		MaxSites        int64  `json:"max_sites"`
+		MaxDiskMB       int64  `json:"max_disk_mb"`
 	}
 	if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	values := map[string]string{}
+	if req.RequireAdminMFA != nil {
+		values[panelsettings.RequireAdminMFA] = stringifySetting(*req.RequireAdminMFA)
+	}
 	if host := strings.TrimSpace(req.PanelHost); host != "" {
 		if ip := net.ParseIP(host); ip == nil {
 			normalized, err := normalizeHostname(host)
@@ -305,7 +324,8 @@ func (s *Server) handleSetupValidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Kind string `json:"kind"`
+		Kind   string            `json:"kind"`
+		Values map[string]string `json:"values"`
 	}
 	if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -313,10 +333,30 @@ func (s *Server) handleSetupValidate(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
+	// A test must not persist an integration that may later be switched off.
+	setting := func(key string) string {
+		if req.Values != nil && !s.envLocked[key] {
+			switch key {
+			case panelsettings.SMTPHost, panelsettings.SMTPUsername, panelsettings.SMTPPassword, panelsettings.SMTPFrom,
+				panelsettings.MailHost, panelsettings.WebmailHost, panelsettings.CloudflareToken,
+				panelsettings.StripeSecret, panelsettings.StripeWebhook, panelsettings.BackupS3Endpoint,
+				panelsettings.BackupS3Bucket, panelsettings.BackupS3AccessKey, panelsettings.BackupS3SecretKey:
+				return strings.TrimSpace(req.Values[key])
+			}
+		}
+		return s.setting(key)
+	}
 	var err error
 	switch req.Kind {
+	case "mail":
+		for _, key := range []string{panelsettings.MailHost, panelsettings.WebmailHost} {
+			if _, err = normalizeHostname(setting(key)); err != nil {
+				err = errors.New("enter valid mail and webmail hostnames")
+				break
+			}
+		}
 	case "smtp":
-		port := s.setting(panelsettings.SMTPPort)
+		port := setting(panelsettings.SMTPPort)
 		if port == "" {
 			port = "587"
 		}
@@ -325,29 +365,29 @@ func (s *Server) handleSetupValidate(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		err = notify.ProbeSMTP(ctx, notify.SMTPConfig{
-			Host: s.setting(panelsettings.SMTPHost), Port: port,
-			Username: s.setting(panelsettings.SMTPUsername), Password: s.setting(panelsettings.SMTPPassword),
-			From: s.setting(panelsettings.SMTPFrom), PublicURL: s.setting(panelsettings.PublicURL),
+			Host: setting(panelsettings.SMTPHost), Port: port,
+			Username: setting(panelsettings.SMTPUsername), Password: setting(panelsettings.SMTPPassword),
+			From: setting(panelsettings.SMTPFrom), PublicURL: setting(panelsettings.PublicURL),
 		})
 	case "cloudflare":
-		token := s.cloudflareToken()
+		token := setting(panelsettings.CloudflareToken)
 		if token == "" {
 			err = errors.New("Cloudflare token is missing")
 		} else {
 			err = dnsprovider.NewCloudflare(token).CheckAccess(ctx, os.Getenv("HOSTKIT_DNS_HEALTH_ZONE"))
 		}
 	case "stripe":
-		secret := s.setting(panelsettings.StripeSecret)
-		webhook := s.setting(panelsettings.StripeWebhook)
+		secret := setting(panelsettings.StripeSecret)
+		webhook := setting(panelsettings.StripeWebhook)
 		if secret == "" || webhook == "" {
 			err = errors.New("Stripe secret and webhook secrets are required")
 		} else {
-			_, err = billing.NewStripe(billing.StripeConfig{SecretKey: secret, WebhookSecret: webhook, SuccessURL: firstNonEmpty(s.setting(panelsettings.StripeSuccessURL), "https://localhost/billing"), CancelURL: firstNonEmpty(s.setting(panelsettings.StripeCancelURL), "https://localhost/billing")})
+			_, err = billing.NewStripe(billing.StripeConfig{SecretKey: secret, WebhookSecret: webhook, SuccessURL: firstNonEmpty(setting(panelsettings.StripeSuccessURL), "https://localhost/billing"), CancelURL: firstNonEmpty(setting(panelsettings.StripeCancelURL), "https://localhost/billing")})
 		}
 	case "s3":
-		if s.setting(panelsettings.BackupS3Endpoint) == "" || s.setting(panelsettings.BackupS3Bucket) == "" || s.setting(panelsettings.BackupS3AccessKey) == "" || s.setting(panelsettings.BackupS3SecretKey) == "" {
+		if setting(panelsettings.BackupS3Endpoint) == "" || setting(panelsettings.BackupS3Bucket) == "" || setting(panelsettings.BackupS3AccessKey) == "" || setting(panelsettings.BackupS3SecretKey) == "" {
 			err = errors.New("S3 endpoint, bucket, access key and secret are required")
-		} else if !strings.HasPrefix(s.setting(panelsettings.BackupS3Endpoint), "https://") {
+		} else if !strings.HasPrefix(setting(panelsettings.BackupS3Endpoint), "https://") {
 			err = errors.New("S3 endpoint must use HTTPS")
 		}
 	default:
@@ -374,30 +414,36 @@ func (s *Server) handleSetupComplete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	health := s.checkReadiness(r.Context())
+	prefix := ""
+	loginRequired := false
+	if s.requireAdminMFA() {
+		factors, err := s.store.AuthFactors().ListByUserID(r.Context(), admin.ID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "load authentication factors"})
+			return
+		}
+		totp, passkey := enabledMethods(factors)
+		if passkey {
+			// Setup does not perform a WebAuthn assertion. An existing key needs a normal login.
+			loginRequired = true
+		} else if totp {
+			prefix = mfaSessionPrefix
+		} else {
+			prefix = enrollmentSessionPrefix
+		}
+	}
+	_ = s.checkReadiness(r.Context())
 	if err := s.store.Setup().Complete(r.Context()); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "complete setup failed"})
 		return
 	}
 	s.clearSetupCookie(w)
 	_ = s.audit(r.Context(), &admin, "setup.complete", "setup", "success", "{}")
-	prefix := ""
-	if !s.cfg.DisableAdminMFA {
-		factors, _ := s.store.AuthFactors().ListByUserID(r.Context(), admin.ID)
-		enabled := false
-		for _, factor := range factors {
-			if factor.Enabled && factor.Type == "totp" {
-				enabled = true
-			}
-		}
-		if enabled {
-			prefix = mfaSessionPrefix
-		} else {
-			prefix = enrollmentSessionPrefix
-		}
+	if loginRequired {
+		writeJSON(w, http.StatusOK, map[string]bool{"login_required": true})
+		return
 	}
 	s.createSessionAndRespond(w, r, admin, prefix, `{"setup":true}`)
-	_ = health
 }
 
 func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
@@ -419,6 +465,12 @@ func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 		if !panelsettings.Known(key) {
 			continue
 		}
+		if key == panelsettings.RequireAdminMFA {
+			if _, ok := raw.(bool); !ok {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "require_admin_mfa must be a boolean"})
+				return
+			}
+		}
 		values[key] = stringifySetting(raw)
 	}
 	if err := s.saveSettings(r.Context(), values); err != nil {
@@ -439,7 +491,7 @@ func (s *Server) BootstrapSetup(ctx context.Context) error {
 		return nil
 	}
 	for _, key := range panelsettings.Keys() {
-		if os.Getenv(key) != "" {
+		if key != panelsettings.RequireAdminMFA && os.Getenv(key) != "" {
 			s.envLocked[key] = true
 		}
 	}
@@ -562,8 +614,27 @@ func (s *Server) saveSettings(ctx context.Context, values map[string]string) err
 		if err := s.store.PanelSettings().Put(ctx, repository.PanelSetting{Key: key, Value: stored, Secret: secret}); err != nil {
 			return err
 		}
+		if key == panelsettings.RequireAdminMFA {
+			s.cacheAdminPolicy(value)
+		}
 	}
 	return nil
+}
+
+func (s *Server) cacheAdminPolicy(value string) {
+	s.runtimeMu.Lock()
+	defer s.runtimeMu.Unlock()
+	s.runtimeSettings[panelsettings.RequireAdminMFA] = value
+}
+
+// Unlike integration settings, an explicit platform policy overrides the environment default.
+func (s *Server) requireAdminMFA() bool {
+	s.runtimeMu.RLock()
+	defer s.runtimeMu.RUnlock()
+	if value, ok := s.runtimeSettings[panelsettings.RequireAdminMFA]; ok {
+		return value != "0"
+	}
+	return !s.cfg.DisableAdminMFA
 }
 
 func (s *Server) publicSettings(ctx context.Context) map[string]any {
@@ -580,6 +651,7 @@ func (s *Server) publicSettings(ctx context.Context) map[string]any {
 		}
 		out[strings.ToLower(key)] = value
 	}
+	out["require_admin_mfa"] = s.requireAdminMFA()
 	plans, _ := s.store.Plans().List(ctx)
 	out["plans"] = plans
 	return out
@@ -645,7 +717,12 @@ func (s *Server) validSetupToken(ctx context.Context, token string) bool {
 }
 
 func (s *Server) allowSetupRequest(w http.ResponseWriter, r *http.Request) bool {
-	if s.setupLimiter != nil && !s.setupLimiter.Allow("setup:"+s.clientIP(r), time.Now()) {
+	bucket := "setup:"
+	// Allow testing all five draft integrations without spending the wizard's save budget.
+	if r.URL.Path == "/api/setup/validate" {
+		bucket = "setup-validate:"
+	}
+	if s.setupLimiter != nil && !s.setupLimiter.Allow(bucket+s.clientIP(r), time.Now()) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many setup attempts"})
 		return false
 	}

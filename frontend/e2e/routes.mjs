@@ -18,7 +18,7 @@ export const routes = [
   ["/settings/security", "Security", "client"],
   ["/sites/domains", "Websites", "client"],
   ["/mfa/passkey", "Passkeys", "client"],
-  ["/mfa/totp", "Set up an authenticator", "client"],
+  ["/mfa/totp", "Set up two-factor authentication", "client"],
   ["/admin/api-keys", "Admin API keys", "admin"],
   ["/admin/agents", "Servers", "admin"],
   ["/admin/migrations", "Move to another server", "admin"],

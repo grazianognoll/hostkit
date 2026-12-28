@@ -3,6 +3,7 @@ package panelsettings
 import "strings"
 
 const (
+	RequireAdminMFA      = "REQUIRE_ADMIN_MFA"
 	PanelHost            = "HOSTKIT_PANEL_HOST"
 	PublicDomain         = "HOSTKIT_PUBLIC_DOMAIN"
 	PublicURL            = "HOSTKIT_PUBLIC_URL"
@@ -50,7 +51,7 @@ var secretKeys = map[string]bool{
 }
 
 var knownKeys = []string{
-	PanelHost, PublicDomain, PublicURL, ACMEEmail, Timezone,
+	RequireAdminMFA, PanelHost, PublicDomain, PublicURL, ACMEEmail, Timezone,
 	SMTPHost, SMTPPort, SMTPUsername, SMTPPassword, SMTPFrom,
 	MailHost, WebmailHost, MailBackend, CloudflareToken,
 	BillingProvider, StripeSecret, StripeWebhook, StripeConnectWebhook, StripePublishable, StripeSuccessURL, StripeCancelURL,

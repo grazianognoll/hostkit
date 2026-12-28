@@ -104,3 +104,12 @@
 .disk-progress::-webkit-progress-bar { background: var(--surface-2); }
 .disk-progress::-webkit-progress-value { background: var(--primary); }
 .disk-progress::-moz-progress-bar { background: var(--primary); }
+
+.setup-progress { display: flex; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.setup-progress li { flex: 1; border-top: 3px solid var(--border); padding-top: var(--space-2); font-size: var(--text-sm); }
+.setup-progress [aria-current] { border-color: var(--primary); color: var(--primary); font-weight: 650; }
+.integration-card { min-width: 0; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); }
+.integration-card .ui-hint { display: block; margin-top: var(--space-1); overflow-wrap: anywhere; }
+.integration-card .auth-stack { margin-top: var(--space-4); }
+.integration-card .ui-switch, .check-field .ui-switch { flex-shrink: 0; }
+.setup-secret { overflow-wrap: anywhere; }

@@ -103,7 +103,11 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	prefix, dest := s.oidcSessionPrefix(r, user)
+	prefix, dest, err := s.oidcSessionPrefix(r, user)
+	if err != nil {
+		fail("session")
+		return
+	}
 	if prefix == mfaSessionPrefix && !oidc.TrustedMFA(s.cfg.OIDC.Config(), identity.Claims) {
 		prefix = pendingMFASessionPrefix
 		dest = "/login?sso_mfa=1"
@@ -165,6 +169,7 @@ func (s *Server) handleOIDCMFA(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		TOTPCode     string `json:"totp_code"`
+		Passkey      bool   `json:"passkey"`
 		RecoveryCode string `json:"recovery_code"`
 	}
 	if err := decodeJSON(r, s.cfg.MaxBodyBytes, &req); err != nil {
@@ -177,6 +182,14 @@ func (s *Server) handleOIDCMFA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	totpEnabled, passkeyEnabled := enabledMethods(factors)
+	if req.Passkey {
+		if !passkeyEnabled {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "No passkey registered"})
+			return
+		}
+		s.sendPasskeyChallenge(w, user, extractEnabledWebAuthnCredentials(factors), s.clientIP(r), repository.TokenDigest(cookie.Value), totpEnabled)
+		return
+	}
 	ok := false
 	if req.TOTPCode != "" && totpEnabled && hasValidTOTP(factors, req.TOTPCode) {
 		ok = true
@@ -256,19 +269,19 @@ func (s *Server) resolveOIDCUser(r *http.Request, identity oidc.Identity) (repos
 	return user, s.store.OIDC().SaveIdentity(ctx, repository.OIDCIdentity{Issuer: issuer, Subject: identity.Subject, UserID: user.ID, Email: identity.Email})
 }
 
-func (s *Server) oidcSessionPrefix(r *http.Request, user repository.User) (string, string) {
+func (s *Server) oidcSessionPrefix(r *http.Request, user repository.User) (string, string, error) {
 	factors, err := s.store.AuthFactors().ListByUserID(r.Context(), user.ID)
 	if err != nil {
-		return "", ""
+		return "", "", err
 	}
 	totpEnabled, passkeyEnabled := enabledMethods(factors)
-	if !totpEnabled && !passkeyEnabled && user.Role == repository.RoleAdmin && !s.cfg.DisableAdminMFA {
-		return enrollmentSessionPrefix, "/mfa/totp"
+	if !totpEnabled && !passkeyEnabled && (user.Role == repository.RoleAdmin || user.Role == repository.RoleReseller) && s.requireAdminMFA() {
+		return enrollmentSessionPrefix, "/mfa/totp", nil
 	}
-	if totpEnabled || passkeyEnabled || (user.Role == repository.RoleAdmin && !s.cfg.DisableAdminMFA) {
-		return mfaSessionPrefix, ""
+	if totpEnabled || passkeyEnabled {
+		return mfaSessionPrefix, "", nil
 	}
-	return "", ""
+	return "", "", nil
 }
 
 func (s *Server) issueBrowserSession(w http.ResponseWriter, r *http.Request, user repository.User, tokenPrefix, auditMetadata string) (string, error) {

@@ -20,7 +20,7 @@ export const credentials = {
   reseller: { username: accounts.reseller.profile.username, password, totp_code: "123456" },
 };
 
-export async function mockApi(page, role, { stripeBilling = true, webmail = true } = {}) {
+export async function mockApi(page, role, { stripeBilling = true, webmail = true, host = "127.0.0.1" } = {}) {
   const unmocked = [];
   const calls = [];
   const violations = [];
@@ -47,7 +47,7 @@ export async function mockApi(page, role, { stripeBilling = true, webmail = true
   let stagingPasswordClaimed = false;
   const files = new Map([["index.html", "aGVsbG8K"]]);
   const keys = structuredClone(keyFixture.items);
-  const origin = `http://127.0.0.1:${Number(process.env.HOSTKIT_E2E_PORT ?? 3111)}`;
+  const origin = `http://${host}:${Number(process.env.HOSTKIT_E2E_PORT ?? 3111)}`;
   const cookie = { name: "hostkit_csrf", value: csrf, url: origin };
   if (role) await page.context().addCookies([cookie]);
 

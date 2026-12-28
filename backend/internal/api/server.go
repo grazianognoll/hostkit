@@ -118,6 +118,7 @@ type Server struct {
 }
 
 type pendingPasskeyLogin struct {
+	OIDCSession     string
 	AccountKey      string
 	PasswordVersion string
 	IP              string
@@ -207,9 +208,12 @@ func NewServer(store repository.Store, cfg Config) *Server {
 	}
 
 	wa, err := webauthnlib.New(&webauthnlib.Config{
-		RPDisplayName: cfg.WebAuthnDisplayName,
-		RPID:          cfg.WebAuthnRPID,
-		RPOrigins:     []string{cfg.WebAuthnOrigin},
+		// Password or OIDC is the first factor. Prefer local verification while
+		// allowing presence-only hardware keys as the possession factor.
+		AuthenticatorSelection: protocol.AuthenticatorSelection{UserVerification: protocol.VerificationPreferred},
+		RPDisplayName:          cfg.WebAuthnDisplayName,
+		RPID:                   cfg.WebAuthnRPID,
+		RPOrigins:              []string{cfg.WebAuthnOrigin},
 	})
 	if err != nil {
 		panic(fmt.Errorf("webauthn config: %w", err))
@@ -287,8 +291,8 @@ func (s *Server) routes() *routeMux {
 	register("/api/me/email-forwarding-rules", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeEmailForwardingRules), repository.RoleClient))), keyMethods(GET, apikeys.Read, POST, apikeys.MailWrite, PATCH, apikeys.MailWrite, DELETE, apikeys.MailWrite))
 	register("/api/me/audit-logs", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeAuditLogs), repository.RoleClient)), keyMethods(GET, apikeys.Read))
 	register("/api/me/profile", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleMeProfile), repository.RoleAdmin, repository.RoleClient, repository.RoleReseller)), sessionOnly)
-	register("/api/auth/mfa/passkeys", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyList))), sessionOnly)
-	register("/api/auth/mfa/passkeys/", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyDelete))), sessionOnly)
+	register("/api/auth/mfa/passkeys", s.withBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyList))), http.MethodGet), sessionOnly)
+	register("/api/auth/mfa/passkeys/", s.withBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyDelete))), http.MethodDelete), sessionOnly)
 	register("/api/me/sites/deploy", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleMeDeploySites), repository.RoleClient))), keyMethods(POST, apikeys.Deploy))
 	register("/api/admin/domains/verification", s.withAuth(s.withCSRF(s.requireRoles(http.HandlerFunc(s.handleAdminDomainVerification), repository.RoleAdmin))), sessionOnly)
 	register("/api/admin/ping", s.withAuth(s.requireRoles(http.HandlerFunc(s.handleAdminPing), repository.RoleAdmin)), sessionOnly)
@@ -414,8 +418,8 @@ func (s *Server) routes() *routeMux {
 	register("/api/tenants/", s.withAuth(http.HandlerFunc(s.handleTenantProfile)), sessionOnly)
 	register("/api/auth/mfa/totp/enroll", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleTOTPEnroll)))), sessionOnly)
 	register("/api/auth/mfa/totp/verify", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handleTOTPVerify)))), sessionOnly)
-	register("/api/auth/mfa/passkey/register/begin", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyRegisterBegin))), sessionOnly)
-	register("/api/auth/mfa/passkey/register/finish", s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyRegisterFinish))), sessionOnly)
+	register("/api/auth/mfa/passkey/register/begin", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyRegisterBegin)))), sessionOnly)
+	register("/api/auth/mfa/passkey/register/finish", s.withAuthBrowserOrigin(s.withAuth(s.withCSRF(http.HandlerFunc(s.handlePasskeyRegisterFinish)))), sessionOnly)
 	keyManagement := func(handler http.HandlerFunc) http.Handler {
 		return s.withBrowserOrigin(s.withAuth(s.withCSRF(s.requireRoles(handler, repository.RoleAdmin, repository.RoleClient))), GET, POST, DELETE)
 	}
@@ -533,7 +537,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		passkeyEnabled = false
 	}
 	if !totpEnabled && !passkeyEnabled {
-		if (user.Role == repository.RoleAdmin || user.Role == repository.RoleReseller) && !s.cfg.DisableAdminMFA {
+		if (user.Role == repository.RoleAdmin || user.Role == repository.RoleReseller) && s.requireAdminMFA() {
 			s.createSessionAndRespond(w, r, user, enrollmentSessionPrefix, `{"mfa_enrollment_required":true}`)
 		} else {
 			s.createSessionAndRespond(w, r, user, "", `{"mfa":false}`)
@@ -580,17 +584,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if passkeyEnabled {
-		mfaTicket, options, err := s.beginPasskeyLogin(user, passkeyCredentials, ip)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "init passkey challenge"})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"mfa_required":    true,
-			"methods":         []string{"passkey"},
-			"mfa_ticket":      mfaTicket,
-			"passkey_options": options,
-		})
+		s.sendPasskeyChallenge(w, user, passkeyCredentials, ip, "", totpEnabled)
 		return
 	}
 
@@ -624,6 +618,20 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 		s.ipLimiter.RecordFailure(ip, time.Now())
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired mfa ticket"})
 		return
+	}
+	var oidcToken string
+	if pending.OIDCSession != "" {
+		cookie, err := r.Cookie(sessionCookieName)
+		if err != nil || repository.TokenDigest(cookie.Value) != pending.OIDCSession {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "MFA challenge required"})
+			return
+		}
+		session, err := s.store.Sessions().ByTokenID(r.Context(), cookie.Value)
+		if err != nil || session.UserID != pending.UserID || !session.ExpiresAt.After(time.Now()) || session.CSRFToken != r.Header.Get(csrfHeaderName) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "MFA challenge expired"})
+			return
+		}
+		oidcToken = cookie.Value
 	}
 	key := pending.AccountKey
 	if s.rejectLockedLogin(w, key, ip) {
@@ -661,6 +669,12 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	if oidcToken != "" {
+		if err := s.store.Sessions().DeleteByTokenID(r.Context(), oidcToken); err != nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "MFA challenge expired"})
+			return
+		}
+	}
 	s.createSessionAndRespond(w, r, user, mfaSessionPrefix, `{"mfa":"passkey"}`)
 	s.limiter.RecordSuccess(key)
 }
@@ -1003,7 +1017,7 @@ func (s *Server) handleMeSites(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if isV1DryRun(r.Context()) {
-			writeJSON(w, 200, item)
+			writeJSON(w, http.StatusOK, item)
 			return
 		}
 		_ = s.audit(r.Context(), &p.User, "me.sites.create", fmt.Sprintf("site:%d", item.ID), "success", "{}")
@@ -1120,7 +1134,7 @@ func (s *Server) handleMeSiteDomains(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if isV1DryRun(r.Context()) {
-			writeJSON(w, 200, map[string]any{"item": item})
+			writeJSON(w, http.StatusOK, map[string]any{"item": item})
 			return
 		}
 		_ = s.audit(r.Context(), &p.User, "me.domains.create", fmt.Sprintf("domain:%d", item.ID), "success", "{}")
@@ -3099,7 +3113,7 @@ func (s *Server) handleTOTPVerify(w http.ResponseWriter, r *http.Request) {
 	err = s.withCredentialSession(r, p, func(ctx context.Context) error {
 		if enrollment {
 			var err error
-			applied, err = s.store.AuthFactors().EnableFirstTOTP(ctx, p.User.ID, factor.ID)
+			applied, err = s.store.AuthFactors().EnableFirstFactor(ctx, p.User.ID, factor.ID)
 			return err
 		}
 		applied = true
@@ -3188,7 +3202,7 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 	}
 
 	pending, ok := s.takeRegistrationChallenge(repository.TokenDigest(p.Session.TokenID))
-	if !ok || !pending.ExpiresAt.After(time.Now()) || pending.PasswordVersion != repository.TokenDigest(p.User.PasswordHash) {
+	if !ok || !pending.ExpiresAt.After(time.Now()) || pending.UserID != p.User.ID || pending.PasswordVersion != repository.TokenDigest(p.User.PasswordHash) {
 		s.recordLoginFailure(key, ip)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "registration challenge not found"})
 		return
@@ -3215,14 +3229,31 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "serialize credential"})
 		return
 	}
-	if err := s.withCredentialSession(r, p, func(ctx context.Context) error {
-		_, err := s.store.AuthFactors().Create(ctx, repository.AuthFactor{
-			UserID: p.User.ID, Type: "webauthn", PublicKey: ptr(string(serialized)), Enabled: true,
+	enrollment := strings.HasPrefix(p.Session.TokenID, enrollmentSessionPrefix)
+	conflict := errors.New("MFA already enrolled, sign in again")
+	err = s.withCredentialSession(r, p, func(ctx context.Context) error {
+		factor, err := s.store.AuthFactors().Create(ctx, repository.AuthFactor{
+			UserID: p.User.ID, Type: "webauthn", PublicKey: ptr(string(serialized)), Enabled: !enrollment,
 		})
+		if err != nil || !enrollment {
+			return err
+		}
+		applied, err := s.store.AuthFactors().EnableFirstFactor(ctx, p.User.ID, factor.ID)
+		if err == nil && !applied {
+			return conflict
+		}
 		return err
-	}); err != nil {
+	})
+	if errors.Is(err, conflict) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": conflict.Error()})
+		return
+	}
+	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "persist credential"})
 		return
+	}
+	if enrollment {
+		s.clearSessionCookie(w)
 	}
 
 	_ = s.audit(r.Context(), &p.User, "auth.mfa.passkey.register.finish", "user:"+p.User.Username, "success", "{}")
@@ -3244,6 +3275,9 @@ func (s *Server) withBrowserOrigin(next http.Handler, methods ...string) http.Ha
 			if r.Method == http.MethodOptions && slices.Contains(methods, r.Header.Get("Access-Control-Request-Method")) {
 				w.Header().Set("Access-Control-Allow-Methods", strings.Join(methods, ", "))
 				headers := "Content-Type, " + csrfHeaderName
+				if strings.HasPrefix(r.URL.Path, "/api/setup/") {
+					headers += ", X-Setup-Token"
+				}
 				if r.Pattern == "/api/admin/tenants/{tenant}/reconcile" ||
 					strings.HasPrefix(r.Pattern, "OPTIONS /api/admin/billing/") ||
 					r.Pattern == "OPTIONS /api/admin/tenants/{tenant}/billing/apply-coupon" {
@@ -3294,7 +3328,7 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 		}
 		if strings.HasPrefix(session.TokenID, enrollmentSessionPrefix) {
 			switch r.URL.Path {
-			case "/api/auth/mfa/totp/enroll", "/api/auth/mfa/totp/verify", "/api/auth/logout":
+			case "/api/auth/mfa/passkey/register/begin", "/api/auth/mfa/passkey/register/finish", "/api/auth/mfa/totp/enroll", "/api/auth/mfa/totp/verify", "/api/auth/logout":
 			default:
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "MFA enrollment required", "code": mfaEnrollmentRequired})
 				return
@@ -3302,7 +3336,7 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 		} else if strings.HasPrefix(session.TokenID, pendingMFASessionPrefix) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "complete MFA to continue"})
 			return
-		} else if (user.Role == repository.RoleAdmin || user.Role == repository.RoleReseller) && !s.cfg.DisableAdminMFA && !strings.HasPrefix(session.TokenID, mfaSessionPrefix) {
+		} else if (user.Role == repository.RoleAdmin || user.Role == repository.RoleReseller) && s.requireAdminMFA() && !strings.HasPrefix(session.TokenID, mfaSessionPrefix) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "sign in again to complete MFA"})
 			return
 		}
@@ -3712,7 +3746,20 @@ func fingerprintSSHKey(key string) string {
 	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
 }
 
-func (s *Server) beginPasskeyLogin(user repository.User, credentials []webauthnlib.Credential, ip string) (string, protocol.CredentialAssertion, error) {
+func (s *Server) sendPasskeyChallenge(w http.ResponseWriter, user repository.User, credentials []webauthnlib.Credential, ip, oidcSession string, totp bool) {
+	ticket, options, err := s.beginPasskeyLogin(user, credentials, ip, oidcSession)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "init passkey challenge"})
+		return
+	}
+	methods := []string{"passkey", "recovery_code"}
+	if totp {
+		methods = append(methods, "totp")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"mfa_required": true, "methods": methods, "mfa_ticket": ticket, "passkey_options": options})
+}
+
+func (s *Server) beginPasskeyLogin(user repository.User, credentials []webauthnlib.Credential, ip, oidcSession string) (string, protocol.CredentialAssertion, error) {
 	var empty protocol.CredentialAssertion
 	waUser := buildWebAuthnUser(user, credentials)
 	if len(waUser.Creds) == 0 {
@@ -3734,6 +3781,7 @@ func (s *Server) beginPasskeyLogin(user repository.User, credentials []webauthnl
 		return "", empty, errors.New("too many pending challenges")
 	}
 	s.loginChallenges[repository.TokenDigest(mfaTicket)] = pendingPasskeyLogin{
+		OIDCSession:     oidcSession,
 		PasswordVersion: repository.TokenDigest(user.PasswordHash),
 		AccountKey:      loginAccountKey(user.Username),
 		IP:              ip,

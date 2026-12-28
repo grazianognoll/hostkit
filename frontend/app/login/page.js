@@ -26,6 +26,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [sso, setSso] = useState(null);
   const codeRef = useRef(null);
+  const pendingPasskey = useRef(null);
   const [signupEnabled, setSignupEnabled] = useState(false);
   const [ssoMfa, setSsoMfa] = useState(false);
   useEffect(() => { if (challenge) codeRef.current?.focus(); }, [challenge, method]);
@@ -70,23 +71,30 @@ export default function LoginPage() {
     window.location.replace(loginDestination(next, payload.user.role));
   }
 
-  async function submit(event) {
+  async function submit(event, usePasskey = false) {
     event.preventDefault();
     setLoading(true);
     setError("");
     try {
-      const payload = ssoMfa
-        ? await api("/api/auth/oidc/mfa", { ...loginOptions, body: {
-          totp_code: method === "totp" ? code.trim() : "",
-          ...(method === "recovery_code" ? { recovery_code: code.trim() } : {}),
-        } })
-        : await api("/api/auth/login", { ...loginOptions, body: {
-        username, password, totp_code: challenge && method === "totp" ? code.trim() : "",
-        ...(challenge && method === "recovery_code" ? { recovery_code: code.trim() } : {}),
-      } });
+      const body = {
+        ...(!ssoMfa && { username, password }),
+        ...(ssoMfa && usePasskey && { passkey: true }),
+        totp_code: !usePasskey && challenge && method === "totp" ? code.trim() : "",
+        ...(!usePasskey && challenge && method === "recovery_code" && { recovery_code: code.trim() }),
+      };
+      const payload = usePasskey && pendingPasskey.current
+        ? pendingPasskey.current
+        : await api(ssoMfa ? "/api/auth/oidc/mfa" : "/api/auth/login", { ...loginOptions, body });
       if (payload.mfa_required && payload.methods?.includes("passkey")) {
-        setChallenge("passkey");
-        setMethod("recovery_code");
+        const both = payload.methods.includes("totp");
+        setChallenge(both ? "both" : "passkey");
+        setMethod(both ? "totp" : "recovery_code");
+        setCode("");
+        if (both && !usePasskey) {
+          pendingPasskey.current = payload;
+          return;
+        }
+        pendingPasskey.current = null;
         if (!window.PublicKeyCredential) throw new Error("This browser does not support passkeys.");
         const assertion = await navigator.credentials.get({
           publicKey: publicKeyForGet(payload.passkey_options.publicKey || payload.passkey_options),
@@ -121,21 +129,23 @@ export default function LoginPage() {
       {error && <Alert tone="danger">{error}</Alert>}
       {!ssoMfa && <>
       <Field label="Username" required><Input name="username" autoComplete="username" value={username}
-        onChange={(event) => { setUsername(event.target.value); setChallenge(null); setCode(""); setError(""); }} /></Field>
+        onChange={(event) => { setUsername(event.target.value); pendingPasskey.current = null; setChallenge(null); setCode(""); setError(""); }} /></Field>
       <Field label="Password" required><PasswordInput name="password" autoComplete="current-password" value={password}
-        onChange={(event) => { setPassword(event.target.value); setChallenge(null); setCode(""); setError(""); }} /></Field>
+        onChange={(event) => { setPassword(event.target.value); pendingPasskey.current = null; setChallenge(null); setCode(""); setError(""); }} /></Field>
       </>}
       {challenge && <>
-        <Field label={method === "totp" ? "Authenticator code" : "Recovery code"} required={challenge === "code"}
+        <Field label={method === "totp" ? "Authenticator code" : "Recovery code"} required
           hint={method === "totp" ? "Enter the current code from your authenticator app." : "Enter one of your saved recovery codes."}>
           <Input ref={codeRef} autoComplete="one-time-code" inputMode={method === "totp" ? "numeric" : "text"}
             value={code} onChange={(event) => setCode(event.target.value)} />
         </Field>
-        {challenge === "code" && <div><Button variant="ghost" size="sm" onClick={() => {
+        {(challenge !== "code" || ssoMfa) && <Button disabled={loading} variant="secondary"
+          onClick={(event) => submit(event, true)}>Use a passkey or security key</Button>}
+        {challenge !== "passkey" && <div><Button variant="ghost" size="sm" onClick={() => {
           setMethod(method === "totp" ? "recovery_code" : "totp"); setCode(""); setError("");
         }}>{method === "totp" ? "Use a recovery code" : "Use an authenticator code"}</Button></div>}
       </>}
-      <Button loading={loading} type="submit">{loading ? "Signing in…" : challenge === "passkey" && !code ? "Retry passkey" : "Sign in"}</Button>
+      <Button loading={loading} type="submit">{loading ? "Signing in…" : challenge === "passkey" ? "Sign in with recovery code" : "Sign in"}</Button>
     </form>
     {sso?.enabled && <p className="auth-footer"><Button variant="ghost" onClick={() => {
       const next = safeRedirect(new URLSearchParams(window.location.search).get("next"));

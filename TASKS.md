@@ -28,6 +28,7 @@
 - [x] Security hardening for OIDC account linking and MFA, paid signup payment gating, installer token handling, payment-gateway webhook verification, and related session/setup checks.
 - [x] Admin plans, tenant details, billing usage and delivery retry.
 - [x] Install and upgrade guides, production overlay, secret generator and doctor.
+- [x] Add optional setup integrations, runtime administrator MFA policy, WebAuthn security keys and QR-based TOTP enrollment.
 - [x] One-line installer, first-run setup wizard, and optional customer self-signup.
 - [x] Standalone Compose mode with chrooted SFTP, loop-backed ext4 or measured quota, and a disposable provisioning and restore smoke flow.
 - [x] CI formatting, vet, race tests, frontend lint/test/build, logical schema parity and disposable Compose restore workflow.

@@ -1,4 +1,4 @@
-export const metadata = { title: "Set up an authenticator" };
+export const metadata = { title: "Set up two-factor authentication" };
 
 export default function TotpLayout({ children }) {
   return children;
