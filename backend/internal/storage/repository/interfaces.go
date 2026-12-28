@@ -96,7 +96,7 @@ type AuthFactorRepository interface {
 	ByID(context.Context, int64) (AuthFactor, error)
 	ListByUserID(context.Context, int64) ([]AuthFactor, error)
 	SetEnabled(context.Context, int64, bool) error
-	EnableFirstTOTP(ctx context.Context, userID, factorID int64) (bool, error)
+	EnableFirstFactor(ctx context.Context, userID, factorID int64) (bool, error)
 }
 
 type SFTPSettingRepository interface {

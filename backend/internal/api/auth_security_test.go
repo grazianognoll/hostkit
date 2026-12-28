@@ -120,7 +120,8 @@ func TestAdminMFAEnrollmentSession(t *testing.T) {
 	const verifyPath = "/api/auth/mfa/totp/verify"
 	post(client, enrollPath, "", nil, http.StatusForbidden)
 	post(client, "/api/admin/impersonation/start", csrf, nil, http.StatusForbidden)
-	post(client, "/api/auth/mfa/passkey/register/begin", csrf, nil, http.StatusForbidden)
+	post(client, "/api/auth/mfa/passkey/register/begin", "", nil, http.StatusForbidden)
+	post(client, "/api/auth/mfa/passkey/register/begin", csrf, nil, http.StatusOK)
 
 	enroll := func(c *http.Client, token string) map[string]any {
 		t.Helper()

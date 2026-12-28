@@ -214,9 +214,9 @@ func (r *authFactorRepository) ListByUserID(ctx context.Context, userID int64) (
 	return out, rows.Err()
 }
 
-func (r *authFactorRepository) EnableFirstTOTP(ctx context.Context, userID, factorID int64) (bool, error) {
+func (r *authFactorRepository) EnableFirstFactor(ctx context.Context, userID, factorID int64) (bool, error) {
 	result, err := repository.DatabaseConn(ctx, r.db).ExecContext(ctx, `UPDATE auth_factors SET enabled = 1, updated_at = CURRENT_TIMESTAMP
- WHERE id = ? AND user_id = ? AND type = 'totp'
+ WHERE id = ? AND user_id = ? AND type IN ('totp', 'webauthn')
  AND NOT EXISTS (SELECT 1 FROM auth_factors WHERE user_id = ? AND enabled = 1 AND type IN ('totp', 'webauthn'))`,
 		factorID, userID, userID)
 	if err != nil {
