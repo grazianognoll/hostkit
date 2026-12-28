@@ -10,7 +10,7 @@ import { RecoveryCodes } from "../../../components/ui/recovery-codes";
 import { useApi } from "../../../hooks/use-api";
 
 const checks = {
-  mfa_enabled: ["Two-factor authentication", "/mfa/totp", "Set up an authenticator"],
+  mfa_enabled: ["Two-factor authentication", "/mfa/totp", "Set up two-factor authentication"],
   recovery_codes: ["Recovery codes", "#recovery", "Review recovery codes"],
   sftp_key_only: ["SSH key-only access", "/settings/access", "Review file access"],
   ssh_keys_configured: ["SSH keys", "/settings/access", "Add an SSH key"],
@@ -42,9 +42,9 @@ export default function SecurityPage() {
       <Query request={profileRequest}>{profile && <>
         <KeyValue items={[
           ["Authenticator app", <StatusPill status={profile.totp_enabled ? "enabled" : "not set up"} />],
-          ["Passkey", <StatusPill status={profile.passkey_enabled ? "enabled" : "not set up"} />],
+          ["Passkey or security key", <StatusPill status={profile.passkey_enabled ? "enabled" : "not set up"} />],
         ]} />
-        <div className="ui-actions"><Link href="/mfa/totp">Set up an authenticator</Link><Link href="/mfa/passkey">Add a passkey</Link>
+        <div className="ui-actions"><Link href="/mfa/totp">Set up two-factor authentication</Link><Link href="/mfa/passkey">Add a passkey or security key (YubiKey)</Link>
           <Link href="/settings/password">Change password</Link></div>
       </>}</Query>
     </Section>
