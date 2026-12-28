@@ -34,6 +34,12 @@ sudo HOSTKIT_REF=vX.Y.Z bash hostkit-X.Y.Z/scripts/install.sh --yes --domain pan
 
 Open `/setup` and paste the one-time token from the installer banner. Do not put the token in the query string. The setup page also accepts `/setup#token=...` once, then strips the fragment. The token is compared in constant time, rate-limited, and permanently disabled when setup finishes. If an administrator already exists, or `HOSTKIT_ADMIN_PASSWORD` seeded one, HostKit skips the wizard.
 
+The wizard starts with mandatory administrator 2FA off. Choose whether to require it for administrators and resellers, or enroll just your own account after setup. Change the policy later in **Platform settings → Security**. An explicit choice overrides `AUTH_REQUIRE_ADMIN_MFA`. If the wizard is skipped and the setting is absent, the environment default applies. Enabling the policy requires password-only sessions to sign in again.
+
+For passkeys and security keys, use HTTPS with a DNS hostname and configure `WEBAUTHN_RPID` and `WEBAUTHN_ORIGIN` to match the panel. When setting up by IP, use an authenticator app instead. Its QR code is generated locally. You can also enter the setup key manually. Save recovery codes in **Account → Security**.
+
+All five integrations can be configured later in **Platform settings → Integrations**. Testing SMTP or Cloudflare checks connectivity. Mail hostnames, Stripe and S3 tests validate the supplied settings locally. A test does not save credentials.
+
 Customers can self-register at `/signup` when an administrator enables that option in the wizard or **Admin → Settings**. Free plans can activate immediately when SMTP is not configured. When SMTP is configured, signup requires email verification before the account can sign in. Paid plans stay in `pending_payment` until hosted checkout is verified; the browser is redirected to the checkout URL and is not given an active paid session first.
 
 The remainder of this guide covers the manual systemd and Compose-only installs.
@@ -158,7 +164,7 @@ unset HOSTKIT_ADMIN_PASSWORD
 docker compose up -d --wait backend frontend traefik docker-api
 ```
 
-Open `https://<panel-host>`, sign in as `admin`, enroll a TOTP authenticator, then sign in again with a current code. Generate recovery codes and put them in protected operator storage. The overlay forces secure cookies and MFA and sets WebAuthn's origin and relying-party ID to match the configured hostname. Traefik serves the frontend and routes `/api/*`, `/llms.txt`, and `/mcp` to the Go API on the same HTTPS origin. [Customer API v1](API-V1.md)
+Open `https://<panel-host>`, sign in as `admin`, enroll a passkey, security key or TOTP authenticator when prompted, then sign in again. Generate recovery codes and put them in protected operator storage. The overlay forces secure cookies, defaults to mandatory MFA and sets WebAuthn's origin and relying-party ID to match the configured hostname. Traefik serves the frontend and routes `/api/*`, `/llms.txt`, and `/mcp` to the Go API on the same HTTPS origin. [Customer API v1](API-V1.md)
 
 Allow incoming TCP 80 and 443 for Traefik and 22 for SFTP, scoped where customers and administrators permit. The selected mail backend uses its separate documented ports and firewall. Keep API, agent, Docker socket proxy, metrics and DB ports off public interfaces. Restrict traffic from the shared tenant Docker bridge to management listeners with host firewall rules, and apply forwarded-traffic controls for any intentionally published database port. Verify those restrictions from a tenant network. [Website edge and firewall considerations](WEBSITES.md)
 

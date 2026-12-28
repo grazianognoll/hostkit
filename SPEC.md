@@ -26,7 +26,7 @@ The panel provides self-service tools for clients and management/provisioning to
 - Audit logs with 30-day retention
 - Job-based execution for infrastructure mutations
 - Synchronous signed agent operations for the [release 0 file manager](docs/FILES.md), using tenant credentials and filesystem quota enforcement for new allocations
-- One-line installer, first-run `/setup` wizard, and optional customer `/signup`. [Install](docs/INSTALL.md)
+- One-line installer, three-step `/setup` wizard and optional customer `/signup`. Server defaults use 1 GB = 1,024 MiB. Integration checks can accept draft values without saving them. Only selected services are submitted on save. [Install](docs/INSTALL.md)
 - Prometheus metrics on dedicated listeners. [Observability](docs/OBSERVABILITY.md)
 - One-click Roundcube webmail SSO and a documented Mailcow SOGo login fallback. [Email hosting](docs/EMAIL.md)
 - Multi-server Phase 1 node registry, capacity placement, job generation fencing and signing-key rotation, plus Phase 2 per-node topology and tenant migration with a signed cross-node data-plane transfer. [Multi-server hosting](docs/MULTI-SERVER.md)
@@ -92,7 +92,8 @@ All mutating infrastructure actions must execute as async jobs through the agent
 - Optional OIDC SSO. Link existing local accounts only by `(issuer, sub)` or a verified full email match. Enrolled local MFA still applies unless a configured trusted `amr` or `acr` is present. [OIDC SSO](docs/OIDC.md)
 - First-run `/setup` creates the administrator when none exists. The one-time setup token is compared in constant time, rate-limited, and disabled after completion.
 - Optional `/signup` when an administrator enables it. Paid plans stay `pending_payment` until hosted checkout is verified.
-- Require MFA for admins by default. Admins without an enrolled factor receive a short-lived TOTP enrollment session and must sign in again after enrollment. Reseller sign-in follows the same MFA requirement.
+- The first-run wizard offers an explicit administrator MFA policy, initially off. Platform settings → Security can change it at runtime. An explicit `require_admin_mfa` boolean overrides `AUTH_REQUIRE_ADMIN_MFA` for administrators and resellers. If unset, the environment default applies (required unless disabled). Enabling it immediately blocks password-only sessions. Users without a factor receive a short-lived enrollment session restricted to registration and logout, then sign in again. Enrolled users still verify a factor when mandatory enrollment is off.
+- Passkeys are a second factor after password or pending OIDC sign-in. A one-use, five-minute ticket binds the challenge to the account, password version and client IP. OIDC also requires its original pending session and CSRF token. WebAuthn checks the RP, origin, signature and presence, with user verification preferred for compatibility with touch-only security keys. There is no local passwordless flow.
 - Support both MFA methods. Enrollment is optional for clients:
   - TOTP (Google Authenticator compatible)
   - WebAuthn passkeys
